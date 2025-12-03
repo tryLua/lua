@@ -1,6 +1,6 @@
 generator client {
-  provider = "prisma-client-py"
-  interface = "asyncio"
+  provider             = "prisma-client-py"
+  interface            = "asyncio"
   recursive_type_depth = 5
 }
 
@@ -10,26 +10,118 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+// =====================================================
+// BILLING & POINTS SYSTEM
+// =====================================================
+
+enum Plan {
+  FREE
+  PRO
+}
+
+enum ResetPeriod {
+  DAILY
+  WEEKLY
+  MONTHLY
+  LIFETIME // One-time, never resets
+}
+
+enum TransactionType {
+  USAGE // Points spent on AI generation
+  SUBSCRIPTION // Points from Pro plan
+  TOP_UP // Points from one-time purchase
+  REFUND // Points refunded (failed generation)
+  FREE_GRANT // Initial free points or reset
+  ADMIN_ADJUSTMENT // Manual adjustment by admin
+}
+
 model User {
-  id            String    @id @default(cuid())
+  id            String   @id @default(cuid())
   name          String?
-  email         String    @unique
+  email         String   @unique
   emailVerified Boolean?
   image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  
-  sessions      Session[]
-  accounts      Account[]
-  
-  // AI Web Builder Specific Fields
-  credits       Int       @default(10)
-  plan          String    @default("free")
-  totalTokensUsed Int     @default(0)
-  projects      Project[]
-  components    Component[]  // Extension: User's captured components
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions Session[]
+  accounts Account[]
+
+  // =====================================================
+  // POINTS & BILLING (Replaces old credits system)
+  // =====================================================
+  plan            Plan @default(FREE)
+  points          Int  @default(100) // Current available points
+  totalPointsUsed Int  @default(0) // Lifetime points consumed
+  totalTokensUsed Int  @default(0) // Lifetime tokens (for analytics)
+
+  // Free tier reset tracking
+  freePointsResetAt DateTime? // When free points were last reset
+
+  // Dodo Payments
+  dodoCustomerId String? @unique // Dodo customer ID
+
+  // Subscription tracking
+  subscriptionId     String? // Dodo subscription ID
+  subscriptionStatus String? // active, cancelled, past_due
+  currentPeriodEnd   DateTime? // When current billing period ends
+
+  // Relations
+  projects          Project[]
+  components        Component[] // Extension: User's captured components
+  pointTransactions PointTransaction[] // All point movements
+  payments          Payment[] // Payment history
 
   @@map("user")
+}
+
+// Track every point movement for audit & debugging
+model PointTransaction {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type    TransactionType
+  amount  Int // Positive = credit, Negative = debit
+  balance Int // Balance AFTER this transaction
+
+  // Usage details (when type = USAGE)
+  inputTokens  Int?
+  outputTokens Int?
+  modelUsed    String? // e.g., "gemini-flash-lite", "gemini-3-pro"
+  projectId    String? // Which project consumed points
+
+  // Payment reference (when type = SUBSCRIPTION or TOP_UP)
+  paymentId String?
+
+  description String? // Human-readable description
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type])
+  @@map("point_transaction")
+}
+
+// Payment history from Dodo
+model Payment {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  dodoPaymentId String @unique // Dodo payment/checkout ID
+  amount        Int // Amount in cents (e.g., 4000 = $40)
+  currency      String @default("USD")
+  status        String // succeeded, failed, pending, refunded
+
+  // What was purchased
+  productType   String // "pro_subscription" or "top_up"
+  pointsGranted Int // How many points this gave
+
+  metadata  Json? // Any extra Dodo metadata
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("payment")
 }
 
 model Session {
@@ -42,7 +134,7 @@ model Session {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("session")
 }
@@ -62,7 +154,7 @@ model Account {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
-  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("account")
 }
@@ -87,35 +179,35 @@ model Project {
   tokensUsed  Int      @default(0)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
-  
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   // Add other project fields as needed
   conversations Conversation[]
   files         ProjectFile[]
 }
 
 model Conversation {
-  id        String   @id @default(cuid())
-  projectId String
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  messages  Message[]
-  tokensUsed Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String    @id @default(cuid())
+  projectId  String
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages   Message[]
+  tokensUsed Int       @default(0)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   @@map("conversation")
 }
 
 model Message {
-  id             String   @id @default(cuid())
+  id             String       @id @default(cuid())
   conversationId String
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  role           String   // "user" | "assistant"
-  content        String   @db.Text
+  role           String // "user" | "assistant"
+  content        String       @db.Text
   activities     Activity[] // The logs/todos for this specific turn
-  createdAt      DateTime @default(now())
+  createdAt      DateTime     @default(now())
 
   @@map("message")
 }
@@ -124,8 +216,8 @@ model Activity {
   id        String   @id @default(cuid())
   messageId String
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  type      String   // "todo", "tool_call", "thought"
-  content   Json     // { status: "pending", text: "Create file..." }
+  type      String // "todo", "tool_call", "thought"
+  content   Json // { status: "pending", text: "Create file..." }
   createdAt DateTime @default(now())
 
   @@map("activity")
@@ -139,7 +231,8 @@ model ProjectFile {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
   @@unique([projectId, path])
   @@map("project_file")
 }
@@ -182,62 +275,62 @@ model Website {
   name          String?
   scrapedAt     DateTime       @default(now())
   designSystems DesignSystem[]
-  
+
   @@map("websites")
 }
 
 model DesignSystem {
-  id          String   @id @default(cuid())
-  websiteId   String
-  website     Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
-  
-  tokens      Json     // Colors, Typography, Spacing
-  globalRules Json     // Breakpoints, Wrapper, Backgrounds
-  
+  id        String  @id @default(cuid())
+  websiteId String
+  website   Website @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  tokens      Json // Colors, Typography, Spacing
+  globalRules Json // Breakpoints, Wrapper, Backgrounds
+
   industry    String?
   mood        String?
-  description String?  @db.Text
-  
+  description String? @db.Text
+
   // Vector embedding for semantic search (Gemini uses 768 dimensions)
-  embedding   Unsupported("vector(768)")? 
-  
-  components  Component[]
-  createdAt   DateTime @default(now())
-  
+  embedding Unsupported("vector(768)")?
+
+  components Component[]
+  createdAt  DateTime    @default(now())
+
   @@map("design_systems")
 }
 
 model Component {
-  id              String        @id @default(cuid())
-  designSystemId  String?
-  designSystem    DesignSystem? @relation(fields: [designSystemId], references: [id])
-  
-  userId          String
-  user            User          @relation(fields: [userId], references: [id])
-  
+  id             String        @id @default(cuid())
+  designSystemId String?
+  designSystem   DesignSystem? @relation(fields: [designSystemId], references: [id])
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+
   // Granular Classification
-  category        ComponentCategory
-  layout          ComponentLayout
-  variantName     String        // e.g., "hero_saas_dashboard_mockup"
-  visualDensity   VisualDensity @default(MEDIUM)
-  
+  category      ComponentCategory
+  layout        ComponentLayout
+  variantName   String // e.g., "hero_saas_dashboard_mockup"
+  visualDensity VisualDensity     @default(MEDIUM)
+
   // Feature Flags (for precise filtering)
-  hasImage              Boolean @default(false)
-  hasVideo              Boolean @default(false)
-  hasForm               Boolean @default(false)
-  hasBackgroundPattern  Boolean @default(false)
-  
+  hasImage             Boolean @default(false)
+  hasVideo             Boolean @default(false)
+  hasForm              Boolean @default(false)
+  hasBackgroundPattern Boolean @default(false)
+
   // The Artifacts
-  reactCode       String        @db.Text
-  structureJson   Json          // Original DOM tree
-  propsDefinition Json?         // List of props
-  
+  reactCode       String @db.Text
+  structureJson   Json // Original DOM tree
+  propsDefinition Json? // List of props
+
   // Semantic description for embedding
-  description     String?       @db.Text
-  
-  embedding       Unsupported("vector(768)")?  // Gemini embeddings
-  
-  createdAt       DateTime      @default(now())
-  
+  description String? @db.Text
+
+  embedding Unsupported("vector(768)")? // Gemini embeddings
+
+  createdAt DateTime @default(now())
+
   @@map("components")
 }
