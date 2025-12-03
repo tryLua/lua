@@ -2,7 +2,7 @@ import type { Route } from "./+types/home";
 import { usePromptStore } from "../stores/prompt-store";
 import { useNavigate } from "react-router";
 import { useRef, useState, useEffect } from "react";
-import { Paperclip, ArrowUp, Zap, LogOut, User, Plus, Folder, Settings } from "lucide-react";
+import { ArrowUp, Zap, User, Folder, Settings } from "lucide-react";
 import Pricing from "../components/pricing";
 import ExtensionBanner from "../components/extension-banner";
 import Footer from "../components/footer";

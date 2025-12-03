@@ -9,7 +9,7 @@ interface BillingCardProps {
  * Shows current plan with upgrade/manage options
  */
 export function BillingCard({ userId }: BillingCardProps) {
-  const { billing, subscription, upgradeToPro, buyTopup, cancelSubscription, loading } = useBilling(userId);
+  const { billing, upgradeToPro, buyTopup, cancelSubscription, loading } = useBilling(userId);
   const [cancelling, setCancelling] = useState(false);
 
   if (loading) {

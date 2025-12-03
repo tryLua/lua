@@ -11,7 +11,7 @@ from dodopayments import AsyncDodoPayments
 from prisma import Prisma, Json
 from prisma.enums import Plan
 
-from src.config.pricing import PLANS, TOP_UPS, PlanConfig
+from src.config.pricing import PLANS, TOP_UPS
 
 logger = logging.getLogger(__name__)
 
@@ -335,7 +335,7 @@ class PaymentsService:
             return {"status": "already_processed", "payment_id": payment_id}
         
         # Update user to Pro plan (without adding points here - PointsService will do that)
-        user = await self.db.user.update(
+        await self.db.user.update(
             where={"id": user_id},
             data={
                 "plan": Plan.PRO,

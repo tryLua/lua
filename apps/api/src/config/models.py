@@ -55,8 +55,8 @@ MODELS: dict[str, ModelConfig] = {
     "gemini-3-pro": ModelConfig(
         id="gemini-3-pro",
         provider="google",
-        model_name="gemini-2.5-pro-preview-06-05",  # Update when stable
-        display_name="Gemini 3 Pro",
+        model_name="gemini-2.5-pro",  # Update when stable
+        display_name="Gemini 2.5 Pro",
         tier="pro",
         cost_per_1m_input=2.00,
         cost_per_1m_output=12.00,

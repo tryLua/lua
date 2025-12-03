@@ -11,10 +11,10 @@ Handles all point-related operations:
 from datetime import datetime, timezone
 from typing import Optional, Tuple
 from prisma import Prisma
-from prisma.models import User, PointTransaction
+from prisma.models import User
 
 from src.config.pricing import (
-    Plan, ResetPeriod, PLANS,
+    Plan, PLANS,
     calculate_points, should_reset_points
 )
 from src.config.models import get_model_for_user

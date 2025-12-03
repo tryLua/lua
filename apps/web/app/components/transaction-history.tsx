@@ -34,17 +34,6 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
     }
   };
 
-  const getTypeColor = (type: string) => {
-    switch (type) {
-      case "USAGE": return "text-red-400";
-      case "SUBSCRIPTION": return "text-yellow-400";
-      case "TOP_UP": return "text-green-400";
-      case "REFUND": return "text-blue-400";
-      case "FREE_GRANT": return "text-purple-400";
-      default: return "text-white/50";
-    }
-  };
-
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
     const now = new Date();
@@ -82,8 +71,8 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
                     {tx.description || tx.type.replace("_", " ").toLowerCase()}
                   </div>
                   <div className="text-xs text-white/50">
-                    {formatDate(tx.created_at)}
-                    {tx.model && ` • ${tx.model}`}
+                    {formatDate(tx.createdAt)}
+                    {tx.modelUsed && ` • ${tx.modelUsed}`}
                   </div>
                 </div>
               </div>

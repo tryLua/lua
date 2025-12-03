@@ -19,10 +19,8 @@ from src.services.payments import PaymentsService
 from src.config import get_model_for_user, calculate_points, PLANS, TOP_UPS, Plan
 from src.middleware import (
     get_current_user,
-    get_optional_user,
     require_ownership,
     verify_project_ownership,
-    rate_limit,
     SecurityHeadersMiddleware,
 )
 
@@ -397,7 +395,7 @@ async def dodo_webhook(request: Request):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        print(f"❌ Webhook error: {e}")
+        logger.error(f"Webhook error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -527,8 +525,7 @@ async def generate(
                 yield f'data: {json.dumps({"type": "billing_final", "data": {"points_charged": actual_points, "new_balance": updated_user.points}}, default=custom_serializer)}\n\n'
                 
             except Exception as e:
-                error_occurred = True
-                print(f"❌ Error in generate: {e}")
+                logger.error(f"Error in generate: {e}")
                 
                 if ai_was_called and (total_input_tokens > 0 or total_output_tokens > 0):
                     # AI was called and used tokens - charge for what was used

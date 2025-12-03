@@ -3,7 +3,6 @@ Authentication Middleware for Lua API
 
 Provides JWT/Session validation for protected endpoints.
 """
-import os
 import logging
 from typing import Optional
 from urllib.parse import unquote
