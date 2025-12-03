@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <style>
+    body {
+      width: 250px;
+      padding: 15px;
+      font-family: 'Inter', sans-serif;
+      background-color: #f9f9f9;
+    }
+
+    h2 {
+      margin-top: 0;
+      font-size: 16px;
+      color: #333;
+      text-align: center;
+    }
+
+    button {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 10px;
+      background-color: #222;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: background 0.2s;
+    }
+
+    button:hover {
+      background-color: #444;
+    }
+
+    button.secondary {
+      background-color: #fff;
+      color: #333;
+      border: 1px solid #ddd;
+    }
+
+    button.secondary:hover {
+      background-color: #f0f0f0;
+    }
+
+    .status {
+      font-size: 12px;
+      color: #666;
+      text-align: center;
+      margin-top: 5px;
+    }
+
+    .help-text {
+      margin-top: 12px;
+      font-size: 10px;
+      color: #666;
+      line-height: 1.4;
+    }
+
+    .help-text p {
+      margin: 4px 0;
+    }
+
+    .help-text strong {
+      color: #333;
+    }
+  </style>
+</head>
+
+<body>
+  <h2>Design DNA Extractor</h2>
+  <div class="button-container">
+    <button id="scanGlobal" class="primary">Scan Global System</button>
+    <button id="captureComponent" class="secondary">Capture Component</button>
+  </div>
+  <div id="status" class="status">Ready</div>
+  <div class="help-text">
+    <p><strong>Global Scan:</strong> Extract breakpoints, wrappers, and design tokens</p>
+    <p><strong>Component:</strong> Click to select a section (use ↑ for parent, Esc to cancel)</p>
+  </div>
+  <script src="popup.js"></script>
+</body>
+
+</html>

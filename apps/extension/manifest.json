@@ -1,0 +1,23 @@
+{
+    "manifest_version": 3,
+    "name": "Design Token Extractor V2",
+    "version": "1.0",
+    "description": "Extract design tokens from full page or selected component.",
+    "permissions": [
+        "activeTab",
+        "scripting"
+    ],
+    "action": {
+        "default_popup": "popup.html"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "content.js"
+            ]
+        }
+    ]
+}

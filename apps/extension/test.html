@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Design System Test</title>
+    <style>
+        :root {
+            --primary: #4173F0;
+            --text: #1D161D;
+            --bg: #F8F6F8;
+            --spacing-base: 4px;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 24px;
+            /* 6 * 4 */
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 32px;
+            /* 8 * 4 */
+            border: 1px dashed rgba(120, 108, 120, 0.3);
+        }
+
+        h1 {
+            font-size: 32px;
+            margin-bottom: 16px;
+            /* 4 * 4 */
+        }
+
+        p {
+            font-size: 16px;
+            line-height: 1.5;
+            margin-bottom: 16px;
+        }
+
+        .btn {
+            background-color: var(--primary);
+            color: white;
+            padding: 12px 24px;
+            /* 3*4, 6*4 */
+            border: none;
+            border-radius: 4px;
+            font-size: 16px;
+            cursor: pointer;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+            /* 6 * 4 */
+            margin-top: 32px;
+        }
+
+        .card {
+            padding: 16px;
+            background: #f0f0f0;
+            border: 1px solid #ddd;
+        }
+    </style>
+</head>
+
+<body>
+    Gradient Background
+    </div>
+
+    <button class="btn" style="transition: background-color 0.3s ease; background-color: #28a745;">
+        Hover Me (Transition)
+    </button>
+
+    <div style="width: 50px; height: 50px; background-color: red; animation: spin 2s linear infinite;">
+        Spin
+    </div>
+
+    <style>
+        @keyframes spin {
+            from {
+                transform: rotate(0deg);
+            }
+
+            to {
+                transform: rotate(360deg);
+            }
+        }
+    </style>
+
+    <div class="card">
+        <p class="text-small">Small text for typography test.</p>
+    </div>
+
+    <div class="hidden-element">
+        This should not be extracted.
+    </div>
+</body>
+
+</html>

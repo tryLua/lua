@@ -1,0 +1,243 @@
+generator client {
+  provider = "prisma-client-py"
+  interface = "asyncio"
+  recursive_type_depth = 5
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified Boolean?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  sessions      Session[]
+  accounts      Account[]
+  
+  // AI Web Builder Specific Fields
+  credits       Int       @default(10)
+  plan          String    @default("free")
+  totalTokensUsed Int     @default(0)
+  projects      Project[]
+  components    Component[]  // Extension: User's captured components
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  userId                String
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  idToken               String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("verification")
+}
+
+// Application Models
+
+model Project {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  tokensUsed  Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Add other project fields as needed
+  conversations Conversation[]
+  files         ProjectFile[]
+}
+
+model Conversation {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages  Message[]
+  tokensUsed Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("conversation")
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String   // "user" | "assistant"
+  content        String   @db.Text
+  activities     Activity[] // The logs/todos for this specific turn
+  createdAt      DateTime @default(now())
+
+  @@map("message")
+}
+
+model Activity {
+  id        String   @id @default(cuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  type      String   // "todo", "tool_call", "thought"
+  content   Json     // { status: "pending", text: "Create file..." }
+  createdAt DateTime @default(now())
+
+  @@map("activity")
+}
+
+model ProjectFile {
+  id        String   @id @default(cuid())
+  projectId String
+  path      String
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@unique([projectId, path])
+  @@map("project_file")
+}
+
+// Extension & AI Models - Granular Taxonomy
+
+// Component Classification Enums
+enum ComponentCategory {
+  HERO
+  FEATURE
+  CTA
+  SOCIAL_PROOF
+  NAV
+  FOOTER
+  PRICING
+  FAQ
+}
+
+enum ComponentLayout {
+  CENTER
+  SPLIT_LEFT
+  SPLIT_RIGHT
+  GRID_2
+  GRID_3
+  GRID_4
+  BENTO
+  LIST
+  MASONRY
+}
+
+enum VisualDensity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model Website {
+  id            String         @id @default(cuid())
+  domain        String         @unique
+  name          String?
+  scrapedAt     DateTime       @default(now())
+  designSystems DesignSystem[]
+  
+  @@map("websites")
+}
+
+model DesignSystem {
+  id          String   @id @default(cuid())
+  websiteId   String
+  website     Website  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  
+  tokens      Json     // Colors, Typography, Spacing
+  globalRules Json     // Breakpoints, Wrapper, Backgrounds
+  
+  industry    String?
+  mood        String?
+  description String?  @db.Text
+  
+  // Vector embedding for semantic search (Gemini uses 768 dimensions)
+  embedding   Unsupported("vector(768)")? 
+  
+  components  Component[]
+  createdAt   DateTime @default(now())
+  
+  @@map("design_systems")
+}
+
+model Component {
+  id              String        @id @default(cuid())
+  designSystemId  String?
+  designSystem    DesignSystem? @relation(fields: [designSystemId], references: [id])
+  
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  
+  // Granular Classification
+  category        ComponentCategory
+  layout          ComponentLayout
+  variantName     String        // e.g., "hero_saas_dashboard_mockup"
+  visualDensity   VisualDensity @default(MEDIUM)
+  
+  // Feature Flags (for precise filtering)
+  hasImage              Boolean @default(false)
+  hasVideo              Boolean @default(false)
+  hasForm               Boolean @default(false)
+  hasBackgroundPattern  Boolean @default(false)
+  
+  // The Artifacts
+  reactCode       String        @db.Text
+  structureJson   Json          // Original DOM tree
+  propsDefinition Json?         // List of props
+  
+  // Semantic description for embedding
+  description     String?       @db.Text
+  
+  embedding       Unsupported("vector(768)")?  // Gemini embeddings
+  
+  createdAt       DateTime      @default(now())
+  
+  @@map("components")
+}
