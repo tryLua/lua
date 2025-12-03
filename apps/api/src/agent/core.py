@@ -203,10 +203,34 @@ With these capabilities and rules, your job is to autonomously:
 """
 
 class DeepAgentWrapper:
-    def __init__(self):
+    def __init__(self, model_id: str = None):
+        """
+        Initialize the DeepAgent with optional model selection.
+        
+        Args:
+            model_id: Optional model ID from config (e.g., 'gemini-flash-lite', 'gemini-3-pro')
+                     If not provided, uses Config.MODEL_NAME
+        """
         Config.validate()
+        
+        # Model selection based on user's plan
+        if model_id:
+            from src.config.models import get_model_by_id, MODELS
+            model_config = get_model_by_id(model_id)
+            if model_config:
+                model_name = model_config.model_name
+                print(f"🤖 Using model: {model_config.display_name} ({model_name})")
+            else:
+                print(f"⚠️ Model '{model_id}' not found, using default")
+                model_name = Config.MODEL_NAME
+        else:
+            model_name = Config.MODEL_NAME
+        
+        self.model_id = model_id or "default"
+        self.model_name = model_name
+        
         self.llm = ChatGoogleGenerativeAI(
-            model=Config.MODEL_NAME,
+            model=model_name,
             google_api_key=Config.GEMINI_API_KEY,
             temperature=0.1,
             convert_system_message_to_human=True
@@ -316,6 +340,10 @@ class DeepAgentWrapper:
         sandbox = SandboxManager.create_sandbox()
         url = SandboxManager.get_url(sandbox)
         
+        # Token tracking
+        total_input_tokens = 0
+        total_output_tokens = 0
+        
         # Yield sandbox URL
         yield ("sandbox_url", {"url": url})
 
@@ -348,6 +376,39 @@ class DeepAgentWrapper:
                 # Log the raw chunk for debugging
                 print(f"📦 Agent Chunk: {chunk}")
                 
+                # Try to extract token usage from chunk
+                # Gemini returns usage_metadata in responses
+                try:
+                    if 'model' in chunk:
+                        messages = chunk.get('model', {}).get('messages', [])
+                        for msg in messages:
+                            # Check for usage_metadata (Gemini's token tracking)
+                            if hasattr(msg, 'usage_metadata') and msg.usage_metadata:
+                                usage = msg.usage_metadata
+                                input_tokens = getattr(usage, 'prompt_token_count', 0) or getattr(usage, 'input_tokens', 0) or 0
+                                output_tokens = getattr(usage, 'candidates_token_count', 0) or getattr(usage, 'output_tokens', 0) or 0
+                                
+                                if input_tokens > 0 or output_tokens > 0:
+                                    total_input_tokens += input_tokens
+                                    total_output_tokens += output_tokens
+                                    print(f"📊 Token Usage: +{input_tokens} input, +{output_tokens} output")
+                            
+                            # Also check response_metadata for token counts
+                            if hasattr(msg, 'response_metadata') and msg.response_metadata:
+                                resp_meta = msg.response_metadata
+                                if 'token_usage' in resp_meta:
+                                    usage = resp_meta['token_usage']
+                                    input_tokens = usage.get('prompt_tokens', 0) or usage.get('input_tokens', 0)
+                                    output_tokens = usage.get('completion_tokens', 0) or usage.get('output_tokens', 0)
+                                    
+                                    if input_tokens > 0 or output_tokens > 0:
+                                        total_input_tokens += input_tokens
+                                        total_output_tokens += output_tokens
+                                        print(f"📊 Token Usage (meta): +{input_tokens} input, +{output_tokens} output")
+                except Exception as e:
+                    # Don't fail on token tracking errors
+                    print(f"⚠️ Token tracking error: {e}")
+                
                 # Yield each chunk as interaction_log event
                 yield ("interaction_log", chunk)
                 
@@ -355,6 +416,15 @@ class DeepAgentWrapper:
             print(f"❌ Agent Error: {e}")
             yield ("error", {"error": str(e)})
         finally:
+            # Yield final token usage
+            if total_input_tokens > 0 or total_output_tokens > 0:
+                yield ("token_usage", {
+                    "input_tokens": total_input_tokens,
+                    "output_tokens": total_output_tokens,
+                    "model_id": self.model_id
+                })
+                print(f"📊 Total Token Usage: {total_input_tokens} input, {total_output_tokens} output")
+            
             # Clean up sandbox
             # We do NOT kill the sandbox here so the user can continue to preview/interact
             # It will time out automatically based on the set_timeout value

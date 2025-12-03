@@ -78,15 +78,15 @@ PLANS: dict[Plan, PlanConfig] = {
     ),
 }
 
-TOP_UPS: list[TopUpConfig] = [
-    TopUpConfig(
+TOP_UPS: dict[str, TopUpConfig] = {
+    "standard": TopUpConfig(
         name="400 Points",
         points=400,
         price_cents=1500,  # $15
     ),
     # Add more top-up options here if needed
-    # TopUpConfig(name="1000 Points", points=1000, price_cents=3500),
-]
+    # "large": TopUpConfig(name="1000 Points", points=1000, price_cents=3500),
+}
 
 
 # =====================================================

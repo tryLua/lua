@@ -10,7 +10,8 @@ async def generate_code(
     prompt: str,
     project_id: Optional[str] = None,
     user_id: Optional[str] = None,
-    conversation_history: Optional[List[Dict[str, Any]]] = None
+    conversation_history: Optional[List[Dict[str, Any]]] = None,
+    model_id: Optional[str] = None,  # NEW: Model to use based on user's plan
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Generates code using the DeepAgent, handles persistence, and yields events.
@@ -92,7 +93,8 @@ async def generate_code(
     if existing_files_context:
         final_prompt = f"{existing_files_context}\n\nUser Request: {prompt}"
 
-    agent = DeepAgent()
+    # Initialize agent with model selection based on user's plan
+    agent = DeepAgent(model_id=model_id)
     
     full_content = ""
     activity_hashes = set()  # Track activities to prevent duplicates

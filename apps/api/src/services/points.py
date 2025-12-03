@@ -13,11 +13,11 @@ from typing import Optional, Tuple
 from prisma import Prisma
 from prisma.models import User, PointTransaction
 
-from config.pricing import (
+from src.config.pricing import (
     Plan, ResetPeriod, PLANS,
     calculate_points, should_reset_points
 )
-from config.models import get_model_for_user
+from src.config.models import get_model_for_user
 
 
 class InsufficientPointsError(Exception):

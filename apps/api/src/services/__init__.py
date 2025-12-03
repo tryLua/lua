@@ -7,9 +7,11 @@ from .points import (
     InsufficientPointsError,
     estimate_points_for_prompt,
 )
+from .payments import PaymentsService
 
 __all__ = [
     "PointsService",
     "InsufficientPointsError",
     "estimate_points_for_prompt",
+    "PaymentsService",
 ]
