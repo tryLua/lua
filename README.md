@@ -39,13 +39,13 @@ npm run dev
 
 ## 🛠️ Tech Stack
 
-| Component | Technology |
-|-----------|------------|
-| Frontend | React, TypeScript, Tailwind CSS, React Router v7 |
-| Backend | Python, FastAPI, LangChain, Gemini 2.5 |
-| Database | PostgreSQL + pgvector |
-| Sandbox | E2B (isolated execution) |
-| Auth | Better Auth |
+| Component | Technology                                       |
+| --------- | ------------------------------------------------ |
+| Frontend  | React, TypeScript, Tailwind CSS, React Router v7 |
+| Backend   | Python, FastAPI, LangChain, Gemini 2.5           |
+| Database  | PostgreSQL + pgvector                            |
+| Sandbox   | E2B (isolated execution)                         |
+| Auth      | Better Auth                                      |
 
 ## 📖 How It Works
 

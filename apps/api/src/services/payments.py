@@ -8,7 +8,7 @@ from typing import Optional, Literal
 from datetime import datetime, timezone
 
 from dodopayments import AsyncDodoPayments
-from prisma import Prisma
+from prisma import Prisma, Json
 from prisma.enums import Plan
 
 from src.config.pricing import PLANS, TOP_UPS, PlanConfig
@@ -95,6 +95,8 @@ class PaymentsService:
             },
             product_id=os.environ.get("DODO_PRO_PRODUCT_ID", "prod_pro_subscription"),
             quantity=1,
+            payment_link=True,  # Request a payment link URL
+            allowed_payment_method_types=["credit", "debit", "upi_collect", "upi_intent", "apple_pay", "google_pay", "paypal"],
             return_url=success_url or f"{base_url}/settings?payment=success",
             metadata={
                 "user_id": user_id,
@@ -106,11 +108,11 @@ class PaymentsService:
         logger.info(f"Created Pro subscription checkout for user {user_id}: {session.subscription_id}")
         
         return {
-            "checkout_url": session.customer.customer_id,  # Dodo returns customer portal URL
+            "checkout_url": session.payment_link,  # The hosted checkout URL
             "subscription_id": session.subscription_id,
             "plan": "PRO",
             "price": pro_plan.price_cents / 100,
-            "points": pro_plan.monthly_points
+            "points": pro_plan.points
         }
     
     async def create_topup_checkout(
@@ -165,6 +167,8 @@ class PaymentsService:
                 "product_id": os.environ.get("DODO_TOPUP_PRODUCT_ID", "prod_points_topup"),
                 "quantity": 1
             }],
+            payment_link=True,  # Request a payment link URL
+            allowed_payment_method_types=["credit", "debit", "upi_collect", "upi_intent", "apple_pay", "google_pay", "paypal"],
             return_url=success_url or f"{base_url}/settings?topup=success",
             metadata={
                 "user_id": user_id,
@@ -177,7 +181,7 @@ class PaymentsService:
         logger.info(f"Created top-up checkout for user {user_id}: {payment.payment_id}")
         
         return {
-            "checkout_url": payment.payment_link,
+            "checkout_url": payment.payment_link,  # The hosted checkout URL
             "payment_id": payment.payment_id,
             "topup_id": topup_id,
             "price": topup.price_cents / 100,
@@ -205,18 +209,31 @@ class PaymentsService:
             # Verify and parse webhook using Dodo SDK
             event = self.client.webhooks.unwrap(
                 payload.decode(),
-                {
+                headers={
                     "webhook-id": headers.get("webhook-id", ""),
                     "webhook-signature": headers.get("webhook-signature", ""),
                     "webhook-timestamp": headers.get("webhook-timestamp", "")
                 },
-                secret=self.webhook_secret
+                key=self.webhook_secret
             )
             
-            event_type = event.get("type", "")
-            data = event.get("data", {})
+            # Event can be a Pydantic model or dict-like object
+            # Try to access as attribute first, then as dict
+            if hasattr(event, 'type'):
+                event_type = event.type
+                data = event.data if hasattr(event, 'data') else {}
+            else:
+                event_type = event.get("type", "")
+                data = event.get("data", {})
+            
+            # Convert data to dict if it's a Pydantic model
+            if hasattr(data, 'model_dump'):
+                data = data.model_dump()
+            elif hasattr(data, 'dict'):
+                data = data.dict()
             
             logger.info(f"Processing webhook event: {event_type}")
+            logger.info(f"Event data: {data}")
             
             # Route to appropriate handler
             if event_type == "payment.succeeded":
@@ -249,36 +266,40 @@ class PaymentsService:
             # Add points to user
             points = int(metadata.get("points", 0))
             topup_id = metadata.get("topup_id", "standard")
+            payment_id = data.get("payment_id", "")
             
             if points > 0:
-                # Update user points
-                user = await self.db.user.update(
-                    where={"id": user_id},
-                    data={"points": {"increment": points}}
+                # Check if payment already processed (prevent duplicate webhooks)
+                existing_payment = await self.db.payment.find_unique(
+                    where={"dodoPaymentId": payment_id}
                 )
+                if existing_payment:
+                    logger.info(f"Payment {payment_id} already processed, skipping")
+                    return {"status": "already_processed", "payment_id": payment_id}
                 
-                # Create payment record
+                # Create payment record first (acts as a lock)
                 await self.db.payment.create(
                     data={
                         "userId": user_id,
-                        "dodoPaymentId": data.get("payment_id", ""),
+                        "dodoPaymentId": payment_id,
                         "amount": data.get("total_amount", 0),
                         "currency": data.get("currency", "USD"),
                         "status": "succeeded",
                         "productType": "top_up",
                         "pointsGranted": points,
-                        "metadata": metadata
+                        "metadata": Json(metadata)
                     }
                 )
                 
-                # Create point transaction
+                # Add points using PointsService (this handles user update + transaction)
                 from .points import PointsService
                 points_service = PointsService(self.db)
                 await points_service.add_points(
                     user_id=user_id,
                     points=points,
+                    transaction_type="TOP_UP",
                     description=f"Top-up: {topup_id}",
-                    payment_id=data.get("payment_id")
+                    payment_id=payment_id
                 )
                 
                 logger.info(f"Added {points} points to user {user_id} from top-up")
@@ -303,41 +324,50 @@ class PaymentsService:
         
         # Get Pro plan config
         pro_plan = PLANS["PRO"]
+        payment_id = data.get("payment_id", subscription_id or "")
         
-        # Update user to Pro plan
+        # Check if already processed (prevent duplicate webhooks)
+        existing_payment = await self.db.payment.find_unique(
+            where={"dodoPaymentId": payment_id}
+        )
+        if existing_payment:
+            logger.info(f"Subscription payment {payment_id} already processed, skipping")
+            return {"status": "already_processed", "payment_id": payment_id}
+        
+        # Update user to Pro plan (without adding points here - PointsService will do that)
         user = await self.db.user.update(
             where={"id": user_id},
             data={
                 "plan": Plan.PRO,
                 "subscriptionId": subscription_id,
-                "points": {"increment": pro_plan.monthly_points},
                 "freePointsResetAt": datetime.now(timezone.utc)  # Reset tracking
             }
         )
         
-        # Create payment record
+        # Create payment record first (acts as a lock)
         await self.db.payment.create(
             data={
                 "userId": user_id,
-                "dodoPaymentId": data.get("payment_id", subscription_id or ""),
+                "dodoPaymentId": payment_id,
                 "amount": pro_plan.price_cents,
                 "currency": "USD",
                 "status": "succeeded",
                 "productType": "pro_subscription",
-                "pointsGranted": pro_plan.monthly_points,
-                "metadata": {
+                "pointsGranted": pro_plan.points,
+                "metadata": Json({
                     "subscription_id": subscription_id,
                     "plan": "PRO"
-                }
+                })
             }
         )
         
-        # Create point transaction
+        # Add points using PointsService (this handles user update + transaction)
         from .points import PointsService
         points_service = PointsService(self.db)
         await points_service.add_points(
             user_id=user_id,
-            points=pro_plan.monthly_points,
+            points=pro_plan.points,
+            transaction_type="SUBSCRIPTION",
             description="Pro subscription activated",
             payment_id=subscription_id
         )
@@ -347,7 +377,7 @@ class PaymentsService:
             "status": "success",
             "type": "subscription_active",
             "plan": "PRO",
-            "points_added": pro_plan.monthly_points,
+            "points_added": pro_plan.points,
             "user_id": user_id
         }
     
@@ -402,49 +432,60 @@ class PaymentsService:
         
         # Get Pro plan config
         pro_plan = PLANS["PRO"]
+        payment_id = data.get("payment_id", subscription_id)
         
-        # Reset points for new billing period
-        await self.db.user.update(
-            where={"id": user.id},
-            data={
-                "points": pro_plan.monthly_points,  # Reset to monthly allocation
-                "freePointsResetAt": datetime.now(timezone.utc)
-            }
+        # Check if already processed (prevent duplicate webhooks)
+        existing_payment = await self.db.payment.find_unique(
+            where={"dodoPaymentId": payment_id}
         )
+        if existing_payment:
+            logger.info(f"Renewal payment {payment_id} already processed, skipping")
+            return {"status": "already_processed", "payment_id": payment_id}
         
-        # Create payment record
+        # Create payment record first (acts as a lock)
         await self.db.payment.create(
             data={
                 "userId": user.id,
-                "dodoPaymentId": data.get("payment_id", subscription_id),
+                "dodoPaymentId": payment_id,
                 "amount": pro_plan.price_cents,
                 "currency": "USD",
                 "status": "succeeded",
                 "productType": "pro_subscription",
-                "pointsGranted": pro_plan.monthly_points,
-                "metadata": {
+                "pointsGranted": pro_plan.points,
+                "metadata": Json({
                     "subscription_id": subscription_id,
                     "plan": "PRO",
                     "renewal": True
-                }
+                })
             }
         )
         
-        # Create point transaction
+        # Reset points for new billing period using PointsService
+        # First set to 0, then add monthly allocation
+        await self.db.user.update(
+            where={"id": user.id},
+            data={
+                "points": 0,  # Reset to 0 first
+                "freePointsResetAt": datetime.now(timezone.utc)
+            }
+        )
+        
+        # Add monthly points using PointsService
         from .points import PointsService
         points_service = PointsService(self.db)
         await points_service.add_points(
             user_id=user.id,
-            points=pro_plan.monthly_points,
+            points=pro_plan.points,
+            transaction_type="SUBSCRIPTION",
             description="Pro subscription renewed",
             payment_id=subscription_id
         )
         
-        logger.info(f"User {user.id} subscription renewed - points reset to {pro_plan.monthly_points}")
+        logger.info(f"User {user.id} subscription renewed - points reset to {pro_plan.points}")
         return {
             "status": "success",
             "type": "subscription_renewed",
-            "points_reset": pro_plan.monthly_points,
+            "points_reset": pro_plan.points,
             "user_id": user.id
         }
     

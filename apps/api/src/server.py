@@ -2,29 +2,52 @@
 FastAPI server for Lua AI Builder
 Provides RESTful API endpoints for the AI agent
 """
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 import json
 import asyncio
+import os
+import logging
 from src.config.settings import Config
 from src.database.client import db, connect_db, disconnect_db
 from src.functions.generate import generate_code
 from src.services.points import PointsService, InsufficientPointsError
 from src.services.payments import PaymentsService
 from src.config import get_model_for_user, calculate_points, PLANS, TOP_UPS, Plan
+from src.middleware import (
+    get_current_user,
+    get_optional_user,
+    require_ownership,
+    verify_project_ownership,
+    rate_limit,
+    SecurityHeadersMiddleware,
+)
+
+# Setup logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Lua AI Builder API", version="1.0.0")
+
+# CORS middleware - use environment variable for allowed origins
+ALLOWED_ORIGINS = os.environ.get(
+    "CORS_ORIGINS", 
+    "http://localhost:5173,http://localhost:3000"
+).split(",")
+
+# Security headers middleware (add first)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure this properly in production
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
 )
 
 @app.on_event("startup")
@@ -35,15 +58,25 @@ async def startup():
 async def shutdown():
     await disconnect_db()
 
+# Input validation constants
+MAX_PROMPT_LENGTH = 50000  # 50k characters max
+MAX_PROJECT_NAME_LENGTH = 100
+MAX_DESCRIPTION_LENGTH = 500
+
 class GenerateRequest(BaseModel):
-    prompt: str
+    prompt: str = Field(..., min_length=1, max_length=MAX_PROMPT_LENGTH)
     conversation_history: Optional[List[Dict[str, Any]]] = None
-    project_id: Optional[str] = None
-    user_id: Optional[str] = None
+    project_id: Optional[str] = Field(None, max_length=50)
+    user_id: Optional[str] = Field(None, max_length=50)
 
 class GenerateResponse(BaseModel):
     status: str
     message: str
+
+class CreateProjectRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=50)
+    name: str = Field(..., min_length=1, max_length=MAX_PROJECT_NAME_LENGTH)
+    description: Optional[str] = Field(None, max_length=MAX_DESCRIPTION_LENGTH)
 
 @app.get("/")
 async def root():
@@ -82,19 +115,26 @@ def custom_serializer(obj):
 
 from src.functions.projects import get_user_projects, create_project
 
-class CreateProjectRequest(BaseModel):
-    user_id: str
-    name: str
-    description: Optional[str] = None
-
 @app.get("/api/projects")
-async def list_projects(user_id: str):
-    """List projects for a user"""
+async def list_projects(
+    user_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """List projects for a user (requires authentication)"""
+    # Users can only list their own projects
+    if user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only list your own projects")
     return await get_user_projects(user_id)
 
 @app.post("/api/projects")
-async def create_new_project(request: CreateProjectRequest):
-    """Create a new project"""
+async def create_new_project(
+    request: CreateProjectRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """Create a new project (requires authentication)"""
+    # Users can only create projects for themselves
+    if request.user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only create projects for yourself")
     project = await create_project(request.user_id, request.name, request.description)
     if not project:
         raise HTTPException(status_code=500, detail="Failed to create project")
@@ -103,15 +143,21 @@ async def create_new_project(request: CreateProjectRequest):
 from src.functions.projects import get_project_files
 
 @app.get("/api/projects/{project_id}/files")
-async def get_files(project_id: str):
-    """Get all files for a project"""
+async def get_files(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Get all files for a project (requires ownership)"""
     return await get_project_files(project_id)
 
 from src.functions.projects import start_project_preview
 
 @app.post("/api/projects/{project_id}/preview")
-async def preview_project(project_id: str):
-    """Start a preview sandbox for the project"""
+async def preview_project(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Start a preview sandbox for the project (requires ownership)"""
     url = await start_project_preview(project_id)
     if not url:
         raise HTTPException(status_code=500, detail="Failed to start preview")
@@ -120,19 +166,27 @@ async def preview_project(project_id: str):
 from src.functions.projects import get_project_messages
 
 @app.get("/api/projects/{project_id}/messages")
-async def get_messages(project_id: str):
-    """Get conversation history for a project"""
+async def get_messages(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Get conversation history for a project (requires ownership)"""
     return await get_project_messages(project_id)
 
 
 # =========================================================================
-# USER & BILLING ENDPOINTS
+# USER & BILLING ENDPOINTS (Protected)
 # =========================================================================
 
 @app.get("/api/user/{user_id}/billing")
-async def get_user_billing(user_id: str):
+async def get_user_billing(
+    user_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
     """
     Get user's billing information including points, plan, and usage.
+    Requires authentication and ownership verification.
     """
     try:
         ps = PointsService(db)
@@ -154,44 +208,67 @@ async def get_user_billing(user_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error getting billing info: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get billing info")
 
 
 @app.get("/api/user/{user_id}/transactions")
-async def get_user_transactions(user_id: str, limit: int = 20, offset: int = 0):
+async def get_user_transactions(
+    user_id: str,
+    limit: int = 20,
+    offset: int = 0,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
     """
     Get user's point transaction history.
+    Requires authentication and ownership verification.
     """
+    # Validate query params
+    if limit < 1 or limit > 100:
+        limit = 20
+    if offset < 0:
+        offset = 0
+        
     try:
         ps = PointsService(db)
         transactions = await ps.get_transaction_history(user_id, limit, offset)
         return {"transactions": transactions}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error getting transactions: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get transactions")
 
 
 # =========================================================================
-# PAYMENT ENDPOINTS (Dodo Payments)
+# PAYMENT ENDPOINTS (Dodo Payments) - Protected
 # =========================================================================
 
 class CheckoutRequest(BaseModel):
-    user_id: str
-    success_url: Optional[str] = None
-    cancel_url: Optional[str] = None
+    user_id: str = Field(..., min_length=1, max_length=50)
+    success_url: Optional[str] = Field(None, max_length=500)
+    cancel_url: Optional[str] = Field(None, max_length=500)
 
 class TopupCheckoutRequest(BaseModel):
-    user_id: str
-    topup_id: str = "standard"
-    success_url: Optional[str] = None
-    cancel_url: Optional[str] = None
+    user_id: str = Field(..., min_length=1, max_length=50)
+    topup_id: str = Field(default="standard", max_length=50)
+    success_url: Optional[str] = Field(None, max_length=500)
+    cancel_url: Optional[str] = Field(None, max_length=500)
 
 
 @app.post("/api/payments/checkout/pro")
-async def create_pro_checkout(request: CheckoutRequest):
+async def create_pro_checkout(
+    request: CheckoutRequest,
+    current_user: dict = Depends(get_current_user)
+):
     """
     Create a checkout session for Pro subscription upgrade.
     Returns checkout URL to redirect user to Dodo payment page.
+    Requires authentication.
     """
+    # Verify user is creating checkout for themselves
+    if request.user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only create checkout for yourself")
+    
     try:
         payments = PaymentsService(db)
         result = await payments.create_pro_checkout(
@@ -203,15 +280,24 @@ async def create_pro_checkout(request: CheckoutRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Checkout error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create checkout")
 
 
 @app.post("/api/payments/checkout/topup")
-async def create_topup_checkout(request: TopupCheckoutRequest):
+async def create_topup_checkout(
+    request: TopupCheckoutRequest,
+    current_user: dict = Depends(get_current_user)
+):
     """
     Create a checkout session for points top-up.
     Returns checkout URL for one-time payment.
+    Requires authentication.
     """
+    # Verify user is creating checkout for themselves
+    if request.user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only create checkout for yourself")
+    
     try:
         payments = PaymentsService(db)
         result = await payments.create_topup_checkout(
@@ -224,7 +310,8 @@ async def create_topup_checkout(request: TopupCheckoutRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Topup checkout error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create checkout")
 
 
 @app.get("/api/payments/topups")
@@ -247,9 +334,14 @@ async def list_topup_packages():
 
 
 @app.get("/api/user/{user_id}/subscription")
-async def get_subscription_status(user_id: str):
+async def get_subscription_status(
+    user_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
     """
     Get user's current subscription status.
+    Requires authentication and ownership verification.
     """
     try:
         payments = PaymentsService(db)
@@ -257,14 +349,20 @@ async def get_subscription_status(user_id: str):
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Subscription status error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get subscription status")
 
 
 @app.post("/api/user/{user_id}/subscription/cancel")
-async def cancel_subscription(user_id: str):
+async def cancel_subscription(
+    user_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
     """
     Cancel user's Pro subscription.
     User keeps Pro access until end of billing period.
+    Requires authentication and ownership verification.
     """
     try:
         payments = PaymentsService(db)
@@ -272,7 +370,8 @@ async def cancel_subscription(user_id: str):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Subscription cancel error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to cancel subscription")
 
 
 @app.post("/api/webhooks/dodo")
@@ -303,11 +402,14 @@ async def dodo_webhook(request: Request):
 
 
 # =========================================================================
-# GENERATE ENDPOINT (with Points Integration)
+# GENERATE ENDPOINT (with Points Integration) - Protected
 # =========================================================================
 
 @app.post("/api/generate")
-async def generate(request: GenerateRequest):
+async def generate(
+    request: GenerateRequest,
+    current_user: dict = Depends(get_current_user)
+):
     """
     Generate code based on prompt.
     
@@ -319,13 +421,17 @@ async def generate(request: GenerateRequest):
     5. On error: refund if AI wasn't called, charge partial if it was
     
     Returns a streaming response with Server-Sent Events.
+    Requires authentication.
     """
-    # Validate user_id is provided
-    if not request.user_id:
-        raise HTTPException(status_code=400, detail="user_id is required")
+    # Use authenticated user's ID if not provided
+    user_id = request.user_id or current_user["user_id"]
+    
+    # Verify user is generating for themselves
+    if user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only generate for yourself")
     
     # Get user and check points
-    user = await db.user.find_unique(where={"id": request.user_id})
+    user = await db.user.find_unique(where={"id": user_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -340,7 +446,7 @@ async def generate(request: GenerateRequest):
     
     # Check if user has enough points
     ps = PointsService(db)
-    has_enough, balance = await ps.check_points(request.user_id, estimated_points)
+    has_enough, balance = await ps.check_points(user_id, estimated_points)
     
     if not has_enough:
         raise HTTPException(
@@ -359,7 +465,7 @@ async def generate(request: GenerateRequest):
     try:
         # Reserve points
         reservation = await ps.reserve_points(
-            user_id=request.user_id,
+            user_id=user_id,
             estimated_points=estimated_points,
             project_id=request.project_id
         )
@@ -377,7 +483,7 @@ async def generate(request: GenerateRequest):
                 async for event in generate_code(
                     prompt=request.prompt,
                     project_id=request.project_id,
-                    user_id=request.user_id,
+                    user_id=user_id,
                     conversation_history=request.conversation_history,
                     model_id=model_config.id,  # Pass model to use
                 ):
@@ -415,7 +521,7 @@ async def generate(request: GenerateRequest):
                     )
                 
                 # Get updated balance
-                updated_user = await db.user.find_unique(where={"id": request.user_id})
+                updated_user = await db.user.find_unique(where={"id": user_id})
                 
                 # Send final billing event
                 yield f'data: {json.dumps({"type": "billing_final", "data": {"points_charged": actual_points, "new_balance": updated_user.points}}, default=custom_serializer)}\n\n'

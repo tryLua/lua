@@ -28,8 +28,10 @@ export default function Editor() {
     if (projectId) {
       const fetchFiles = async () => {
         try {
-          const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || "http://localhost:8000";
-          const response = await fetch(`${engineUrl}/api/projects/${projectId}/files`);
+          const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
+          const response = await fetch(`${engineUrl}/api/projects/${projectId}/files`, {
+            credentials: 'include', // Send session cookies for auth
+          });
           if (response.ok) {
             const files = await response.json();
             // Transform to file tree format if needed, or just array
@@ -42,7 +44,10 @@ export default function Editor() {
 
               // Start Preview automatically
               // We do this in a separate async call to not block file rendering
-              fetch(`${engineUrl}/api/projects/${projectId}/preview`, { method: 'POST' })
+              fetch(`${engineUrl}/api/projects/${projectId}/preview`, { 
+                method: 'POST',
+                credentials: 'include', // Send session cookies for auth
+              })
                 .then(res => res.json())
                 .then(data => {
                   if (data.url) {

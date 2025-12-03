@@ -108,8 +108,10 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
     if (projectId) {
       const fetchMessages = async () => {
         try {
-          const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || "http://localhost:8000";
-          const response = await fetch(`${engineUrl}/api/projects/${projectId}/messages`);
+          const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
+          const response = await fetch(`${engineUrl}/api/projects/${projectId}/messages`, {
+            credentials: 'include', // Send session cookies for auth
+          });
           if (response.ok) {
             const history = await response.json();
             if (Array.isArray(history) && history.length > 0) {
@@ -258,10 +260,11 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
     setMessages((prev) => [...prev, assistantMessage]);
 
     try {
-      const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || "http://localhost:8000";
+      const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
       const response = await fetch(`${engineUrl}/api/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: 'include', // Send session cookies for auth
         body: JSON.stringify({
           prompt: textToSend,
           project_id: projectId,
@@ -426,13 +429,13 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
           >
             My Projects
           </button>
-          <button
-            type="button"
+          <Link
+            to="/settings"
             className="cursor-pointer rounded border border-white/15 bg-white/5 px-1 py-1 text-[10px] text-white transition-colors hover:bg-white/15"
             title="Settings"
           >
             <Settings className="h-3.5 w-3.5" />
-          </button>
+          </Link>
         </div>
       </div>
       {/* Project info section */}
