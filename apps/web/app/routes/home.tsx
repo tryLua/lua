@@ -2,7 +2,7 @@ import type { Route } from "./+types/home";
 import { usePromptStore } from "../stores/prompt-store";
 import { useNavigate } from "react-router";
 import { useRef, useState, useEffect } from "react";
-import { Paperclip, ArrowUp, Zap, LogOut, User, Plus, Folder } from "lucide-react";
+import { ArrowUp, Zap, User, Folder, Settings } from "lucide-react";
 import Pricing from "../components/pricing";
 import ExtensionBanner from "../components/extension-banner";
 import Footer from "../components/footer";
@@ -54,9 +54,10 @@ export default function Home() {
     if (!session?.user?.id) return;
     setIsLoadingProjects(true);
     try {
-      // Use the LUA_ENGINE_URL from env or default to localhost:8000
-      const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || "http://localhost:8000";
-      const response = await fetch(`${engineUrl}/api/projects?user_id=${session.user.id}`);
+      const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
+      const response = await fetch(`${engineUrl}/api/projects?user_id=${session.user.id}`, {
+        credentials: 'include', // Send session cookies for auth
+      });
       if (response.ok) {
         const data = await response.json();
         setProjects(data);
@@ -71,10 +72,11 @@ export default function Home() {
   const createProject = async (name: string, description: string = "") => {
     if (!session?.user?.id) return null;
     try {
-      const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || "http://localhost:8000";
+      const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
       const response = await fetch(`${engineUrl}/api/projects`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: 'include', // Send session cookies for auth
         body: JSON.stringify({
           user_id: session.user.id,
           name,
@@ -151,7 +153,7 @@ export default function Home() {
             <div className="font-serif text-2xl text-white">Lua</div>
             <div>
               {session ? (
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-3">
                   <div className="flex items-center gap-2 text-white">
                     {session.user.image ? (
                       <img src={session.user.image} alt={session.user.name || "User"} className="h-8 w-8 rounded-full" />
@@ -162,6 +164,13 @@ export default function Home() {
                     )}
                     <span className="text-sm font-medium">{session.user.name}</span>
                   </div>
+                  <button
+                    className="cursor-pointer rounded-full bg-white/10 p-2 text-white transition-all hover:bg-white/20"
+                    onClick={() => navigate("/settings")}
+                    title="Settings"
+                  >
+                    <Settings className="h-4 w-4" />
+                  </button>
                   <button
                     className="cursor-pointer rounded-full bg-white/10 px-4 py-1.5 text-sm font-semibold text-white transition-all hover:bg-white/20"
                     onClick={handleLogout}
@@ -344,12 +353,21 @@ export default function Home() {
             </button>
           </div>
           {session ? (
-            <button
-              className="cursor-pointer rounded-full bg-white px-4 py-1.5 text-sm font-semibold text-black transition-all hover:bg-white/90"
-              onClick={handleLogout}
-            >
-              Log out
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                className="cursor-pointer rounded-full bg-white/10 p-2 text-white transition-all hover:bg-white/20"
+                onClick={() => navigate("/settings")}
+                title="Settings"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+              <button
+                className="cursor-pointer rounded-full bg-white px-4 py-1.5 text-sm font-semibold text-black transition-all hover:bg-white/90"
+                onClick={handleLogout}
+              >
+                Log out
+              </button>
+            </div>
           ) : (
             <button
               className="cursor-pointer rounded-full bg-white px-4 py-1.5 text-sm font-semibold text-black transition-all hover:bg-white/90"

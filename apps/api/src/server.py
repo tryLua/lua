@@ -2,26 +2,50 @@
 FastAPI server for Lua AI Builder
 Provides RESTful API endpoints for the AI agent
 """
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 import json
 import asyncio
+import os
+import logging
 from src.config.settings import Config
 from src.database.client import db, connect_db, disconnect_db
 from src.functions.generate import generate_code
+from src.services.points import PointsService, InsufficientPointsError
+from src.services.payments import PaymentsService
+from src.config import get_model_for_user, calculate_points, PLANS, TOP_UPS, Plan
+from src.middleware import (
+    get_current_user,
+    require_ownership,
+    verify_project_ownership,
+    SecurityHeadersMiddleware,
+)
+
+# Setup logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Lua AI Builder API", version="1.0.0")
+
+# CORS middleware - use environment variable for allowed origins
+ALLOWED_ORIGINS = os.environ.get(
+    "CORS_ORIGINS", 
+    "http://localhost:5173,http://localhost:3000"
+).split(",")
+
+# Security headers middleware (add first)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure this properly in production
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
 )
 
 @app.on_event("startup")
@@ -32,15 +56,25 @@ async def startup():
 async def shutdown():
     await disconnect_db()
 
+# Input validation constants
+MAX_PROMPT_LENGTH = 50000  # 50k characters max
+MAX_PROJECT_NAME_LENGTH = 100
+MAX_DESCRIPTION_LENGTH = 500
+
 class GenerateRequest(BaseModel):
-    prompt: str
+    prompt: str = Field(..., min_length=1, max_length=MAX_PROMPT_LENGTH)
     conversation_history: Optional[List[Dict[str, Any]]] = None
-    project_id: Optional[str] = None
-    user_id: Optional[str] = None
+    project_id: Optional[str] = Field(None, max_length=50)
+    user_id: Optional[str] = Field(None, max_length=50)
 
 class GenerateResponse(BaseModel):
     status: str
     message: str
+
+class CreateProjectRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=50)
+    name: str = Field(..., min_length=1, max_length=MAX_PROJECT_NAME_LENGTH)
+    description: Optional[str] = Field(None, max_length=MAX_DESCRIPTION_LENGTH)
 
 @app.get("/")
 async def root():
@@ -79,19 +113,26 @@ def custom_serializer(obj):
 
 from src.functions.projects import get_user_projects, create_project
 
-class CreateProjectRequest(BaseModel):
-    user_id: str
-    name: str
-    description: Optional[str] = None
-
 @app.get("/api/projects")
-async def list_projects(user_id: str):
-    """List projects for a user"""
+async def list_projects(
+    user_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """List projects for a user (requires authentication)"""
+    # Users can only list their own projects
+    if user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only list your own projects")
     return await get_user_projects(user_id)
 
 @app.post("/api/projects")
-async def create_new_project(request: CreateProjectRequest):
-    """Create a new project"""
+async def create_new_project(
+    request: CreateProjectRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """Create a new project (requires authentication)"""
+    # Users can only create projects for themselves
+    if request.user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only create projects for yourself")
     project = await create_project(request.user_id, request.name, request.description)
     if not project:
         raise HTTPException(status_code=500, detail="Failed to create project")
@@ -100,15 +141,21 @@ async def create_new_project(request: CreateProjectRequest):
 from src.functions.projects import get_project_files
 
 @app.get("/api/projects/{project_id}/files")
-async def get_files(project_id: str):
-    """Get all files for a project"""
+async def get_files(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Get all files for a project (requires ownership)"""
     return await get_project_files(project_id)
 
 from src.functions.projects import start_project_preview
 
 @app.post("/api/projects/{project_id}/preview")
-async def preview_project(project_id: str):
-    """Start a preview sandbox for the project"""
+async def preview_project(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Start a preview sandbox for the project (requires ownership)"""
     url = await start_project_preview(project_id)
     if not url:
         raise HTTPException(status_code=500, detail="Failed to start preview")
@@ -117,29 +164,391 @@ async def preview_project(project_id: str):
 from src.functions.projects import get_project_messages
 
 @app.get("/api/projects/{project_id}/messages")
-async def get_messages(project_id: str):
-    """Get conversation history for a project"""
+async def get_messages(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Get conversation history for a project (requires ownership)"""
     return await get_project_messages(project_id)
 
-@app.post("/api/generate")
-async def generate(request: GenerateRequest):
+
+# =========================================================================
+# USER & BILLING ENDPOINTS (Protected)
+# =========================================================================
+
+@app.get("/api/user/{user_id}/billing")
+async def get_user_billing(
+    user_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
     """
-    Generate code based on prompt
-    Returns a streaming response with Server-Sent Events
+    Get user's billing information including points, plan, and usage.
+    Requires authentication and ownership verification.
     """
     try:
+        ps = PointsService(db)
+        info = await ps.get_user_points(user_id)
+        
+        if not info:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        # Add plan details
+        plan_enum = Plan.PRO if info["plan"] == "PRO" else Plan.FREE
+        plan_config = PLANS[plan_enum]
+        
+        return {
+            **info,
+            "plan_price": plan_config.price_cents / 100,
+            "plan_points": plan_config.points,
+            "can_top_up": info["plan"] == "PRO",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting billing info: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get billing info")
+
+
+@app.get("/api/user/{user_id}/transactions")
+async def get_user_transactions(
+    user_id: str,
+    limit: int = 20,
+    offset: int = 0,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
+    """
+    Get user's point transaction history.
+    Requires authentication and ownership verification.
+    """
+    # Validate query params
+    if limit < 1 or limit > 100:
+        limit = 20
+    if offset < 0:
+        offset = 0
+        
+    try:
+        ps = PointsService(db)
+        transactions = await ps.get_transaction_history(user_id, limit, offset)
+        return {"transactions": transactions}
+    except Exception as e:
+        logger.error(f"Error getting transactions: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get transactions")
+
+
+# =========================================================================
+# PAYMENT ENDPOINTS (Dodo Payments) - Protected
+# =========================================================================
+
+class CheckoutRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=50)
+    success_url: Optional[str] = Field(None, max_length=500)
+    cancel_url: Optional[str] = Field(None, max_length=500)
+
+class TopupCheckoutRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=50)
+    topup_id: str = Field(default="standard", max_length=50)
+    success_url: Optional[str] = Field(None, max_length=500)
+    cancel_url: Optional[str] = Field(None, max_length=500)
+
+
+@app.post("/api/payments/checkout/pro")
+async def create_pro_checkout(
+    request: CheckoutRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Create a checkout session for Pro subscription upgrade.
+    Returns checkout URL to redirect user to Dodo payment page.
+    Requires authentication.
+    """
+    # Verify user is creating checkout for themselves
+    if request.user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only create checkout for yourself")
+    
+    try:
+        payments = PaymentsService(db)
+        result = await payments.create_pro_checkout(
+            user_id=request.user_id,
+            success_url=request.success_url,
+            cancel_url=request.cancel_url
+        )
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Checkout error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create checkout")
+
+
+@app.post("/api/payments/checkout/topup")
+async def create_topup_checkout(
+    request: TopupCheckoutRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Create a checkout session for points top-up.
+    Returns checkout URL for one-time payment.
+    Requires authentication.
+    """
+    # Verify user is creating checkout for themselves
+    if request.user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only create checkout for yourself")
+    
+    try:
+        payments = PaymentsService(db)
+        result = await payments.create_topup_checkout(
+            user_id=request.user_id,
+            topup_id=request.topup_id,
+            success_url=request.success_url,
+            cancel_url=request.cancel_url
+        )
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Topup checkout error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create checkout")
+
+
+@app.get("/api/payments/topups")
+async def list_topup_packages():
+    """
+    List available top-up packages.
+    """
+    return {
+        "topups": [
+            {
+                "id": topup_id,
+                "name": config.name,
+                "points": config.points,
+                "price": config.price_cents / 100,
+                "currency": "USD"
+            }
+            for topup_id, config in TOP_UPS.items()
+        ]
+    }
+
+
+@app.get("/api/user/{user_id}/subscription")
+async def get_subscription_status(
+    user_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
+    """
+    Get user's current subscription status.
+    Requires authentication and ownership verification.
+    """
+    try:
+        payments = PaymentsService(db)
+        return await payments.get_subscription_status(user_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Subscription status error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get subscription status")
+
+
+@app.post("/api/user/{user_id}/subscription/cancel")
+async def cancel_subscription(
+    user_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(require_ownership("user_id"))
+):
+    """
+    Cancel user's Pro subscription.
+    User keeps Pro access until end of billing period.
+    Requires authentication and ownership verification.
+    """
+    try:
+        payments = PaymentsService(db)
+        return await payments.cancel_subscription(user_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Subscription cancel error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to cancel subscription")
+
+
+@app.post("/api/webhooks/dodo")
+async def dodo_webhook(request: Request):
+    """
+    Webhook endpoint for Dodo Payments events.
+    
+    Handles:
+    - payment.succeeded (top-ups)
+    - subscription.active (Pro upgrades)
+    - subscription.cancelled (downgrades)
+    - subscription.renewed (monthly renewals)
+    """
+    try:
+        # Get raw body for signature verification
+        body = await request.body()
+        headers = dict(request.headers)
+        
+        payments = PaymentsService(db)
+        result = await payments.handle_webhook(body, headers)
+        
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Webhook error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# =========================================================================
+# GENERATE ENDPOINT (with Points Integration) - Protected
+# =========================================================================
+
+@app.post("/api/generate")
+async def generate(
+    request: GenerateRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Generate code based on prompt.
+    
+    Flow:
+    1. Validate user exists and has points
+    2. Reserve estimated points
+    3. Run AI generation (streaming)
+    4. Finalize points based on actual usage
+    5. On error: refund if AI wasn't called, charge partial if it was
+    
+    Returns a streaming response with Server-Sent Events.
+    Requires authentication.
+    """
+    # Use authenticated user's ID if not provided
+    user_id = request.user_id or current_user["user_id"]
+    
+    # Verify user is generating for themselves
+    if user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Can only generate for yourself")
+    
+    # Get user and check points
+    user = await db.user.find_unique(where={"id": user_id})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Estimate points needed (rough estimate based on prompt length)
+    # We'll estimate: prompt tokens + estimated output (3x prompt)
+    estimated_input = len(request.prompt) // 4 + 5000  # Prompt + system context
+    estimated_output = estimated_input * 3  # Output typically 3x input
+    estimated_points = calculate_points(estimated_input, estimated_output)
+    
+    # Ensure minimum 1 point
+    estimated_points = max(1, estimated_points)
+    
+    # Check if user has enough points
+    ps = PointsService(db)
+    has_enough, balance = await ps.check_points(user_id, estimated_points)
+    
+    if not has_enough:
+        raise HTTPException(
+            status_code=402,  # Payment Required
+            detail={
+                "error": "insufficient_points",
+                "required": estimated_points,
+                "available": balance,
+                "message": f"You need {estimated_points} points but only have {balance}. Please upgrade or top-up."
+            }
+        )
+    
+    # Get the appropriate model for this user's plan
+    model_config = get_model_for_user(user.plan)
+    
+    try:
+        # Reserve points
+        reservation = await ps.reserve_points(
+            user_id=user_id,
+            estimated_points=estimated_points,
+            project_id=request.project_id
+        )
+        
         async def event_generator():
-            async for event in generate_code(
-                prompt=request.prompt,
-                project_id=request.project_id,
-                user_id=request.user_id,
-                conversation_history=request.conversation_history
-            ):
-                # Log outgoing event
-                print(f"📤 Sending Event: {event['type']}")
+            total_input_tokens = 0
+            total_output_tokens = 0
+            ai_was_called = False
+            error_occurred = False
+            
+            try:
+                # Send initial event with reservation info
+                yield f'data: {json.dumps({"type": "billing", "data": {"reserved_points": estimated_points, "balance_after": balance - estimated_points}}, default=custom_serializer)}\n\n'
                 
-                # Format as Server-Sent Event
-                yield f'data: {json.dumps(event, default=custom_serializer)}\n\n'
+                async for event in generate_code(
+                    prompt=request.prompt,
+                    project_id=request.project_id,
+                    user_id=user_id,
+                    conversation_history=request.conversation_history,
+                    model_id=model_config.id,  # Pass model to use
+                ):
+                    ai_was_called = True
+                    
+                    # Track token usage from events
+                    if event.get("type") == "token_usage":
+                        total_input_tokens += event.get("data", {}).get("input_tokens", 0)
+                        total_output_tokens += event.get("data", {}).get("output_tokens", 0)
+                    
+                    # Log outgoing event
+                    print(f"📤 Sending Event: {event['type']}")
+                    
+                    # Format as Server-Sent Event
+                    yield f'data: {json.dumps(event, default=custom_serializer)}\n\n'
+                
+                # Finalize points with actual usage
+                if total_input_tokens > 0 or total_output_tokens > 0:
+                    actual_points = await ps.finalize_points(
+                        reservation=reservation,
+                        input_tokens=total_input_tokens,
+                        output_tokens=total_output_tokens,
+                        model_id=model_config.id,
+                        project_id=request.project_id
+                    )
+                else:
+                    # No tokens reported - use estimate as fallback
+                    # This handles agents that don't report token usage
+                    actual_points = await ps.finalize_points(
+                        reservation=reservation,
+                        input_tokens=estimated_input,
+                        output_tokens=estimated_output // 2,  # Conservative estimate
+                        model_id=model_config.id,
+                        project_id=request.project_id
+                    )
+                
+                # Get updated balance
+                updated_user = await db.user.find_unique(where={"id": user_id})
+                
+                # Send final billing event
+                yield f'data: {json.dumps({"type": "billing_final", "data": {"points_charged": actual_points, "new_balance": updated_user.points}}, default=custom_serializer)}\n\n'
+                
+            except Exception as e:
+                logger.error(f"Error in generate: {e}")
+                
+                if ai_was_called and (total_input_tokens > 0 or total_output_tokens > 0):
+                    # AI was called and used tokens - charge for what was used
+                    try:
+                        actual_points = await ps.charge_partial(
+                            reservation=reservation,
+                            input_tokens=total_input_tokens,
+                            output_tokens=total_output_tokens,
+                            model_id=model_config.id,
+                            reason=f"Partial: {str(e)[:50]}"
+                        )
+                        yield f'data: {json.dumps({"type": "billing_partial", "data": {"points_charged": actual_points, "reason": "Error after partial generation"}}, default=custom_serializer)}\n\n'
+                    except Exception as billing_err:
+                        print(f"❌ Billing error: {billing_err}")
+                else:
+                    # AI was never called or returned 0 tokens - full refund
+                    try:
+                        await ps.refund_points(reservation, f"Server error: {str(e)[:50]}")
+                        yield f'data: {json.dumps({"type": "billing_refund", "data": {"points_refunded": estimated_points, "reason": "Error before AI generation"}}, default=custom_serializer)}\n\n'
+                    except Exception as billing_err:
+                        print(f"❌ Refund error: {billing_err}")
+                
+                yield f'data: {json.dumps({"type": "error", "data": {"error": str(e)}}, default=custom_serializer)}\n\n'
         
         return StreamingResponse(
             event_generator(),
@@ -151,6 +560,15 @@ async def generate(request: GenerateRequest):
             }
         )
     
+    except InsufficientPointsError as e:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "insufficient_points",
+                "required": e.required,
+                "available": e.available,
+            }
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
