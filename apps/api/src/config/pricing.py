@@ -1,10 +1,19 @@
 """
 Pricing Configuration for Lua AI Web Builder
 
-This file defines all pricing tiers, point calculations, and reset policies.
-Update this file to change pricing without touching business logic.
+CREDITS-BASED SYSTEM (Token-Based Calculation):
+- Credits are calculated based on actual AI token costs
+- 1 credit = $DOLLARS_PER_CREDIT worth of AI tokens
+- Credits displayed with 2 decimal places (e.g., 1.45 credits)
+- FREE: 2 credits/week (configurable)
+- PRO: 50 credits/month for $40 (configurable)
+- Add-on: 10 credits for $10 (configurable)
+
+All values are configurable via environment variables.
+No code changes needed - just update .env file.
 """
 
+import os
 from enum import Enum
 from dataclasses import dataclass
 from typing import Optional
@@ -27,105 +36,178 @@ class ResetPeriod(str, Enum):
 class PlanConfig:
     """Configuration for a pricing plan."""
     name: str
-    points: int
+    credits: float  # Now supports decimals (e.g., 2.00, 50.00)
     price_cents: int  # Price in cents (4000 = $40)
     reset_period: ResetPeriod
     model_tier: str  # "free" or "pro" - determines which AI model
     features: list[str]
+    
+    # Legacy alias for backwards compatibility with existing code
+    @property
+    def points(self) -> float:
+        return self.credits
 
 
 @dataclass
 class TopUpConfig:
-    """Configuration for point top-ups (Pro users only)."""
+    """Configuration for credit add-ons (Pro users only)."""
+    id: str
     name: str
-    points: int
+    credits: float  # Now supports decimals
     price_cents: int
+    
+    # Legacy alias
+    @property
+    def points(self) -> float:
+        return self.credits
 
 
 # =====================================================
-# PRICING TIERS - Update these values to change pricing
+# ENVIRONMENT CONFIG HELPERS
 # =====================================================
 
-PLANS: dict[Plan, PlanConfig] = {
-    Plan.FREE: PlanConfig(
-        name="Free",
-        points=100,
-        price_cents=0,
-        reset_period=ResetPeriod.MONTHLY,  # ← Change this for different reset periods
-        model_tier="free",
-        features=[
-            "100 points/month",
-            "Basic AI model (Gemini Flash-Lite)",
-            "1 project",
-            "Community support",
-        ]
-    ),
-    Plan.PRO: PlanConfig(
-        name="Pro",
-        points=1000,
-        price_cents=4000,  # $40/month
-        reset_period=ResetPeriod.MONTHLY,
-        model_tier="pro",
-        features=[
-            "1,000 points/month",
-            "Premium AI model (Gemini 3 Pro)",
-            "Unlimited projects",
-            "Priority support",
-            "Export to GitHub",
-            "Custom domains",
-            "Point top-ups available",
-        ]
-    ),
-}
+def _get_int(key: str, default: int) -> int:
+    """Get integer from env with default"""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return int(val)
+        except ValueError:
+            pass
+    return default
 
-TOP_UPS: dict[str, TopUpConfig] = {
-    "standard": TopUpConfig(
-        name="400 Points",
-        points=400,
-        price_cents=1500,  # $15
-    ),
-    # Add more top-up options here if needed
-    # "large": TopUpConfig(name="1000 Points", points=1000, price_cents=3500),
-}
+
+def _get_reset_period(key: str, default: str) -> ResetPeriod:
+    """Get reset period from env with default"""
+    val = os.environ.get(key, default).upper()
+    try:
+        return ResetPeriod(val)
+    except ValueError:
+        return ResetPeriod(default.upper())
+
+
+def _get_features(key: str, default: list[str]) -> list[str]:
+    """Get features list from env (comma-separated) with default"""
+    val = os.environ.get(key)
+    if val:
+        return [f.strip() for f in val.split(",") if f.strip()]
+    return default
 
 
 # =====================================================
-# POINT CALCULATION - Core formula
+# PRICING TIERS - All configurable via ENV
 # =====================================================
-# 1 point = 10,000 input tokens OR 1,000 output tokens
-# Output costs 10x more because AI output is 10-60x more expensive
 
-TOKENS_PER_POINT_INPUT = 10_000   # 10K input tokens = 1 point
-TOKENS_PER_POINT_OUTPUT = 1_000   # 1K output tokens = 1 point
+def get_plans() -> dict[Plan, PlanConfig]:
+    """Get plans configuration from environment variables"""
+    return {
+        Plan.FREE: PlanConfig(
+            name="Free",
+            credits=float(os.environ.get("FREE_CREDITS", "2.00")),
+            price_cents=0,
+            reset_period=_get_reset_period("FREE_RESET_PERIOD", "WEEKLY"),
+            model_tier="free",
+            features=_get_features("FREE_FEATURES", [
+                "2 credits/week",
+                "Basic AI model",
+                "1 project",
+                "Community support",
+            ])
+        ),
+        Plan.PRO: PlanConfig(
+            name="Pro",
+            credits=float(os.environ.get("PRO_CREDITS", "50.00")),
+            price_cents=_get_int("PRO_PRICE_CENTS", 4000),  # $40
+            reset_period=_get_reset_period("PRO_RESET_PERIOD", "MONTHLY"),
+            model_tier="pro",
+            features=_get_features("PRO_FEATURES", [
+                "50 credits/month",
+                "Premium AI model",
+                "Unlimited projects",
+                "Priority support",
+                "Export to GitHub",
+                "Custom domains",
+                "Buy more credits",
+            ])
+        ),
+    }
 
 
-def calculate_points(input_tokens: int, output_tokens: int) -> int:
+def get_topups() -> dict[str, TopUpConfig]:
+    """Get add-on package from environment variables"""
+    # Single add-on option
+    return {
+        "addon": TopUpConfig(
+            id="addon",
+            name=os.environ.get("ADDON_NAME", "10 Credits"),
+            credits=float(os.environ.get("ADDON_CREDITS", "10.00")),
+            price_cents=_get_int("ADDON_PRICE_CENTS", 1000),
+        )
+    }
+
+
+# Load at module level (cached, refreshed on restart)
+PLANS = get_plans()
+TOP_UPS = get_topups()
+
+
+# =====================================================
+# CREDIT CALCULATION - Based on actual token costs
+# =====================================================
+# Credits use 2 decimal places (e.g., 1.25 credits)
+# 1 credit = $DOLLARS_PER_CREDIT worth of AI tokens
+
+def _get_dollars_per_credit() -> float:
+    """Get how much AI cost 1 credit represents."""
+    return float(os.environ.get("DOLLARS_PER_CREDIT", "0.35"))
+
+
+def calculate_credits_from_cost(cost_dollars: float) -> float:
     """
-    Calculate points required for a generation.
-    
-    Formula:
-    - Input: 1 point per 10,000 tokens (rounded up)
-    - Output: 1 point per 1,000 tokens (rounded up)
-    
-    Example: 50K input + 20K output
-    - Input points: ceil(50,000 / 10,000) = 5 points
-    - Output points: ceil(20,000 / 1,000) = 20 points
-    - Total: 25 points
+    Convert AI cost to credits.
+    Returns float with 2 decimal places, minimum 0.01
     """
-    import math
-    
-    input_points = math.ceil(input_tokens / TOKENS_PER_POINT_INPUT) if input_tokens > 0 else 0
-    output_points = math.ceil(output_tokens / TOKENS_PER_POINT_OUTPUT) if output_tokens > 0 else 0
-    
-    return input_points + output_points
+    dollars_per_credit = _get_dollars_per_credit()
+    credits = cost_dollars / dollars_per_credit
+    return max(0.01, round(credits, 2))
 
 
-def estimate_points(estimated_input: int, estimated_output: int) -> int:
+def calculate_credits(model_id: str, input_tokens: int, output_tokens: int) -> float:
     """
-    Estimate points for UI display before generation starts.
-    Same calculation, just for estimation purposes.
+    Calculate credits used based on model and tokens.
+    
+    Uses actual model costs to determine credits.
+    Returns float with 2 decimal places.
     """
-    return calculate_points(estimated_input, estimated_output)
+    from src.config.models import MODELS
+    
+    model = MODELS.get(model_id)
+    if not model:
+        # Fallback: use Pro model costs
+        model = MODELS.get("gemini-2.5-pro")
+    
+    # Calculate actual cost in dollars
+    input_cost = (input_tokens / 1_000_000) * model.cost_per_1m_input
+    output_cost = (output_tokens / 1_000_000) * model.cost_per_1m_output
+    total_cost = input_cost + output_cost
+    
+    return calculate_credits_from_cost(total_cost)
+
+
+# Legacy alias for backwards compatibility
+def calculate_points(input_tokens: int, output_tokens: int) -> float:
+    """Legacy alias - uses Pro model for calculation."""
+    return calculate_credits("gemini-2.5-pro", input_tokens, output_tokens)
+
+
+def estimate_credits(model_id: str, estimated_input: int, estimated_output: int) -> float:
+    """Estimate credits before generation."""
+    return calculate_credits(model_id, estimated_input, estimated_output)
+
+
+def estimate_points(estimated_input: int, estimated_output: int) -> float:
+    """Legacy alias."""
+    return calculate_credits("gemini-2.5-pro", estimated_input, estimated_output)
 
 
 # =====================================================
@@ -143,17 +225,18 @@ def get_reset_delta(period: ResetPeriod) -> Optional[timedelta]:
     return deltas.get(period)
 
 
-def should_reset_points(plan: Plan, last_reset: Optional["datetime"]) -> bool:
-    """Check if a user's free points should be reset."""
+def should_reset_credits(plan: Plan, last_reset: Optional["datetime"]) -> bool:
+    """Check if a user's free credits should be reset."""
     from datetime import datetime, timezone
     
     if plan != Plan.FREE:
         return False
     
     if last_reset is None:
-        return False  # Never reset before, so no reset needed (they got initial points)
+        return False  # Never reset before, they got initial credits
     
-    reset_period = PLANS[Plan.FREE].reset_period
+    plans = get_plans()
+    reset_period = plans[Plan.FREE].reset_period
     if reset_period == ResetPeriod.LIFETIME:
         return False
     
@@ -165,29 +248,62 @@ def should_reset_points(plan: Plan, last_reset: Optional["datetime"]) -> bool:
     return (now - last_reset) >= delta
 
 
+# Legacy alias for backwards compatibility
+def should_reset_points(plan: Plan, last_reset: Optional["datetime"]) -> bool:
+    """Legacy alias - calls should_reset_credits"""
+    return should_reset_credits(plan, last_reset)
+
+
 # =====================================================
-# DODO PAYMENTS PRODUCT IDS
+# DODO PAYMENTS PRODUCT IDS (from ENV)
 # =====================================================
-# These will be set after you create products in Dodo dashboard
+
+def get_dodo_product_id(product_type: str) -> str:
+    """Get Dodo product ID from environment"""
+    env_key = f"DODO_{product_type.upper()}_PRODUCT_ID"
+    return os.environ.get(env_key, f"prod_{product_type}")
+
 
 DODO_PRODUCT_IDS = {
-    "pro_subscription": None,  # Set this after creating in Dodo
-    "top_up_400": None,        # Set this after creating in Dodo
+    "pro_subscription": None,  # Loaded from env: DODO_PRO_SUBSCRIPTION_PRODUCT_ID
+    "top_up_small": None,      # Loaded from env: DODO_TOP_UP_SMALL_PRODUCT_ID
+    "top_up_medium": None,
+    "top_up_large": None,
 }
 
 
 # =====================================================
-# BUSINESS METRICS (for your reference)
+# SUMMARY: Environment Variables Reference
 # =====================================================
 """
-Cost Analysis (per 1M tokens):
-- Gemini Flash-Lite: $0.10 input, $0.40 output
-- Gemini 3 Pro: $2.00 input, $12.00 output
+CREDITS CONFIG (all optional, has defaults):
+--------------------------------------------
+# Plan credits
+FREE_CREDITS=2.00           # Credits for free users per period (float)
+FREE_RESET_PERIOD=WEEKLY    # DAILY, WEEKLY, MONTHLY, or LIFETIME
+FREE_FEATURES=...           # Comma-separated feature list
 
-Profit Margins:
-- Free tier: Cost ~$0.05/user/month, subsidized by Pro users
-- Pro tier ($40): Cost ~$7-14/month, profit ~65-82%
-- Top-up ($15/400pts): Similar margins
+PRO_CREDITS=50.00           # Credits for pro users per period (float)
+PRO_PRICE_CENTS=4000        # $40.00
+PRO_RESET_PERIOD=MONTHLY
+PRO_FEATURES=...
 
-Break-even: ~1 Pro user subsidizes ~30 Free users
+# Add-on credits (Pro users only)
+ADDON_NAME=10 Credits
+ADDON_CREDITS=10.00         # float
+ADDON_PRICE_CENTS=1000      # $10.00
+
+# Credit value
+DOLLARS_PER_CREDIT=0.35     # 1 credit = $0.35 worth of AI tokens
+
+# Model costs (used for credit calculation)
+GEMINI_PRO_INPUT_COST=2.00   # $ per 1M input tokens
+GEMINI_PRO_OUTPUT_COST=12.00 # $ per 1M output tokens
+GEMINI_LITE_INPUT_COST=0.10  # $ per 1M input tokens
+GEMINI_LITE_OUTPUT_COST=0.40 # $ per 1M output tokens
+
+DODO PRODUCT IDS:
+-----------------
+DODO_PRO_PRODUCT_ID=prod_xxx
+DODO_ADDON_PRODUCT_ID=prod_xxx
 """

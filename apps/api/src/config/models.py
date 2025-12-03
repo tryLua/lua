@@ -52,8 +52,8 @@ MODELS: dict[str, ModelConfig] = {
     ),
     
     # Pro tier model - powerful, better code generation
-    "gemini-3-pro": ModelConfig(
-        id="gemini-3-pro",
+    "gemini-2.5-pro": ModelConfig(
+        id="gemini-2.5-pro",
         provider="google",
         model_name="gemini-2.5-pro",  # Update when stable
         display_name="Gemini 2.5 Pro",
@@ -70,7 +70,7 @@ MODELS: dict[str, ModelConfig] = {
 # Default models for each tier
 DEFAULT_MODELS = {
     "free": "gemini-flash-lite",
-    "pro": "gemini-3-pro",
+    "pro": "gemini-2.5-pro",
 }
 
 

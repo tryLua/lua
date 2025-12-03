@@ -113,7 +113,7 @@ export default function Settings() {
         )}
         {topupStatus === "success" && (
           <div className="mb-6 rounded-lg border border-green-500/30 bg-green-500/10 p-4 text-green-400">
-            ✅ Top-up successful! Points have been added to your account.
+            ✅ Top-up successful! Credits have been added to your account.
           </div>
         )}
 

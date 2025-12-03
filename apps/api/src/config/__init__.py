@@ -11,11 +11,14 @@ from .pricing import (
     TopUpConfig,
     PLANS,
     TOP_UPS,
+    calculate_credits,
+    estimate_credits,
+    should_reset_credits,
+    calculate_credits_from_cost,
+    # Legacy aliases
     calculate_points,
     estimate_points,
     should_reset_points,
-    TOKENS_PER_POINT_INPUT,
-    TOKENS_PER_POINT_OUTPUT,
 )
 
 from .models import (
@@ -38,11 +41,14 @@ __all__ = [
     "TopUpConfig",
     "PLANS",
     "TOP_UPS",
+    "calculate_credits",
+    "estimate_credits",
+    "should_reset_credits",
+    "calculate_credits_from_cost",
+    # Legacy aliases
     "calculate_points",
     "estimate_points",
     "should_reset_points",
-    "TOKENS_PER_POINT_INPUT",
-    "TOKENS_PER_POINT_OUTPUT",
     
     # Models
     "ModelConfig",

@@ -1,11 +1,16 @@
 """
-Points Service for Lua AI Web Builder
+Credits Service for Lua AI Web Builder
 
-Handles all point-related operations:
-- Reserve points before AI generation
-- Finalize points after generation (charge actual usage)
-- Refund points on our-side failures
-- Reset free tier points
+CREDITS-BASED BILLING (Token-Based):
+- Credits calculated from actual AI token costs
+- 1 credit = $0.35 worth of AI tokens (configurable)
+- Credits displayed with 2 decimal places
+
+Operations:
+- Reserve credits before AI generation (estimated)
+- Finalize credits after generation (actual cost)
+- Refund credits on our-side failures
+- Reset free tier credits
 """
 
 from datetime import datetime, timezone
@@ -14,32 +19,40 @@ from prisma import Prisma
 from prisma.models import User
 
 from src.config.pricing import (
-    Plan, PLANS,
-    calculate_points, should_reset_points
+    Plan, PLANS, get_plans,
+    calculate_credits, should_reset_credits
 )
 from src.config.models import get_model_for_user
 
 
-class InsufficientPointsError(Exception):
-    """Raised when user doesn't have enough points."""
-    def __init__(self, required: int, available: int):
+class InsufficientCreditsError(Exception):
+    """Raised when user doesn't have enough credits."""
+    def __init__(self, required: float, available: float):
         self.required = required
         self.available = available
-        super().__init__(f"Insufficient points: need {required}, have {available}")
+        super().__init__(f"Insufficient credits: need {required:.2f}, have {available:.2f}")
+
+
+# Legacy alias
+InsufficientPointsError = InsufficientCreditsError
 
 
 class PointsService:
     """
-    Service for managing user points.
+    Service for managing user credits.
+    
+    Note: Still called "PointsService" for backwards compatibility.
+    Credits are calculated based on actual AI token costs.
+    1 credit = $0.35 worth of AI (configurable via DOLLARS_PER_CREDIT)
     
     Usage:
         async with PointsService(db) as ps:
-            reservation = await ps.reserve_points(user_id, estimated_points)
+            reservation = await ps.reserve_credits(user_id, estimated_input, estimated_output, model_id)
             try:
                 # ... call AI ...
-                await ps.finalize_points(reservation, actual_input, actual_output, model_id)
+                await ps.finalize_credits(reservation, actual_input, actual_output, model_id)
             except OurFaultError:
-                await ps.refund_points(reservation, "Server error")
+                await ps.refund_credits(reservation, "Server error")
     """
     
     def __init__(self, db: Prisma):
@@ -55,65 +68,74 @@ class PointsService:
     # CORE OPERATIONS
     # =========================================================================
     
-    async def check_points(self, user_id: str, required_points: int) -> Tuple[bool, int]:
+    async def check_credits(self, user_id: str, required_credits: float = 0.01) -> Tuple[bool, float]:
         """
-        Check if user has enough points.
+        Check if user has enough credits.
         Also handles free tier reset if needed.
         
         Returns: (has_enough, current_balance)
         """
         user = await self.db.user.find_unique(where={"id": user_id})
         if not user:
-            return False, 0
+            return False, 0.0
         
         # Check and reset free tier if needed
-        await self._maybe_reset_free_points(user)
+        await self._maybe_reset_free_credits(user)
         
         # Re-fetch after potential reset
         user = await self.db.user.find_unique(where={"id": user_id})
         
-        return user.points >= required_points, user.points
+        return user.points >= required_credits, float(user.points)
     
-    async def reserve_points(
+    # Legacy alias
+    async def check_points(self, user_id: str, required_points: float) -> Tuple[bool, float]:
+        return await self.check_credits(user_id, required_points)
+    
+    async def reserve_credits(
         self,
         user_id: str,
-        estimated_points: int,
+        estimated_input_tokens: int = 50000,
+        estimated_output_tokens: int = 10000,
+        model_id: str = "gemini-2.5-pro",
         project_id: Optional[str] = None,
     ) -> dict:
         """
-        Reserve points before AI generation.
+        Reserve credits before AI generation based on estimated token usage.
         
-        This creates a "pending" state - points are deducted but can be
-        refunded if the operation fails on our side.
+        Estimates credits based on expected token count and model costs.
+        Actual credits will be calculated in finalize_credits.
         
-        Returns a reservation dict to pass to finalize_points or refund_points.
+        Returns a reservation dict to pass to finalize_credits or refund_credits.
         """
         user = await self.db.user.find_unique(where={"id": user_id})
         if not user:
             raise ValueError(f"User {user_id} not found")
         
         # Check and reset free tier if needed
-        await self._maybe_reset_free_points(user)
+        await self._maybe_reset_free_credits(user)
         user = await self.db.user.find_unique(where={"id": user_id})
         
-        # Check sufficient points
-        if user.points < estimated_points:
-            raise InsufficientPointsError(estimated_points, user.points)
+        # Estimate credits based on token estimates
+        estimated_credits = calculate_credits(model_id, estimated_input_tokens, estimated_output_tokens)
         
-        # Deduct estimated points
-        new_balance = user.points - estimated_points
+        # Check sufficient credits
+        if user.points < estimated_credits:
+            raise InsufficientCreditsError(estimated_credits, float(user.points))
+        
+        # Deduct estimated credits
+        new_balance = round(user.points - estimated_credits, 2)
         
         await self.db.user.update(
             where={"id": user_id},
             data={"points": new_balance}
         )
         
-        # Create transaction record (marked as pending via description)
+        # Create transaction record (marked as pending)
         transaction = await self.db.pointtransaction.create(
             data={
                 "userId": user_id,
                 "type": "USAGE",
-                "amount": -estimated_points,
+                "amount": -estimated_credits,
                 "balance": new_balance,
                 "projectId": project_id,
                 "description": "PENDING: AI generation reserved",
@@ -123,50 +145,62 @@ class PointsService:
         return {
             "transaction_id": transaction.id,
             "user_id": user_id,
-            "estimated_points": estimated_points,
+            "credits": estimated_credits,
+            "estimated_credits": estimated_credits,
+            "model_id": model_id,
             "project_id": project_id,
             "reserved_at": datetime.now(timezone.utc),
         }
     
-    async def finalize_points(
+    # Legacy alias
+    async def reserve_points(
+        self,
+        user_id: str,
+        estimated_points: int,
+        project_id: Optional[str] = None,
+    ) -> dict:
+        # For backwards compatibility, use default estimates
+        return await self.reserve_credits(user_id, project_id=project_id)
+    
+    async def finalize_credits(
         self,
         reservation: dict,
         input_tokens: int,
         output_tokens: int,
         model_id: str,
         project_id: Optional[str] = None,
-    ) -> int:
+    ) -> float:
         """
-        Finalize points after AI generation completes.
+        Finalize credits after AI generation completes.
         
-        Calculates actual points used and adjusts if different from estimate.
+        Calculates actual credits based on real token usage.
+        If actual < reserved, refunds the difference.
+        If actual > reserved (rare), charges the difference.
         
-        Returns: actual points charged
+        Returns: actual credits charged
         """
         user_id = reservation["user_id"]
-        estimated = reservation["estimated_points"]
+        reserved = reservation.get("credits", reservation.get("estimated_credits", 1.0))
         transaction_id = reservation["transaction_id"]
         
-        # Calculate actual points
-        actual_points = calculate_points(input_tokens, output_tokens)
+        # Calculate actual credits from real token usage
+        actual_credits = calculate_credits(model_id, input_tokens, output_tokens)
         
         # Get current user
         user = await self.db.user.find_unique(where={"id": user_id})
         if not user:
             raise ValueError(f"User {user_id} not found")
         
-        # Calculate adjustment
-        # If actual < estimated: refund the difference
-        # If actual > estimated: charge the difference (rare, but possible)
-        difference = estimated - actual_points
-        new_balance = user.points + difference
+        # Calculate difference and adjust balance
+        difference = reserved - actual_credits
+        new_balance = round(user.points + difference, 2)
         
-        # Update user points and stats
+        # Update user stats (track tokens for analytics)
         await self.db.user.update(
             where={"id": user_id},
             data={
                 "points": new_balance,
-                "totalPointsUsed": {"increment": actual_points},
+                "totalPointsUsed": {"increment": actual_credits},
                 "totalTokensUsed": {"increment": input_tokens + output_tokens},
             }
         )
@@ -175,25 +209,36 @@ class PointsService:
         await self.db.pointtransaction.update(
             where={"id": transaction_id},
             data={
-                "amount": -actual_points,
+                "amount": -actual_credits,
                 "balance": new_balance,
                 "inputTokens": input_tokens,
                 "outputTokens": output_tokens,
                 "modelUsed": model_id,
                 "projectId": project_id or reservation.get("project_id"),
-                "description": f"AI generation: {input_tokens:,} input + {output_tokens:,} output tokens",
+                "description": f"AI generation: {input_tokens:,} in + {output_tokens:,} out = {actual_credits:.2f} credits",
             }
         )
         
-        return actual_points
+        return actual_credits
     
-    async def refund_points(
+    # Legacy alias
+    async def finalize_points(
+        self,
+        reservation: dict,
+        input_tokens: int,
+        output_tokens: int,
+        model_id: str,
+        project_id: Optional[str] = None,
+    ) -> float:
+        return await self.finalize_credits(reservation, input_tokens, output_tokens, model_id, project_id)
+    
+    async def refund_credits(
         self,
         reservation: dict,
         reason: str = "Operation failed on server side",
-    ) -> int:
+    ) -> float:
         """
-        Refund reserved points when operation fails on OUR side.
+        Refund reserved credits when operation fails on OUR side.
         
         Only call this when:
         - AI API was never called
@@ -201,13 +246,13 @@ class PointsService:
         - Server error before/during AI call
         
         Do NOT call this when:
-        - AI returned tokens (even partial)
-        - User cancelled (charge what was used)
+        - AI returned tokens (even partial) - charge actual credits
+        - User cancelled after AI started - charge actual credits
         
-        Returns: points refunded
+        Returns: credits refunded
         """
         user_id = reservation["user_id"]
-        estimated = reservation["estimated_points"]
+        reserved = reservation.get("credits", reservation.get("estimated_credits", 1.0))
         transaction_id = reservation["transaction_id"]
         
         # Get current user
@@ -215,8 +260,8 @@ class PointsService:
         if not user:
             raise ValueError(f"User {user_id} not found")
         
-        # Refund points
-        new_balance = user.points + estimated
+        # Refund credits
+        new_balance = round(user.points + reserved, 2)
         
         await self.db.user.update(
             where={"id": user_id},
@@ -238,13 +283,21 @@ class PointsService:
             data={
                 "userId": user_id,
                 "type": "REFUND",
-                "amount": estimated,
+                "amount": reserved,
                 "balance": new_balance,
                 "description": reason,
             }
         )
         
-        return estimated
+        return reserved
+    
+    # Legacy alias
+    async def refund_points(
+        self,
+        reservation: dict,
+        reason: str = "Operation failed on server side",
+    ) -> float:
+        return await self.refund_credits(reservation, reason)
     
     async def charge_partial(
         self,
@@ -253,74 +306,41 @@ class PointsService:
         output_tokens: int,
         model_id: str,
         reason: str = "Partial generation",
-    ) -> int:
+    ) -> float:
         """
         Charge for partial usage (e.g., user cancelled, network error after partial response).
         
-        Use this when AI returned SOME tokens but didn't complete.
+        Calculates actual credits from tokens received, minimum 0.01.
         """
-        # This is essentially the same as finalize, just with a different description
-        user_id = reservation["user_id"]
-        estimated = reservation["estimated_points"]
-        transaction_id = reservation["transaction_id"]
-        
-        actual_points = calculate_points(input_tokens, output_tokens)
-        
-        user = await self.db.user.find_unique(where={"id": user_id})
-        if not user:
-            raise ValueError(f"User {user_id} not found")
-        
-        difference = estimated - actual_points
-        new_balance = user.points + difference
-        
-        await self.db.user.update(
-            where={"id": user_id},
-            data={
-                "points": new_balance,
-                "totalPointsUsed": {"increment": actual_points},
-                "totalTokensUsed": {"increment": input_tokens + output_tokens},
-            }
-        )
-        
-        await self.db.pointtransaction.update(
-            where={"id": transaction_id},
-            data={
-                "amount": -actual_points,
-                "balance": new_balance,
-                "inputTokens": input_tokens,
-                "outputTokens": output_tokens,
-                "modelUsed": model_id,
-                "description": f"{reason}: {input_tokens:,} input + {output_tokens:,} output tokens",
-            }
-        )
-        
-        return actual_points
+        # If we got any tokens, charge based on actual usage
+        return await self.finalize_credits(reservation, input_tokens, output_tokens, model_id)
     
     # =========================================================================
     # FREE TIER RESET
     # =========================================================================
     
-    async def _maybe_reset_free_points(self, user: User) -> bool:
+    async def _maybe_reset_free_credits(self, user: User) -> bool:
         """
-        Check if free tier points should be reset and do it if needed.
+        Check if free tier credits should be reset and do it if needed.
         
-        Returns: True if points were reset
+        Returns: True if credits were reset
         """
         if user.plan != "FREE":
             return False
         
         # Check if reset is due
-        if not should_reset_points(Plan.FREE, user.freePointsResetAt):
+        if not should_reset_credits(Plan.FREE, user.freePointsResetAt):
             return False
         
-        # Reset points
-        free_plan = PLANS[Plan.FREE]
+        # Reset credits
+        plans = get_plans()
+        free_plan = plans[Plan.FREE]
         now = datetime.now(timezone.utc)
         
         await self.db.user.update(
             where={"id": user.id},
             data={
-                "points": free_plan.points,
+                "points": free_plan.credits,
                 "freePointsResetAt": now,
             }
         )
@@ -330,52 +350,64 @@ class PointsService:
             data={
                 "userId": user.id,
                 "type": "FREE_GRANT",
-                "amount": free_plan.points,
-                "balance": free_plan.points,
-                "description": f"Free tier points reset ({free_plan.reset_period.value})",
+                "amount": free_plan.credits,
+                "balance": free_plan.credits,
+                "description": f"Free tier credits reset ({free_plan.reset_period.value})",
             }
         )
         
         return True
     
+    # Legacy alias
+    async def _maybe_reset_free_points(self, user: User) -> bool:
+        return await self._maybe_reset_free_credits(user)
+    
     # =========================================================================
     # UTILITY METHODS
     # =========================================================================
     
-    async def get_user_points(self, user_id: str) -> dict:
-        """Get user's current points and plan info."""
+    async def get_user_credits(self, user_id: str) -> dict:
+        """Get user's current credits and plan info."""
         user = await self.db.user.find_unique(where={"id": user_id})
         if not user:
             return None
         
-        # Maybe reset free points
-        await self._maybe_reset_free_points(user)
+        # Maybe reset free credits
+        await self._maybe_reset_free_credits(user)
         user = await self.db.user.find_unique(where={"id": user_id})
         
-        plan_config = PLANS.get(Plan(user.plan), PLANS[Plan.FREE])
+        plans = get_plans()
+        plan_config = plans.get(Plan(user.plan), plans[Plan.FREE])
         model = get_model_for_user(user.plan)
         
         return {
-            "points": user.points,
+            "credits": round(float(user.points), 2),
+            "points": round(float(user.points), 2),  # Legacy alias
             "plan": user.plan,
             "plan_name": plan_config.name,
-            "total_points_used": user.totalPointsUsed,
-            "total_tokens_used": user.totalTokensUsed,
+            "plan_credits": plan_config.credits,
+            "total_credits_used": round(float(user.totalPointsUsed or 0), 2),
+            "total_points_used": round(float(user.totalPointsUsed or 0), 2),  # Legacy
+            "total_tokens_used": user.totalTokensUsed or 0,
             "model_tier": model.tier,
             "reset_period": plan_config.reset_period.value if user.plan == "FREE" else None,
             "next_reset": user.freePointsResetAt if user.plan == "FREE" else None,
         }
     
-    async def add_points(
+    # Legacy alias
+    async def get_user_points(self, user_id: str) -> dict:
+        return await self.get_user_credits(user_id)
+    
+    async def add_credits(
         self,
         user_id: str,
-        points: int,
+        credits: float,
         transaction_type: str,  # "SUBSCRIPTION", "TOP_UP", "ADMIN_ADJUSTMENT"
         payment_id: Optional[str] = None,
         description: Optional[str] = None,
-    ) -> int:
+    ) -> float:
         """
-        Add points to user account (from subscription, top-up, or admin).
+        Add credits to user account (from subscription, add-on, or admin).
         
         Returns: new balance
         """
@@ -383,7 +415,7 @@ class PointsService:
         if not user:
             raise ValueError(f"User {user_id} not found")
         
-        new_balance = user.points + points
+        new_balance = round(user.points + credits, 2)
         
         await self.db.user.update(
             where={"id": user_id},
@@ -394,14 +426,25 @@ class PointsService:
             data={
                 "userId": user_id,
                 "type": transaction_type,
-                "amount": points,
+                "amount": credits,
                 "balance": new_balance,
                 "paymentId": payment_id,
-                "description": description or f"Added {points} points",
+                "description": description or f"Added {credits:.2f} credits",
             }
         )
         
         return new_balance
+    
+    # Legacy alias
+    async def add_points(
+        self,
+        user_id: str,
+        points: float,
+        transaction_type: str,
+        payment_id: Optional[str] = None,
+        description: Optional[str] = None,
+    ) -> float:
+        return await self.add_credits(user_id, points, transaction_type, payment_id, description)
     
     async def get_transaction_history(
         self,
@@ -409,7 +452,7 @@ class PointsService:
         limit: int = 20,
         offset: int = 0,
     ) -> list:
-        """Get user's point transaction history."""
+        """Get user's credit transaction history."""
         transactions = await self.db.pointtransaction.find_many(
             where={"userId": user_id},
             order={"createdAt": "desc"},
@@ -421,13 +464,13 @@ class PointsService:
             {
                 "id": t.id,
                 "type": t.type,
-                "amount": t.amount,
-                "balance": t.balance,
+                "amount": round(float(t.amount), 2),
+                "balance": round(float(t.balance), 2),
                 "description": t.description,
-                "input_tokens": t.inputTokens,
-                "output_tokens": t.outputTokens,
-                "model": t.modelUsed,
-                "created_at": t.createdAt.isoformat(),
+                "inputTokens": t.inputTokens,
+                "outputTokens": t.outputTokens,
+                "modelUsed": t.modelUsed,
+                "createdAt": t.createdAt.isoformat(),
             }
             for t in transactions
         ]
@@ -437,20 +480,24 @@ class PointsService:
 # HELPER FUNCTIONS (for use without service instance)
 # =========================================================================
 
-async def estimate_points_for_prompt(prompt: str, context_tokens: int = 0) -> int:
+async def estimate_credits_for_prompt(
+    prompt: str,
+    model_id: str = "gemini-2.5-pro",
+    context_tokens: int = 0
+) -> float:
     """
-    Estimate points for a prompt before generation.
+    Estimate credits for a prompt.
     
-    This is a rough estimate - actual may vary.
+    Rough estimate based on character count (4 chars ≈ 1 token).
+    Returns minimum 0.01 credits.
     """
-    # Rough token estimation: 1 token ≈ 4 characters
-    prompt_tokens = len(prompt) // 4
-    input_tokens = prompt_tokens + context_tokens
+    estimated_input = len(prompt) // 4 + context_tokens
+    estimated_output = min(estimated_input * 2, 50000)  # Assume output ~2x input, max 50k
     
-    # Estimate output tokens (typically 2-4x input for code generation)
-    estimated_output = input_tokens * 3
-    
-    # Add buffer for safety (20%)
-    estimated_output = int(estimated_output * 1.2)
-    
-    return calculate_points(input_tokens, estimated_output)
+    return calculate_credits(model_id, estimated_input, estimated_output)
+
+
+# Legacy alias
+async def estimate_points_for_prompt(prompt: str, context_tokens: int = 0) -> float:
+    """Legacy alias"""
+    return await estimate_credits_for_prompt(prompt, "gemini-2.5-pro", context_tokens)

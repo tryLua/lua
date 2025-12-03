@@ -3,18 +3,18 @@ import { billingApi } from "../utils/api";
 
 interface BillingInfo {
   plan: string;
-  points: number;
-  total_points_used: number;
+  credits: number;          // Float with 2 decimal places
+  total_credits_used: number;
   plan_price: number;
-  plan_points: number;
-  can_top_up: boolean;
+  plan_credits: number;
+  can_buy_addon: boolean;   // Only Pro users can buy add-ons
 }
 
 interface Transaction {
   id: string;
   type: string;
-  amount: number;
-  balance: number;
+  amount: number;           // Float
+  balance: number;          // Float
   description: string | null;
   createdAt: string;
   modelUsed: string | null;
@@ -24,8 +24,8 @@ interface SubscriptionStatus {
   plan: string;
   subscription_id: string | null;
   is_active: boolean;
-  points: number;
-  points_reset_at: string | null;
+  credits: number;          // Float (backend still returns as 'points' for compatibility)
+  credits_reset_at: string | null;
 }
 
 export function useBilling(userId: string | undefined) {
@@ -73,10 +73,10 @@ export function useBilling(userId: string | undefined) {
     }
   };
 
-  const buyTopup = async (topupId = "standard") => {
+  const buyAddon = async (addonId = "addon") => {
     if (!userId) return;
     try {
-      const { checkout_url } = await billingApi.createTopupCheckout(userId, topupId);
+      const { checkout_url } = await billingApi.createAddonCheckout(userId, addonId);
       if (checkout_url) {
         window.location.href = checkout_url;
       }
@@ -103,7 +103,7 @@ export function useBilling(userId: string | undefined) {
     error,
     refresh: fetchBilling,
     upgradeToPro,
-    buyTopup,
+    buyAddon,
     cancelSubscription,
   };
 }

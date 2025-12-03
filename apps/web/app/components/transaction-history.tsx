@@ -78,10 +78,10 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
               </div>
               <div className="text-right">
                 <div className={`font-medium ${tx.amount >= 0 ? "text-green-400" : "text-red-400"}`}>
-                  {tx.amount >= 0 ? "+" : ""}{tx.amount} pts
+                  {tx.amount >= 0 ? "+" : ""}{tx.amount.toFixed(2)} credits
                 </div>
                 <div className="text-xs text-white/50">
-                  Balance: {tx.balance}
+                  Balance: {tx.balance.toFixed(2)}
                 </div>
               </div>
             </div>

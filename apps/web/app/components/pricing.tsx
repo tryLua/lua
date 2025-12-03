@@ -108,12 +108,13 @@ export default function Pricing() {
             <PricingCard
               title="Free"
               price="$0"
-              priceLabel="per month"
+              priceLabel="per week"
               features={[
                 "1 workspace",
-                "5 credits per day",
+                "2 credits per week",
                 "1 public project",
                 "Public project share links",
+                "Basic AI model",
               ]}
               buttonLabel="Get started"
               tierVariant="muted"
@@ -126,10 +127,11 @@ export default function Pricing() {
               features={[
                 "1 workspace (individual use)",
                 "Up to 5 projects — public or private",
-                "20 monthly credits",
+                "50 credits per month",
+                "Premium AI model for better results",
                 "Unlimited private/public share links",
                 "Vercel & Cloudflare deployment integrations",
-                "Unlimited workflows & integrations",
+                "Buy additional credits anytime ($10 = 10 credits)",
               ]}
               buttonLabel="Get started"
               badgeLabel="Best value"

@@ -48,15 +48,15 @@ model User {
   accounts Account[]
 
   // =====================================================
-  // POINTS & BILLING (Replaces old credits system)
+  // CREDITS & BILLING (Token-based system with decimals)
   // =====================================================
-  plan            Plan @default(FREE)
-  points          Int  @default(100) // Current available points
-  totalPointsUsed Int  @default(0) // Lifetime points consumed
-  totalTokensUsed Int  @default(0) // Lifetime tokens (for analytics)
+  plan            Plan  @default(FREE)
+  points          Float @default(2.00) // Current available credits (2 decimal places)
+  totalPointsUsed Float @default(0) // Lifetime credits consumed
+  totalTokensUsed Int   @default(0) // Lifetime tokens (for analytics)
 
   // Free tier reset tracking
-  freePointsResetAt DateTime? // When free points were last reset
+  freePointsResetAt DateTime? // When free credits were last reset
 
   // Dodo Payments
   dodoCustomerId String? @unique // Dodo customer ID
@@ -69,27 +69,27 @@ model User {
   // Relations
   projects          Project[]
   components        Component[] // Extension: User's captured components
-  pointTransactions PointTransaction[] // All point movements
+  pointTransactions PointTransaction[] // All credit movements
   payments          Payment[] // Payment history
 
   @@map("user")
 }
 
-// Track every point movement for audit & debugging
+// Track every credit movement for audit & debugging
 model PointTransaction {
   id     String @id @default(cuid())
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   type    TransactionType
-  amount  Int // Positive = credit, Negative = debit
-  balance Int // Balance AFTER this transaction
+  amount  Float // Positive = credit, Negative = debit (supports 2 decimal places)
+  balance Float // Balance AFTER this transaction
 
   // Usage details (when type = USAGE)
   inputTokens  Int?
   outputTokens Int?
-  modelUsed    String? // e.g., "gemini-flash-lite", "gemini-3-pro"
-  projectId    String? // Which project consumed points
+  modelUsed    String? // e.g., "gemini-flash-lite", "gemini-2.5-pro"
+  projectId    String? // Which project consumed credits
 
   // Payment reference (when type = SUBSCRIPTION or TOP_UP)
   paymentId String?
@@ -114,8 +114,8 @@ model Payment {
   status        String // succeeded, failed, pending, refunded
 
   // What was purchased
-  productType   String // "pro_subscription" or "top_up"
-  pointsGranted Int // How many points this gave
+  productType    String // "pro_subscription" or "addon"
+  creditsGranted Float // How many credits this gave (supports decimals)
 
   metadata  Json? // Any extra Dodo metadata
   createdAt DateTime @default(now())

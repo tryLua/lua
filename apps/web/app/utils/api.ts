@@ -20,7 +20,7 @@ const authFetchOptions: RequestInit = {
  */
 export const billingApi = {
   /**
-   * Get user's billing info (points, plan, etc.)
+   * Get user's billing info (credits, plan, etc.)
    */
   async getBilling(userId: string) {
     const res = await fetch(`${ENGINE_URL}/api/user/${userId}/billing`, authFetchOptions);
@@ -80,29 +80,33 @@ export const billingApi = {
   },
 
   /**
-   * Create top-up checkout
+   * Create add-on checkout (Pro users only)
    */
-  async createTopupCheckout(userId: string, topupId = "standard") {
-    const res = await fetch(`${ENGINE_URL}/api/payments/checkout/topup`, {
+  async createAddonCheckout(userId: string, addonId = "addon") {
+    const res = await fetch(`${ENGINE_URL}/api/payments/checkout/addon`, {
       ...authFetchOptions,
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: userId, topup_id: topupId }),
+      body: JSON.stringify({ user_id: userId, addon_id: addonId }),
     });
     if (!res.ok) {
       if (res.status === 401) throw new Error("Not authenticated");
       if (res.status === 403) throw new Error("Access denied");
+      if (res.status === 400) {
+        const error = await res.json();
+        throw new Error(error.detail || "Only Pro users can buy add-ons");
+      }
       throw new Error("Failed to create checkout");
     }
     return res.json();
   },
 
   /**
-   * Get available top-up packages (public endpoint)
+   * Get available add-on packages (public endpoint)
    */
-  async getTopups() {
-    const res = await fetch(`${ENGINE_URL}/api/payments/topups`);
-    if (!res.ok) throw new Error("Failed to fetch topups");
+  async getAddons() {
+    const res = await fetch(`${ENGINE_URL}/api/payments/addons`);
+    if (!res.ok) throw new Error("Failed to fetch add-ons");
     return res.json();
   },
 
