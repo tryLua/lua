@@ -1,18 +1,108 @@
+"""
+Application Settings
+
+All configuration loaded from environment variables.
+No code changes needed - just update .env file.
+"""
+
 import os
 from dotenv import load_dotenv
+from typing import List
 
 # Load environment variables
 load_dotenv()
 
+
 class Config:
-    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-    E2B_API_KEY = os.getenv("E2B_API_KEY")
-    TEMPLATE_NAME = "vibe-next3"
-    MODEL_NAME = "gemini-2.5-pro"
+    """
+    Core application configuration.
+    All values are loaded from environment variables.
+    """
+    
+    # =========================================================================
+    # AI & SANDBOX
+    # =========================================================================
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    E2B_API_KEY: str = os.getenv("E2B_API_KEY", "")
+    TEMPLATE_NAME: str = os.getenv("E2B_TEMPLATE_NAME", "vibe-next3")
+    MODEL_NAME: str = os.getenv("AI_MODEL_NAME", "gemini-2.5-pro")
+    
+    # =========================================================================
+    # DATABASE
+    # =========================================================================
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "")
+    
+    # =========================================================================
+    # APPLICATION
+    # =========================================================================
+    APP_URL: str = os.getenv("APP_URL", "http://localhost:5173")
+    API_URL: str = os.getenv("API_URL", "http://localhost:8000")
+    
+    # CORS - comma-separated origins
+    CORS_ORIGINS: List[str] = [
+        origin.strip() 
+        for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",")
+        if origin.strip()
+    ]
+    
+    # =========================================================================
+    # SECURITY
+    # =========================================================================
+    # Rate limiting (requests per minute)
+    RATE_LIMIT_GENERATE: int = int(os.getenv("RATE_LIMIT_GENERATE", "10"))
+    RATE_LIMIT_BILLING: int = int(os.getenv("RATE_LIMIT_BILLING", "30"))
+    RATE_LIMIT_DEFAULT: int = int(os.getenv("RATE_LIMIT_DEFAULT", "60"))
+    
+    # =========================================================================
+    # PAYMENTS (Dodo)
+    # =========================================================================
+    DODO_API_KEY: str = os.getenv("DODO_API_KEY", "")
+    DODO_WEBHOOK_SECRET: str = os.getenv("DODO_WEBHOOK_SECRET", "")
+    DODO_ENVIRONMENT: str = os.getenv("DODO_ENVIRONMENT", "test_mode")  # "test_mode" or "live_mode"
+    
+    # Dodo Product IDs
+    DODO_PRO_PRODUCT_ID: str = os.getenv("DODO_PRO_PRODUCT_ID", "prod_pro_subscription")
+    DODO_TOPUP_SMALL_PRODUCT_ID: str = os.getenv("DODO_TOPUP_SMALL_PRODUCT_ID", "prod_topup_small")
+    DODO_TOPUP_MEDIUM_PRODUCT_ID: str = os.getenv("DODO_TOPUP_MEDIUM_PRODUCT_ID", "prod_topup_medium")
+    DODO_TOPUP_LARGE_PRODUCT_ID: str = os.getenv("DODO_TOPUP_LARGE_PRODUCT_ID", "prod_topup_large")
+    
+    # =========================================================================
+    # OBSERVABILITY
+    # =========================================================================
+    LANGFUSE_SECRET_KEY: str = os.getenv("LANGFUSE_SECRET_KEY", "")
+    LANGFUSE_PUBLIC_KEY: str = os.getenv("LANGFUSE_PUBLIC_KEY", "")
+    LANGFUSE_BASE_URL: str = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com")
+    
+    # =========================================================================
+    # PRICING (Credits System)
+    # See pricing.py for full configuration
+    # =========================================================================
+    # These are loaded directly in pricing.py:
+    # FREE_CREDITS, PRO_CREDITS, PRO_PRICE_CENTS
+    # FREE_RESET_PERIOD, PRO_RESET_PERIOD
+    # TOPUP_SMALL_CREDITS, TOPUP_SMALL_PRICE_CENTS, etc.
     
     @classmethod
     def validate(cls):
+        """Validate required environment variables are set."""
+        errors = []
+        
         if not cls.GEMINI_API_KEY:
-            raise ValueError("GEMINI_API_KEY not found in environment variables")
+            errors.append("GEMINI_API_KEY is required")
         if not cls.E2B_API_KEY:
-            raise ValueError("E2B_API_KEY not found in environment variables")
+            errors.append("E2B_API_KEY is required")
+        if not cls.DATABASE_URL:
+            errors.append("DATABASE_URL is required")
+            
+        if errors:
+            raise ValueError(f"Configuration errors: {', '.join(errors)}")
+    
+    @classmethod
+    def is_production(cls) -> bool:
+        """Check if running in production mode."""
+        return os.getenv("ENVIRONMENT", "development").lower() == "production"
+    
+    @classmethod
+    def get_cors_origins(cls) -> List[str]:
+        """Get list of allowed CORS origins."""
+        return cls.CORS_ORIGINS

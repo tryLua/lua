@@ -3,8 +3,11 @@ import json
 import queue
 import threading
 from typing import AsyncGenerator, Dict, Any, Optional, List
+from datetime import datetime, timedelta, timezone
+from langchain_core.messages import HumanMessage, AIMessage
 from src.agent.core import DeepAgent
 from src.database.client import db
+from src.sandbox.manager import SandboxManager
 
 async def generate_code(
     prompt: str,
@@ -30,6 +33,10 @@ async def generate_code(
     conversation_id = None
     assistant_message_id = None
     
+    # Sandbox persistence
+    existing_sandbox = None
+    existing_sandbox_url = None
+
     # Context Loading: Fetch existing files
     existing_files_context = ""
     print(f"🔍 generate_code called with project_id: {project_id}, user_id: {user_id}")
@@ -40,6 +47,31 @@ async def generate_code(
             # Check if project exists
             project = await db.project.find_unique(where={'id': project_id})
             if project:
+                # Try to reuse existing sandbox
+                if project.sandboxId:
+                    print(f"🔌 Project has existing sandbox: {project.sandboxId}")
+                    sandbox, expires_at, is_new = SandboxManager.get_or_create_sandbox(
+                        sandbox_id=project.sandboxId,
+                        sandbox_expires_at=project.sandboxExpiresAt
+                    )
+                    if not is_new:
+                        existing_sandbox = sandbox
+                        existing_sandbox_url = project.sandboxUrl
+                        print(f"♻️ Successfully reconnected to existing sandbox!")
+                    else:
+                        # New sandbox was created, update project
+                        print(f"🆕 Created new sandbox (reconnect failed)")
+                        existing_sandbox = sandbox
+                        existing_sandbox_url = SandboxManager.get_url(sandbox)
+                        await db.project.update(
+                            where={'id': project_id},
+                            data={
+                                'sandboxId': sandbox.sandbox_id,
+                                'sandboxUrl': existing_sandbox_url,
+                                'sandboxExpiresAt': expires_at
+                            }
+                        )
+                
                 # Fetch existing files
                 project_files = await db.projectfile.find_many(where={'projectId': project_id})
                 if project_files:
@@ -55,12 +87,23 @@ async def generate_code(
                     # But since we are stateless here, we MUST pass it.
                     pass 
 
-                conversation = await db.conversation.create(
-                    data={
-                        'projectId': project_id,
-                    }
+                # Try to find existing conversation for this project, or create new one
+                existing_conversation = await db.conversation.find_first(
+                    where={'projectId': project_id},
+                    order={'createdAt': 'desc'}
                 )
-                conversation_id = conversation.id
+                
+                if existing_conversation:
+                    conversation_id = existing_conversation.id
+                    print(f"📁 Using existing conversation: {conversation_id}")
+                else:
+                    conversation = await db.conversation.create(
+                        data={
+                            'projectId': project_id,
+                        }
+                    )
+                    conversation_id = conversation.id
+                    print(f"📁 Created new conversation: {conversation_id}")
                 
                 await db.message.create(
                     data={
@@ -87,11 +130,52 @@ async def generate_code(
         print(f"⚠️ No project_id provided, messages will NOT be saved!")
 
     # --- Agent Execution ---
-    # Inject existing files into the agent if available
-    # We can modify the prompt to include context
+    # Build message list with conversation history
+    messages_list = []
+    
+    # Add conversation history if provided, or load from DB as fallback
+    if conversation_history and len(conversation_history) > 0:
+        print(f"📜 Loading {len(conversation_history)} previous messages from frontend")
+        for msg in conversation_history:
+            if msg.get('role') == 'user':
+                messages_list.append(HumanMessage(content=msg.get('content', '')))
+            elif msg.get('role') == 'assistant':
+                # Only add non-empty assistant messages
+                content = msg.get('content', '')
+                if content.strip():
+                    messages_list.append(AIMessage(content=content))
+    elif project_id:
+        # Fallback: Load conversation history from database
+        try:
+            db_messages = await db.message.find_many(
+                where={
+                    'conversation': {
+                        'projectId': project_id
+                    }
+                },
+                order={'createdAt': 'asc'}
+            )
+            if db_messages:
+                print(f"📜 Loading {len(db_messages)} previous messages from database")
+                for m in db_messages:
+                    if m.role == 'user':
+                        messages_list.append(HumanMessage(content=m.content))
+                    elif m.role == 'assistant' and m.content.strip():
+                        messages_list.append(AIMessage(content=m.content))
+        except Exception as e:
+            print(f"⚠️ Error loading history from DB: {e}")
+    
+    # Build the current prompt with file context
     final_prompt = prompt
     if existing_files_context:
         final_prompt = f"{existing_files_context}\n\nUser Request: {prompt}"
+    
+    # Add current user message
+    messages_list.append(HumanMessage(content=final_prompt))
+    
+    print(f"📨 Sending {len(messages_list)} messages to agent")
+    if existing_sandbox:
+        print(f"🔌 Passing existing sandbox to agent: {existing_sandbox.sandbox_id}")
 
     # Initialize agent with model selection based on user's plan
     agent = DeepAgent(model_id=model_id)
@@ -103,10 +187,40 @@ async def generate_code(
     # REMOVED: Threading logic since run_streaming is now async
     
     try:
-        async for event_type, data in agent.run_streaming(final_prompt):
+        async for event_type, data in agent.run_streaming(
+            messages_list,
+            sandbox=existing_sandbox,
+            sandbox_url=existing_sandbox_url
+        ):
+            # Save sandbox info to project when we get it
+            if event_type == "sandbox_url" and project_id:
+                sandbox_id = data.get("sandbox_id")
+                sandbox_url = data.get("url")
+                is_new = data.get("is_new", False)
+                
+                if sandbox_id and is_new:
+                    # New sandbox was created, persist to project
+                    try:
+                        expires_at = datetime.now(timezone.utc) + timedelta(seconds=1800)  # 30 min
+                        await db.project.update(
+                            where={'id': project_id},
+                            data={
+                                'sandboxId': sandbox_id,
+                                'sandboxUrl': sandbox_url,
+                                'sandboxExpiresAt': expires_at
+                            }
+                        )
+                        print(f"💾 Saved new sandbox to project: {sandbox_id}")
+                    except Exception as e:
+                        print(f"⚠️ Error saving sandbox to project: {e}")
+            
             if event_type == "error":
-                yield {"type": "error", "data": {"error": data}}
-                break
+                # Handle error data properly - it may already be a dict with "error" key
+                error_data = data if isinstance(data, dict) else {"error": str(data)}
+                yield {"type": "error", "data": error_data}
+                # Don't break on recoverable errors - let the stream continue
+                if "MALFORMED_FUNCTION_CALL" not in str(data):
+                    break
             
             # Capture content for persistence
             if event_type == "interaction_log" and data:
@@ -250,6 +364,35 @@ async def generate_code(
                                 print(f"⚠️ Error persisting file: {e}")
 
             yield {"type": event_type, "data": data}
+    
+    except asyncio.CancelledError:
+        # Client disconnected - save partial content
+        print("🛑 Generation cancelled by client")
+        if assistant_message_id and full_content:
+            try:
+                # Add stopped indicator and save
+                stopped_content = full_content + "\n\n*[Generation stopped by user]*"
+                await db.message.update(
+                    where={'id': assistant_message_id},
+                    data={'content': stopped_content}
+                )
+                print(f"💾 Saved partial content on cancel: {len(stopped_content)} chars")
+                
+                # Also add an activity to track the cancellation
+                await db.activity.create(
+                    data={
+                        'messageId': assistant_message_id,
+                        'type': 'system',
+                        'content': json.dumps({
+                            'event': 'generation_stopped',
+                            'reason': 'User cancelled',
+                            'partial_content_length': len(full_content)
+                        })
+                    }
+                )
+            except Exception as e:
+                print(f"⚠️ Error saving partial content on cancel: {e}")
+        raise  # Re-raise to propagate cancellation
                     
     except Exception as e:
         yield {"type": "error", "data": {"error": str(e)}}

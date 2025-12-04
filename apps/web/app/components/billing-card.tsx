@@ -6,10 +6,17 @@ interface BillingCardProps {
 }
 
 /**
+ * Format credits with 2 decimal places
+ */
+function formatCredits(credits: number): string {
+  return credits.toFixed(2);
+}
+
+/**
  * Shows current plan with upgrade/manage options
  */
 export function BillingCard({ userId }: BillingCardProps) {
-  const { billing, upgradeToPro, buyTopup, cancelSubscription, loading } = useBilling(userId);
+  const { billing, upgradeToPro, buyAddon, cancelSubscription, loading } = useBilling(userId);
   const [cancelling, setCancelling] = useState(false);
 
   if (loading) {
@@ -54,11 +61,11 @@ export function BillingCard({ userId }: BillingCardProps) {
           <ul className="mb-6 space-y-2 text-sm text-white/70">
             <li className="flex items-center gap-2">
               <span className="text-green-400">✓</span>
-              1,000 points/month
+              {formatCredits(billing.plan_credits)} credits/month
             </li>
             <li className="flex items-center gap-2">
               <span className="text-green-400">✓</span>
-              Premium AI model (Gemini 3 Pro)
+              Premium AI model
             </li>
             <li className="flex items-center gap-2">
               <span className="text-green-400">✓</span>
@@ -72,10 +79,10 @@ export function BillingCard({ userId }: BillingCardProps) {
 
           <div className="flex gap-3">
             <button
-              onClick={() => buyTopup("standard")}
+              onClick={() => buyAddon("addon")}
               className="flex-1 rounded-lg bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/20"
             >
-              Buy 400 pts ($15)
+              Buy 10 credits ($10)
             </button>
             <button
               onClick={handleCancel}
@@ -95,17 +102,18 @@ export function BillingCard({ userId }: BillingCardProps) {
             </div>
             <div>
               <div className="font-medium text-white">Free Plan</div>
-              <div className="text-sm text-white/50">100 points/month</div>
+              <div className="text-sm text-white/50">{formatCredits(billing.plan_credits)} credits/week</div>
             </div>
           </div>
 
           <div className="mb-6 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-4">
             <div className="mb-2 font-medium text-yellow-400">Upgrade to Pro</div>
             <ul className="mb-4 space-y-1 text-sm text-white/70">
-              <li>• 10x more points (1,000/month)</li>
+              <li>• 50 credits/month (vs 2/week)</li>
               <li>• Premium AI model for better results</li>
               <li>• Unlimited projects</li>
               <li>• Priority support</li>
+              <li>• Buy extra credits when you need them</li>
             </ul>
             <button
               onClick={upgradeToPro}

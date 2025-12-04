@@ -14,9 +14,9 @@ import logging
 from src.config.settings import Config
 from src.database.client import db, connect_db, disconnect_db
 from src.functions.generate import generate_code
-from src.services.points import PointsService, InsufficientPointsError
+from src.services.points import PointsService, InsufficientCreditsError
 from src.services.payments import PaymentsService
-from src.config import get_model_for_user, calculate_points, PLANS, TOP_UPS, Plan
+from src.config import get_model_for_user, calculate_credits, Plan
 from src.middleware import (
     get_current_user,
     require_ownership,
@@ -183,25 +183,27 @@ async def get_user_billing(
     _: None = Depends(require_ownership("user_id"))
 ):
     """
-    Get user's billing information including points, plan, and usage.
+    Get user's billing information including credits, plan, and usage.
     Requires authentication and ownership verification.
     """
     try:
         ps = PointsService(db)
-        info = await ps.get_user_points(user_id)
+        info = await ps.get_user_credits(user_id)
         
         if not info:
             raise HTTPException(status_code=404, detail="User not found")
         
-        # Add plan details
+        # Add plan details (use fresh config from env)
+        from src.config.pricing import get_plans
+        plans = get_plans()
         plan_enum = Plan.PRO if info["plan"] == "PRO" else Plan.FREE
-        plan_config = PLANS[plan_enum]
+        plan_config = plans[plan_enum]
         
         return {
             **info,
             "plan_price": plan_config.price_cents / 100,
-            "plan_points": plan_config.points,
-            "can_top_up": info["plan"] == "PRO",
+            "plan_credits": plan_config.credits,
+            "can_buy_addon": info["plan"] == "PRO",
         }
     except HTTPException:
         raise
@@ -248,7 +250,7 @@ class CheckoutRequest(BaseModel):
 
 class TopupCheckoutRequest(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=50)
-    topup_id: str = Field(default="standard", max_length=50)
+    addon_id: str = Field(default="addon", max_length=50)
     success_url: Optional[str] = Field(None, max_length=500)
     cancel_url: Optional[str] = Field(None, max_length=500)
 
@@ -282,13 +284,13 @@ async def create_pro_checkout(
         raise HTTPException(status_code=500, detail="Failed to create checkout")
 
 
-@app.post("/api/payments/checkout/topup")
-async def create_topup_checkout(
+@app.post("/api/payments/checkout/addon")
+async def create_addon_checkout(
     request: TopupCheckoutRequest,
     current_user: dict = Depends(get_current_user)
 ):
     """
-    Create a checkout session for points top-up.
+    Create a checkout session for credits add-on (Pro users only).
     Returns checkout URL for one-time payment.
     Requires authentication.
     """
@@ -300,7 +302,7 @@ async def create_topup_checkout(
         payments = PaymentsService(db)
         result = await payments.create_topup_checkout(
             user_id=request.user_id,
-            topup_id=request.topup_id,
+            topup_id=request.addon_id,
             success_url=request.success_url,
             cancel_url=request.cancel_url
         )
@@ -308,25 +310,29 @@ async def create_topup_checkout(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"Topup checkout error: {e}")
+        logger.error(f"Add-on checkout error: {e}")
         raise HTTPException(status_code=500, detail="Failed to create checkout")
 
 
-@app.get("/api/payments/topups")
-async def list_topup_packages():
+@app.get("/api/payments/addons")
+async def list_addon_packages():
     """
-    List available top-up packages.
+    List available add-on packages (configurable via env).
+    Only Pro users can purchase add-ons.
     """
+    from src.config.pricing import get_topups
+    topups = get_topups()
+    
     return {
-        "topups": [
+        "addons": [
             {
-                "id": topup_id,
+                "id": addon_id,
                 "name": config.name,
-                "points": config.points,
+                "credits": config.credits,
                 "price": config.price_cents / 100,
                 "currency": "USD"
             }
-            for topup_id, config in TOP_UPS.items()
+            for addon_id, config in topups.items()
         ]
     }
 
@@ -412,11 +418,11 @@ async def generate(
     Generate code based on prompt.
     
     Flow:
-    1. Validate user exists and has points
-    2. Reserve estimated points
+    1. Validate user exists and has credits
+    2. Reserve estimated credits based on token estimates
     3. Run AI generation (streaming)
-    4. Finalize points based on actual usage
-    5. On error: refund if AI wasn't called, charge partial if it was
+    4. Finalize credits based on actual token usage
+    5. On error: refund if AI wasn't called, charge actual if it was
     
     Returns a streaming response with Server-Sent Events.
     Requires authentication.
@@ -428,43 +434,49 @@ async def generate(
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Can only generate for yourself")
     
-    # Get user and check points
+    # Get user and check credits
     user = await db.user.find_unique(where={"id": user_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    # Estimate points needed (rough estimate based on prompt length)
-    # We'll estimate: prompt tokens + estimated output (3x prompt)
-    estimated_input = len(request.prompt) // 4 + 5000  # Prompt + system context
-    estimated_output = estimated_input * 3  # Output typically 3x input
-    estimated_points = calculate_points(estimated_input, estimated_output)
+    # Estimate tokens needed (conservative estimate for reservation)
+    # Prompt length / 4 gives rough token count, add buffer for system prompt (~2000 tokens)
+    prompt_tokens = len(request.prompt) // 4
+    history_tokens = sum(len(m.get('content', '')) // 4 for m in (request.conversation_history or []))
+    estimated_input = prompt_tokens + history_tokens + 2000  # Add system prompt buffer
+    estimated_output = 4000  # Conservative output estimate (most responses are under this)
     
-    # Ensure minimum 1 point
-    estimated_points = max(1, estimated_points)
+    # Get the appropriate model for this user's plan
+    model_config = get_model_for_user(user.plan)
     
-    # Check if user has enough points
+    # Calculate estimated credits based on token estimates
+    estimated_credits = calculate_credits(model_config.id, estimated_input, estimated_output)
+    
+    # Ensure minimum reservation
+    estimated_credits = max(0.05, estimated_credits)
+    
+    # Check if user has enough credits
     ps = PointsService(db)
-    has_enough, balance = await ps.check_points(user_id, estimated_points)
+    has_enough, balance = await ps.check_credits(user_id, estimated_credits)
     
     if not has_enough:
         raise HTTPException(
             status_code=402,  # Payment Required
             detail={
-                "error": "insufficient_points",
-                "required": estimated_points,
+                "error": "insufficient_credits",
+                "required": estimated_credits,
                 "available": balance,
-                "message": f"You need {estimated_points} points but only have {balance}. Please upgrade or top-up."
+                "message": f"You need {estimated_credits:.2f} credits but only have {balance:.2f}. Please upgrade or buy more credits."
             }
         )
     
-    # Get the appropriate model for this user's plan
-    model_config = get_model_for_user(user.plan)
-    
     try:
-        # Reserve points
-        reservation = await ps.reserve_points(
+        # Reserve credits based on estimates
+        reservation = await ps.reserve_credits(
             user_id=user_id,
-            estimated_points=estimated_points,
+            estimated_input_tokens=estimated_input,
+            estimated_output_tokens=estimated_output,
+            model_id=model_config.id,
             project_id=request.project_id
         )
         
@@ -472,25 +484,29 @@ async def generate(
             total_input_tokens = 0
             total_output_tokens = 0
             ai_was_called = False
-            error_occurred = False
             
             try:
                 # Send initial event with reservation info
-                yield f'data: {json.dumps({"type": "billing", "data": {"reserved_points": estimated_points, "balance_after": balance - estimated_points}}, default=custom_serializer)}\n\n'
+                yield f'data: {json.dumps({"type": "billing", "data": {"reserved_credits": reservation["credits"], "balance_after": round(balance - reservation["credits"], 2)}}, default=custom_serializer)}\n\n'
                 
                 async for event in generate_code(
                     prompt=request.prompt,
                     project_id=request.project_id,
                     user_id=user_id,
                     conversation_history=request.conversation_history,
-                    model_id=model_config.id,  # Pass model to use
+                    model_id=model_config.id,
                 ):
                     ai_was_called = True
                     
                     # Track token usage from events
                     if event.get("type") == "token_usage":
-                        total_input_tokens += event.get("data", {}).get("input_tokens", 0)
-                        total_output_tokens += event.get("data", {}).get("output_tokens", 0)
+                        token_data = event.get("data", {})
+                        input_tkns = token_data.get("input_tokens", 0)
+                        output_tkns = token_data.get("output_tokens", 0)
+                        if input_tkns > 0 or output_tkns > 0:
+                            total_input_tokens = input_tkns  # Use latest total, not cumulative
+                            total_output_tokens = output_tkns
+                            logger.info(f"📊 Token usage received: {input_tkns} in, {output_tkns} out")
                     
                     # Log outgoing event
                     print(f"📤 Sending Event: {event['type']}")
@@ -498,9 +514,10 @@ async def generate(
                     # Format as Server-Sent Event
                     yield f'data: {json.dumps(event, default=custom_serializer)}\n\n'
                 
-                # Finalize points with actual usage
+                # Finalize credits with actual usage
                 if total_input_tokens > 0 or total_output_tokens > 0:
-                    actual_points = await ps.finalize_points(
+                    logger.info(f"💰 Finalizing with ACTUAL tokens: {total_input_tokens} in, {total_output_tokens} out")
+                    actual_credits = await ps.finalize_credits(
                         reservation=reservation,
                         input_tokens=total_input_tokens,
                         output_tokens=total_output_tokens,
@@ -508,12 +525,15 @@ async def generate(
                         project_id=request.project_id
                     )
                 else:
-                    # No tokens reported - use estimate as fallback
-                    # This handles agents that don't report token usage
-                    actual_points = await ps.finalize_points(
+                    # No tokens reported - this shouldn't happen, log a warning
+                    # Use minimal fallback to avoid overcharging
+                    logger.warning(f"⚠️ No token usage reported! Using minimal fallback.")
+                    fallback_input = prompt_tokens + 1000  # Just prompt + small buffer
+                    fallback_output = 500  # Minimal output
+                    actual_credits = await ps.finalize_credits(
                         reservation=reservation,
-                        input_tokens=estimated_input,
-                        output_tokens=estimated_output // 2,  # Conservative estimate
+                        input_tokens=fallback_input,
+                        output_tokens=fallback_output,
                         model_id=model_config.id,
                         project_id=request.project_id
                     )
@@ -522,7 +542,35 @@ async def generate(
                 updated_user = await db.user.find_unique(where={"id": user_id})
                 
                 # Send final billing event
-                yield f'data: {json.dumps({"type": "billing_final", "data": {"points_charged": actual_points, "new_balance": updated_user.points}}, default=custom_serializer)}\n\n'
+                yield f'data: {json.dumps({"type": "billing_final", "data": {"credits_charged": actual_credits, "new_balance": round(float(updated_user.points), 2), "tokens_used": {"input": total_input_tokens, "output": total_output_tokens}}}, default=custom_serializer)}\n\n'
+                
+            except asyncio.CancelledError:
+                # Client disconnected (user clicked Stop)
+                logger.info(f"🛑 Client disconnected - user stopped generation")
+                
+                if ai_was_called and (total_input_tokens > 0 or total_output_tokens > 0):
+                    # Charge for tokens actually used
+                    try:
+                        actual_credits = await ps.charge_partial(
+                            reservation=reservation,
+                            input_tokens=total_input_tokens,
+                            output_tokens=total_output_tokens,
+                            model_id=model_config.id,
+                            reason="User stopped generation"
+                        )
+                        logger.info(f"💰 Charged {actual_credits:.4f} credits for partial generation")
+                    except Exception as billing_err:
+                        logger.error(f"❌ Billing error on cancel: {billing_err}")
+                else:
+                    # No tokens used - full refund
+                    try:
+                        refunded = await ps.refund_credits(reservation, "User stopped before AI generation")
+                        logger.info(f"💸 Refunded {refunded:.4f} credits - user stopped early")
+                    except Exception as billing_err:
+                        logger.error(f"❌ Refund error on cancel: {billing_err}")
+                
+                # Re-raise to properly close the connection
+                raise
                 
             except Exception as e:
                 logger.error(f"Error in generate: {e}")
@@ -530,21 +578,21 @@ async def generate(
                 if ai_was_called and (total_input_tokens > 0 or total_output_tokens > 0):
                     # AI was called and used tokens - charge for what was used
                     try:
-                        actual_points = await ps.charge_partial(
+                        actual_credits = await ps.charge_partial(
                             reservation=reservation,
                             input_tokens=total_input_tokens,
                             output_tokens=total_output_tokens,
                             model_id=model_config.id,
                             reason=f"Partial: {str(e)[:50]}"
                         )
-                        yield f'data: {json.dumps({"type": "billing_partial", "data": {"points_charged": actual_points, "reason": "Error after partial generation"}}, default=custom_serializer)}\n\n'
+                        yield f'data: {json.dumps({"type": "billing_partial", "data": {"credits_charged": actual_credits, "reason": "Error after partial generation"}}, default=custom_serializer)}\n\n'
                     except Exception as billing_err:
                         print(f"❌ Billing error: {billing_err}")
                 else:
                     # AI was never called or returned 0 tokens - full refund
                     try:
-                        await ps.refund_points(reservation, f"Server error: {str(e)[:50]}")
-                        yield f'data: {json.dumps({"type": "billing_refund", "data": {"points_refunded": estimated_points, "reason": "Error before AI generation"}}, default=custom_serializer)}\n\n'
+                        refunded = await ps.refund_credits(reservation, f"Server error: {str(e)[:50]}")
+                        yield f'data: {json.dumps({"type": "billing_refund", "data": {"credits_refunded": refunded, "reason": "Error before AI generation"}}, default=custom_serializer)}\n\n'
                     except Exception as billing_err:
                         print(f"❌ Refund error: {billing_err}")
                 
@@ -560,11 +608,11 @@ async def generate(
             }
         )
     
-    except InsufficientPointsError as e:
+    except InsufficientCreditsError as e:
         raise HTTPException(
             status_code=402,
             detail={
-                "error": "insufficient_points",
+                "error": "insufficient_credits",
                 "required": e.required,
                 "available": e.available,
             }
