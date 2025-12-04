@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from langchain_core.messages import HumanMessage, AIMessage
 from src.agent.core import DeepAgent
 from src.database.client import db
-from src.sandbox.manager import SandboxManager
+from src.sandbox.manager import SandboxManager, SANDBOX_TIMEOUT
 
 async def generate_code(
     prompt: str,
@@ -146,6 +146,7 @@ async def generate_code(
                     messages_list.append(AIMessage(content=content))
     elif project_id:
         # Fallback: Load conversation history from database
+        # Limit to last 20 messages to prevent performance issues and excessive token costs
         try:
             db_messages = await db.message.find_many(
                 where={
@@ -153,10 +154,13 @@ async def generate_code(
                         'projectId': project_id
                     }
                 },
-                order={'createdAt': 'asc'}
+                order={'createdAt': 'desc'},
+                take=20  # Limit to last 20 messages
             )
+            # Reverse to get chronological order
+            db_messages = list(reversed(db_messages)) if db_messages else []
             if db_messages:
-                print(f"📜 Loading {len(db_messages)} previous messages from database")
+                print(f"📜 Loading {len(db_messages)} previous messages from database (limited to last 20)")
                 for m in db_messages:
                     if m.role == 'user':
                         messages_list.append(HumanMessage(content=m.content))
@@ -201,7 +205,7 @@ async def generate_code(
                 if sandbox_id and is_new:
                     # New sandbox was created, persist to project
                     try:
-                        expires_at = datetime.now(timezone.utc) + timedelta(seconds=1800)  # 30 min
+                        expires_at = datetime.now(timezone.utc) + timedelta(seconds=SANDBOX_TIMEOUT)
                         await db.project.update(
                             where={'id': project_id},
                             data={

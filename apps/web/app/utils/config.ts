@@ -2,42 +2,57 @@
  * Application Configuration
  *
  * Centralizes all environment-based configuration.
- * In production, set the VITE_* environment variables.
+ * 
+ * In development: Uses Vite proxy (configured in vite.config.ts)
+ * In production: Set LUA_ENGINE_URL environment variable on the server
  */
 
 /**
- * Lua Engine API URL
- * Set VITE_LUA_ENGINE_URL in production
+ * Get the API base URL
+ * 
+ * - Development: Empty string (Vite proxy handles /api/* -> localhost:8000)
+ * - Production SSR: Uses server-side LUA_ENGINE_URL env var
+ * - Production Client: Empty string (same-origin or CORS configured)
  */
-export const ENGINE_URL = import.meta.env.VITE_LUA_ENGINE_URL || "";
+export function getApiUrl(): string {
+  // In development, Vite proxy handles it - use empty string
+  if (import.meta.env.DEV) {
+    return "";
+  }
+  
+  // In production on server-side (SSR), use env var
+  if (typeof process !== "undefined" && process.env?.LUA_ENGINE_URL) {
+    return process.env.LUA_ENGINE_URL;
+  }
+  
+  // In production on client-side, use the injected config or empty
+  if (typeof window !== "undefined" && (window as any).__LUA_CONFIG__?.apiUrl) {
+    return (window as any).__LUA_CONFIG__.apiUrl;
+  }
+  
+  // Fallback: empty string means same-origin (requires proper routing)
+  return "";
+}
+
+// Legacy export for backward compatibility
+export const ENGINE_URL = "";
 
 /**
  * Validate that required environment variables are set
  */
 export function validateConfig(): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
-
-  if (!ENGINE_URL) {
-    errors.push("VITE_LUA_ENGINE_URL is not set");
-  }
-
+  // No validation needed - we handle fallbacks gracefully
   return {
-    valid: errors.length === 0,
+    valid: true,
     errors,
   };
 }
 
 /**
- * Get the engine URL, throwing if not configured
+ * Get the engine URL (legacy function, use getApiUrl instead)
+ * @deprecated Use getApiUrl() instead
  */
 export function getEngineUrl(): string {
-  if (!ENGINE_URL) {
-    console.error("VITE_LUA_ENGINE_URL environment variable is not set");
-    // In development, fall back to localhost
-    if (import.meta.env.DEV) {
-      return "http://localhost:8000";
-    }
-    throw new Error("API URL not configured");
-  }
-  return ENGINE_URL;
+  return getApiUrl() || "http://localhost:8000";
 }

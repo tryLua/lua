@@ -19,6 +19,7 @@ import Footer from "../components/footer";
 import { authClient } from "~/utils/auth-client";
 import HomeInput from "../components/home-input";
 import UserProfile from "../components/user-profile";
+import { getApiUrl } from "~/utils/config";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -68,11 +69,10 @@ export default function Home() {
     if (!session?.user?.id) return;
     setIsLoadingProjects(true);
     try {
-      // Use the LUA_ENGINE_URL from env or default to localhost:8000
-      const engineUrl =
-        import.meta.env.VITE_LUA_ENGINE_URL || "http://localhost:8000";
+      const apiUrl = getApiUrl();
       const response = await fetch(
-        `${engineUrl}/api/projects?user_id=${session.user.id}`,
+        `${apiUrl}/api/projects?user_id=${session.user.id}`,
+        { credentials: "include" }
       );
       if (response.ok) {
         const data = await response.json();
@@ -88,11 +88,11 @@ export default function Home() {
   const createProject = async (name: string, description: string = "") => {
     if (!session?.user?.id) return null;
     try {
-      const engineUrl =
-        import.meta.env.VITE_LUA_ENGINE_URL || "http://localhost:8000";
-      const response = await fetch(`${engineUrl}/api/projects`, {
+      const apiUrl = getApiUrl();
+      const response = await fetch(`${apiUrl}/api/projects`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           user_id: session.user.id,
           name,
