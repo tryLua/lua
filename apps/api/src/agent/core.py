@@ -332,20 +332,37 @@ class DeepAgentWrapper:
             
         return output
 
-    async def run_streaming(self, prompt: str):
+    async def run_streaming(self, messages, sandbox=None, sandbox_url=None):
         """
         Run the agent and yield chunks for streaming API
         Yields tuples of (event_type, data)
+        
+        Args:
+            messages: Either a string (legacy) or list of LangChain messages
+            sandbox: Optional existing E2B sandbox to reuse
+            sandbox_url: Optional existing sandbox URL (if sandbox provided)
         """
-        sandbox = SandboxManager.create_sandbox()
-        url = SandboxManager.get_url(sandbox)
+        # Use provided sandbox or create new one
+        is_new_sandbox = False
+        if sandbox:
+            print(f"♻️ Reusing existing sandbox: {sandbox.sandbox_id}")
+            url = sandbox_url or SandboxManager.get_url(sandbox)
+        else:
+            print("🆕 Creating new sandbox...")
+            sandbox, _ = SandboxManager.create_sandbox()
+            url = SandboxManager.get_url(sandbox)
+            is_new_sandbox = True
         
         # Token tracking
         total_input_tokens = 0
         total_output_tokens = 0
         
-        # Yield sandbox URL
-        yield ("sandbox_url", {"url": url})
+        # Yield sandbox URL with sandbox ID for persistence
+        yield ("sandbox_url", {
+            "url": url, 
+            "sandbox_id": sandbox.sandbox_id,
+            "is_new": is_new_sandbox
+        })
 
         # Initialize tools with sandbox
         toolset = E2BToolSet(sandbox)
@@ -362,6 +379,16 @@ class DeepAgentWrapper:
             system_prompt=SYSTEM_PROMPT
         )
         
+        # Handle both string (legacy) and message list inputs
+        if isinstance(messages, str):
+            # Legacy: single prompt string
+            message_list = [HumanMessage(content=messages)]
+        else:
+            # New: list of LangChain messages
+            message_list = messages
+        
+        print(f"🤖 Agent receiving {len(message_list)} messages")
+        
         try:
             # Configure callbacks for Langfuse tracing
             config = {}
@@ -370,44 +397,94 @@ class DeepAgentWrapper:
             
             # Stream agent execution asynchronously
             async for chunk in agent.astream(
-                {"messages": [HumanMessage(content=prompt)]},
+                {"messages": message_list},
                 config=config
             ):
                 # Log the raw chunk for debugging
                 print(f"📦 Agent Chunk: {chunk}")
                 
+                # Check for malformed function call errors from Gemini
+                if 'model' in chunk:
+                    model_messages = chunk.get('model', {}).get('messages', [])
+                    for msg in model_messages:
+                        if hasattr(msg, 'response_metadata') and msg.response_metadata:
+                            finish_reason = msg.response_metadata.get('finish_reason', '')
+                            if finish_reason == 'MALFORMED_FUNCTION_CALL':
+                                print(f"⚠️ Gemini returned MALFORMED_FUNCTION_CALL - retrying or handling gracefully")
+                                # Yield an error event so frontend knows something went wrong
+                                yield ("error", {"error": "The AI encountered an issue with tool calling. Please try rephrasing your request."})
+                                # Don't break - let the agent try to recover if possible
+                
                 # Try to extract token usage from chunk
-                # Gemini returns usage_metadata in responses
+                # Gemini returns usage_metadata in responses with input_tokens and output_tokens
                 try:
                     if 'model' in chunk:
                         messages = chunk.get('model', {}).get('messages', [])
                         for msg in messages:
+                            # Debug: Print message type and available attributes
+                            msg_type = type(msg).__name__
+                            
                             # Check for usage_metadata (Gemini's token tracking)
                             if hasattr(msg, 'usage_metadata') and msg.usage_metadata:
                                 usage = msg.usage_metadata
-                                input_tokens = getattr(usage, 'prompt_token_count', 0) or getattr(usage, 'input_tokens', 0) or 0
-                                output_tokens = getattr(usage, 'candidates_token_count', 0) or getattr(usage, 'output_tokens', 0) or 0
+                                print(f"🔍 Found usage_metadata: type={type(usage).__name__}, value={usage}")
+                                
+                                # Extract tokens - handle both dict and object types
+                                input_tokens = 0
+                                output_tokens = 0
+                                
+                                # Try dict-like access first (for dict objects)
+                                if isinstance(usage, dict):
+                                    input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_token_count', 0) or usage.get('prompt_tokens', 0) or 0
+                                    output_tokens = usage.get('output_tokens', 0) or usage.get('candidates_token_count', 0) or usage.get('completion_tokens', 0) or 0
+                                else:
+                                    # Try attribute access (for objects like UsageMetadata)
+                                    input_tokens = getattr(usage, 'input_tokens', 0) or getattr(usage, 'prompt_token_count', 0) or 0
+                                    output_tokens = getattr(usage, 'output_tokens', 0) or getattr(usage, 'candidates_token_count', 0) or 0
+                                    
+                                    # If still 0, try to get from dict-like interface
+                                    if input_tokens == 0 and hasattr(usage, '__getitem__'):
+                                        try:
+                                            input_tokens = usage['input_tokens'] or 0
+                                            output_tokens = usage['output_tokens'] or 0
+                                        except:
+                                            pass
                                 
                                 if input_tokens > 0 or output_tokens > 0:
                                     total_input_tokens += input_tokens
                                     total_output_tokens += output_tokens
-                                    print(f"📊 Token Usage: +{input_tokens} input, +{output_tokens} output")
+                                    print(f"📊 Token Usage: +{input_tokens} input, +{output_tokens} output (Total: {total_input_tokens}/{total_output_tokens})")
+                                else:
+                                    print(f"⚠️ usage_metadata found but couldn't extract tokens: {usage}")
                             
-                            # Also check response_metadata for token counts
+                            # Also check response_metadata for token counts (alternative location)
                             if hasattr(msg, 'response_metadata') and msg.response_metadata:
                                 resp_meta = msg.response_metadata
                                 if 'token_usage' in resp_meta:
                                     usage = resp_meta['token_usage']
-                                    input_tokens = usage.get('prompt_tokens', 0) or usage.get('input_tokens', 0)
-                                    output_tokens = usage.get('completion_tokens', 0) or usage.get('output_tokens', 0)
+                                    input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_tokens', 0) or 0
+                                    output_tokens = usage.get('output_tokens', 0) or usage.get('completion_tokens', 0) or 0
                                     
                                     if input_tokens > 0 or output_tokens > 0:
                                         total_input_tokens += input_tokens
                                         total_output_tokens += output_tokens
                                         print(f"📊 Token Usage (meta): +{input_tokens} input, +{output_tokens} output")
+                                
+                                # Also check usage_metadata inside response_metadata
+                                if 'usage_metadata' in resp_meta:
+                                    usage = resp_meta['usage_metadata']
+                                    input_tokens = usage.get('input_tokens', 0) or 0
+                                    output_tokens = usage.get('output_tokens', 0) or 0
+                                    
+                                    if input_tokens > 0 or output_tokens > 0:
+                                        total_input_tokens += input_tokens
+                                        total_output_tokens += output_tokens
+                                        print(f"📊 Token Usage (resp_meta): +{input_tokens} input, +{output_tokens} output")
                 except Exception as e:
-                    # Don't fail on token tracking errors
+                    # Don't fail on token tracking errors but log for debugging
                     print(f"⚠️ Token tracking error: {e}")
+                    import traceback
+                    traceback.print_exc()
                 
                 # Yield each chunk as interaction_log event
                 yield ("interaction_log", chunk)

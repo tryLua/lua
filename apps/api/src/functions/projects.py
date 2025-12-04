@@ -50,30 +50,47 @@ from src.sandbox.manager import SandboxManager
 async def start_project_preview(project_id: str) -> Optional[str]:
     """
     Start a sandbox for a project, write files, and return the URL.
+    Reuses existing sandbox if available, otherwise creates a new one.
     """
     try:
-        # 1. Fetch files
+        # 1. Check if project has an existing sandbox
+        project = await db.project.find_unique(where={'id': project_id})
+        if not project:
+            return None
+            
+        # 2. Fetch files
         files = await get_project_files(project_id)
         if not files:
             return None
-            
-        # 2. Create Sandbox
-        sandbox = SandboxManager.create_sandbox()
         
-        # 3. Write files
+        # 3. Try to reuse existing sandbox or create new
+        sandbox, expires_at, is_new = SandboxManager.get_or_create_sandbox(
+            sandbox_id=project.sandboxId,
+            sandbox_expires_at=project.sandboxExpiresAt
+        )
+        
+        # 4. Write files to sandbox
         for file in files:
             path = file.get('path')
             content = file.get('content')
             if path and content:
-                # Ensure directory exists (simple approach)
-                # E2B filesystem.write handles parent dirs? 
-                # Usually yes, or we might need to mkdir.
-                # Let's assume relative paths from /home/user
                 full_path = f"/home/user/{path}"
                 sandbox.files.write(full_path, content)
         
-        # 4. Get URL
+        # 5. Get URL
         url = SandboxManager.get_url(sandbox)
+        
+        # 6. Update project with sandbox info if new
+        if is_new:
+            await db.project.update(
+                where={'id': project_id},
+                data={
+                    'sandboxId': sandbox.sandbox_id,
+                    'sandboxUrl': url,
+                    'sandboxExpiresAt': expires_at
+                }
+            )
+        
         return url
         
     except Exception as e:

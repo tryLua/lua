@@ -439,10 +439,12 @@ async def generate(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    # Estimate tokens needed (rough estimate based on prompt length)
-    # We'll estimate: prompt tokens + estimated output
-    estimated_input = len(request.prompt) // 4 + 5000  # Prompt + system context
-    estimated_output = min(estimated_input * 2, 50000)  # Output typically 2x input, max 50k
+    # Estimate tokens needed (conservative estimate for reservation)
+    # Prompt length / 4 gives rough token count, add buffer for system prompt (~2000 tokens)
+    prompt_tokens = len(request.prompt) // 4
+    history_tokens = sum(len(m.get('content', '')) // 4 for m in (request.conversation_history or []))
+    estimated_input = prompt_tokens + history_tokens + 2000  # Add system prompt buffer
+    estimated_output = 4000  # Conservative output estimate (most responses are under this)
     
     # Get the appropriate model for this user's plan
     model_config = get_model_for_user(user.plan)
@@ -450,8 +452,8 @@ async def generate(
     # Calculate estimated credits based on token estimates
     estimated_credits = calculate_credits(model_config.id, estimated_input, estimated_output)
     
-    # Ensure minimum 0.01 credit
-    estimated_credits = max(0.01, estimated_credits)
+    # Ensure minimum reservation
+    estimated_credits = max(0.05, estimated_credits)
     
     # Check if user has enough credits
     ps = PointsService(db)
@@ -482,6 +484,7 @@ async def generate(
             total_input_tokens = 0
             total_output_tokens = 0
             ai_was_called = False
+            last_token_event_time = None
             
             try:
                 # Send initial event with reservation info
@@ -498,8 +501,13 @@ async def generate(
                     
                     # Track token usage from events
                     if event.get("type") == "token_usage":
-                        total_input_tokens += event.get("data", {}).get("input_tokens", 0)
-                        total_output_tokens += event.get("data", {}).get("output_tokens", 0)
+                        token_data = event.get("data", {})
+                        input_tkns = token_data.get("input_tokens", 0)
+                        output_tkns = token_data.get("output_tokens", 0)
+                        if input_tkns > 0 or output_tkns > 0:
+                            total_input_tokens = input_tkns  # Use latest total, not cumulative
+                            total_output_tokens = output_tkns
+                            logger.info(f"📊 Token usage received: {input_tkns} in, {output_tkns} out")
                     
                     # Log outgoing event
                     print(f"📤 Sending Event: {event['type']}")
@@ -509,6 +517,7 @@ async def generate(
                 
                 # Finalize credits with actual usage
                 if total_input_tokens > 0 or total_output_tokens > 0:
+                    logger.info(f"💰 Finalizing with ACTUAL tokens: {total_input_tokens} in, {total_output_tokens} out")
                     actual_credits = await ps.finalize_credits(
                         reservation=reservation,
                         input_tokens=total_input_tokens,
@@ -517,11 +526,15 @@ async def generate(
                         project_id=request.project_id
                     )
                 else:
-                    # No tokens reported - use estimate as fallback
+                    # No tokens reported - this shouldn't happen, log a warning
+                    # Use minimal fallback to avoid overcharging
+                    logger.warning(f"⚠️ No token usage reported! Using minimal fallback.")
+                    fallback_input = prompt_tokens + 1000  # Just prompt + small buffer
+                    fallback_output = 500  # Minimal output
                     actual_credits = await ps.finalize_credits(
                         reservation=reservation,
-                        input_tokens=estimated_input,
-                        output_tokens=estimated_output // 2,
+                        input_tokens=fallback_input,
+                        output_tokens=fallback_output,
                         model_id=model_config.id,
                         project_id=request.project_id
                     )
@@ -530,7 +543,35 @@ async def generate(
                 updated_user = await db.user.find_unique(where={"id": user_id})
                 
                 # Send final billing event
-                yield f'data: {json.dumps({"type": "billing_final", "data": {"credits_charged": actual_credits, "new_balance": round(float(updated_user.points), 2)}}, default=custom_serializer)}\n\n'
+                yield f'data: {json.dumps({"type": "billing_final", "data": {"credits_charged": actual_credits, "new_balance": round(float(updated_user.points), 2), "tokens_used": {"input": total_input_tokens, "output": total_output_tokens}}}, default=custom_serializer)}\n\n'
+                
+            except asyncio.CancelledError:
+                # Client disconnected (user clicked Stop)
+                logger.info(f"🛑 Client disconnected - user stopped generation")
+                
+                if ai_was_called and (total_input_tokens > 0 or total_output_tokens > 0):
+                    # Charge for tokens actually used
+                    try:
+                        actual_credits = await ps.charge_partial(
+                            reservation=reservation,
+                            input_tokens=total_input_tokens,
+                            output_tokens=total_output_tokens,
+                            model_id=model_config.id,
+                            reason="User stopped generation"
+                        )
+                        logger.info(f"💰 Charged {actual_credits:.4f} credits for partial generation")
+                    except Exception as billing_err:
+                        logger.error(f"❌ Billing error on cancel: {billing_err}")
+                else:
+                    # No tokens used - full refund
+                    try:
+                        refunded = await ps.refund_credits(reservation, "User stopped before AI generation")
+                        logger.info(f"💸 Refunded {refunded:.4f} credits - user stopped early")
+                    except Exception as billing_err:
+                        logger.error(f"❌ Refund error on cancel: {billing_err}")
+                
+                # Re-raise to properly close the connection
+                raise
                 
             except Exception as e:
                 logger.error(f"Error in generate: {e}")

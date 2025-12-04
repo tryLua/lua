@@ -180,6 +180,11 @@ model Project {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  // E2B Sandbox persistence
+  sandboxId        String?   // E2B sandbox ID for reconnection
+  sandboxUrl       String?   // Preview URL
+  sandboxExpiresAt DateTime? // When sandbox times out (E2B default 5 min)
+
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 

@@ -17,6 +17,8 @@ import {
   ExternalLink,
   FileText,
   CheckCheck,
+  Square,
+  StopCircle,
 } from "lucide-react";
 import { Link } from "react-router";
 import clsx from "clsx";
@@ -35,6 +37,7 @@ type Message = {
   role: "user" | "assistant";
   timestamp: Date;
   activities?: Activity[];
+  status?: "generating" | "completed" | "stopped" | "error";
 };
 
 interface ChatPanelProps {
@@ -53,6 +56,7 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
         "Welcome to Lua — your assistant is ready to help you build anything.",
       role: "assistant",
       timestamp: new Date(Date.now() - 120000),
+      status: "completed",
     },
   ]);
   const [input, setInput] = useState("");
@@ -61,6 +65,7 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const hasStartedRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Auth Session
   const { data: session } = authClient.useSession();
@@ -230,15 +235,35 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
 
   // const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
 
+  // Handle stop generation
+  const handleStop = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsLoading(false);
+    
+    // Mark the current generating message as stopped
+    setMessages(prev => prev.map(msg => 
+      msg.status === "generating" 
+        ? { ...msg, status: "stopped" as const, content: msg.content + "\n\n*[Generation stopped by user]*" }
+        : msg
+    ));
+  };
+
   const handleSend = async (textOverride?: string) => {
     const textToSend = textOverride || input;
     if (!textToSend.trim() || isLoading) return;
+
+    // Create AbortController for this request
+    abortControllerRef.current = new AbortController();
 
     const userMessage: Message = {
       id: crypto.randomUUID(),
       content: textToSend.trim(),
       role: "user",
       timestamp: new Date(),
+      status: "completed",
     };
 
     // Clear input immediately and set loading
@@ -248,7 +273,7 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
     // Add user message
     setMessages((prev) => [...prev, userMessage]);
 
-    // Create placeholder assistant message
+    // Create placeholder assistant message with generating status
     const assistantMessageId = crypto.randomUUID();
     const assistantMessage: Message = {
       id: assistantMessageId,
@@ -256,19 +281,31 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
       role: "assistant",
       timestamp: new Date(),
       activities: [],
+      status: "generating",
     };
     setMessages((prev) => [...prev, assistantMessage]);
 
     try {
       const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
+      
+      // Build conversation history from previous messages (excluding welcome and current)
+      const conversationHistory = messages
+        .filter(m => m.id !== 'welcome' && m.id !== '1' && m.content.trim())
+        .map(m => ({
+          role: m.role,
+          content: m.content
+        }));
+      
       const response = await fetch(`${engineUrl}/api/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: 'include', // Send session cookies for auth
+        signal: abortControllerRef.current.signal, // Add abort signal
         body: JSON.stringify({
           prompt: textToSend,
           project_id: projectId,
-          user_id: session?.user?.id
+          user_id: session?.user?.id,
+          conversation_history: conversationHistory
         }),
       });
 
@@ -353,7 +390,7 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
         }
       }
 
-      // Stream finished, extract task_summary
+      // Stream finished, extract task_summary and mark as completed
       setMessages(prev => prev.map(msg => {
         if (msg.id === assistantMessageId) {
           const match = msg.content.match(/<task_summary>(.*?)<\/task_summary>/s);
@@ -363,22 +400,32 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
             return {
               ...msg,
               content: newContent,
+              status: "completed" as const,
               activities: [...(msg.activities || []), { type: "task_summary", content: summary }]
             };
           }
+          return { ...msg, status: "completed" as const };
         }
         return msg;
       }));
 
-    } catch (error) {
+    } catch (error: any) {
+      // Check if this was an abort (user clicked stop)
+      if (error.name === 'AbortError') {
+        console.log("🛑 Generation aborted by user");
+        // Message already marked as stopped by handleStop
+        return;
+      }
+      
       console.error("Generation error:", error);
       setMessages(prev => prev.map(msg =>
         msg.id === assistantMessageId
-          ? { ...msg, content: "Sorry, something went wrong. Please try again." }
+          ? { ...msg, content: msg.content || "Sorry, something went wrong. Please try again.", status: "error" as const }
           : msg
       ));
     } finally {
       setIsLoading(false);
+      abortControllerRef.current = null;
     }
   };
 
@@ -768,19 +815,27 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
               <Zap className="h-3 w-3 shrink-0 text-white" />
               <span className="hidden md:flex">Library</span>
             </button>
-            <div className="ml-auto">
-              <button
-                onClick={() => handleSend()}
-                disabled={!input.trim() || isLoading}
-                type="button"
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-black transition-all duration-150 ease-in-out hover:brightness-95 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {isLoading ? (
-                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-black border-t-transparent" />
-                ) : (
+            <div className="ml-auto flex items-center gap-1.5">
+              {isLoading ? (
+                <button
+                  onClick={handleStop}
+                  type="button"
+                  className="flex h-7 items-center justify-center gap-1 rounded-full bg-red-500 px-2.5 text-white transition-all duration-150 ease-in-out hover:bg-red-600 focus-visible:outline-none"
+                  title="Stop generation"
+                >
+                  <Square className="h-3 w-3 shrink-0 fill-current" />
+                  <span className="text-[10px] font-medium">Stop</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => handleSend()}
+                  disabled={!input.trim()}
+                  type="button"
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-black transition-all duration-150 ease-in-out hover:brightness-95 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+                >
                   <ArrowUp className="h-3.5 w-3.5 shrink-0 text-black" />
-                )}
-              </button>
+                </button>
+              )}
             </div>
           </div>
         </div>
