@@ -5,9 +5,13 @@ export default function Login() {
   const navigate = useNavigate();
 
   const handleGoogleLogin = async () => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const redirect = urlParams.get("redirect");
+    const callbackURL = redirect === "extension" ? "/extension-success" : "/";
+
     await authClient.signIn.social({
       provider: "google",
-      callbackURL: "/",
+      callbackURL,
     });
   };
 
