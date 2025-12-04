@@ -17,7 +17,7 @@ from dodopayments import AsyncDodoPayments
 from prisma import Prisma, Json
 from prisma.enums import Plan
 
-from src.config.pricing import PLANS, TOP_UPS, get_plans, get_topups, get_dodo_product_id
+from src.config.pricing import get_plans, get_topups
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +290,6 @@ class PaymentsService:
         if payment_type in ("points_topup", "credits_topup", "credits_addon"):
             # Get credits from metadata (try "credits" first, fall back to "points")
             credits = float(metadata.get("credits", metadata.get("points", 0)))
-            addon_id = metadata.get("addon_id", metadata.get("topup_id", "addon"))
             payment_id = data.get("payment_id", "")
             
             if credits > 0:

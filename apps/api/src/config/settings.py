@@ -7,7 +7,7 @@ No code changes needed - just update .env file.
 
 import os
 from dotenv import load_dotenv
-from typing import Optional, List
+from typing import List
 
 # Load environment variables
 load_dotenv()

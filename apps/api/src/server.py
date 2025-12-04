@@ -16,7 +16,7 @@ from src.database.client import db, connect_db, disconnect_db
 from src.functions.generate import generate_code
 from src.services.points import PointsService, InsufficientCreditsError
 from src.services.payments import PaymentsService
-from src.config import get_model_for_user, calculate_credits, PLANS, TOP_UPS, Plan
+from src.config import get_model_for_user, calculate_credits, Plan
 from src.middleware import (
     get_current_user,
     require_ownership,
@@ -484,7 +484,6 @@ async def generate(
             total_input_tokens = 0
             total_output_tokens = 0
             ai_was_called = False
-            last_token_event_time = None
             
             try:
                 # Send initial event with reservation info

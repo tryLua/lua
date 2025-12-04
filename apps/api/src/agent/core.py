@@ -421,9 +421,6 @@ class DeepAgentWrapper:
                     if 'model' in chunk:
                         messages = chunk.get('model', {}).get('messages', [])
                         for msg in messages:
-                            # Debug: Print message type and available attributes
-                            msg_type = type(msg).__name__
-                            
                             # Check for usage_metadata (Gemini's token tracking)
                             if hasattr(msg, 'usage_metadata') and msg.usage_metadata:
                                 usage = msg.usage_metadata
@@ -447,7 +444,8 @@ class DeepAgentWrapper:
                                         try:
                                             input_tokens = usage['input_tokens'] or 0
                                             output_tokens = usage['output_tokens'] or 0
-                                        except:
+                                        except (KeyError, TypeError, AttributeError):
+                                            # Ignore missing keys or wrong type for token extraction
                                             pass
                                 
                                 if input_tokens > 0 or output_tokens > 0:
@@ -482,9 +480,8 @@ class DeepAgentWrapper:
                                         print(f"📊 Token Usage (resp_meta): +{input_tokens} input, +{output_tokens} output")
                 except Exception as e:
                     # Don't fail on token tracking errors but log for debugging
-                    print(f"⚠️ Token tracking error: {e}")
-                    import traceback
-                    traceback.print_exc()
+                    import logging
+                    logging.exception(f"⚠️ Token tracking error: {e}")
                 
                 # Yield each chunk as interaction_log event
                 yield ("interaction_log", chunk)
