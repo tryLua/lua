@@ -42,6 +42,7 @@ nano .env
 ```
 
 **Required variables:**
+
 - `VITE_LUA_ENGINE_URL` - Backend API URL (e.g., `http://localhost:8000`)
 - `BETTER_AUTH_SECRET` - Secret for auth tokens
 - `DATABASE_URL` - PostgreSQL for auth
@@ -185,7 +186,7 @@ export default {
       },
     },
   },
-}
+};
 ```
 
 ## 🐛 Troubleshooting
@@ -248,6 +249,7 @@ npm run dev
 ## 🎨 Styling
 
 Using:
+
 - **Tailwind CSS** - Utility-first CSS
 - **shadcn/ui** - Beautiful components
 - **Lucide Icons** - Icon library

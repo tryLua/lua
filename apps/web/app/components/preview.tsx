@@ -4,7 +4,11 @@ type PreviewProps = {
   sandboxUrl?: string | null;
 };
 
-export default function Preview({ content, filePath, sandboxUrl }: PreviewProps) {
+export default function Preview({
+  content,
+  filePath,
+  sandboxUrl,
+}: PreviewProps) {
   // If we have a sandbox URL, show that
   if (sandboxUrl) {
     return (

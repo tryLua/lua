@@ -1,6 +1,6 @@
 /**
  * Application Configuration
- * 
+ *
  * Centralizes all environment-based configuration.
  * In production, set the VITE_* environment variables.
  */
@@ -16,11 +16,11 @@ export const ENGINE_URL = import.meta.env.VITE_LUA_ENGINE_URL || "";
  */
 export function validateConfig(): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
-  
+
   if (!ENGINE_URL) {
     errors.push("VITE_LUA_ENGINE_URL is not set");
   }
-  
+
   return {
     valid: errors.length === 0,
     errors,

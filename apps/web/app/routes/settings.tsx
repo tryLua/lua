@@ -29,12 +29,12 @@ export default function Settings() {
   useEffect(() => {
     // Wait for session to load before making decisions
     if (isPending) return;
-    
+
     if (!session?.user) {
       navigate("/login");
       return;
     }
-    
+
     setUser(session.user);
     setLoading(false);
   }, [session, isPending, navigate]);
@@ -63,7 +63,9 @@ export default function Settings() {
       <nav className="border-b border-white/10">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-8 py-6">
           <div className="flex items-center gap-6">
-            <a href="/" className="font-serif text-2xl text-white">Lua</a>
+            <a href="/" className="font-serif text-2xl text-white">
+              Lua
+            </a>
             <div className="flex items-center gap-2 text-white/50">
               <SettingsIcon className="h-4 w-4" />
               <span className="text-sm">Settings</span>
@@ -73,7 +75,11 @@ export default function Settings() {
             {user && (
               <div className="flex items-center gap-2 text-white">
                 {user.image ? (
-                  <img src={user.image} alt={user.name || "User"} className="h-8 w-8 rounded-full" />
+                  <img
+                    src={user.image}
+                    alt={user.name || "User"}
+                    className="h-8 w-8 rounded-full"
+                  />
                 ) : (
                   <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-700">
                     <User className="h-4 w-4" />
@@ -103,7 +109,9 @@ export default function Settings() {
           Back to Home
         </button>
 
-        <h1 className="mb-8 text-2xl font-bold text-white">Account & Billing</h1>
+        <h1 className="mb-8 text-2xl font-bold text-white">
+          Account & Billing
+        </h1>
 
         {/* Success/Error Messages */}
         {paymentStatus === "success" && (
@@ -125,14 +133,22 @@ export default function Settings() {
               <h3 className="mb-4 text-lg font-medium text-white">Profile</h3>
               <div className="flex items-center gap-4">
                 {user?.image ? (
-                  <img src={user.image} alt={user.name || "User"} className="h-16 w-16 rounded-full" />
+                  <img
+                    src={user.image}
+                    alt={user.name || "User"}
+                    className="h-16 w-16 rounded-full"
+                  />
                 ) : (
                   <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-purple-500 to-pink-500 text-2xl font-bold text-white">
-                    {user?.name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "?"}
+                    {user?.name?.[0]?.toUpperCase() ||
+                      user?.email?.[0]?.toUpperCase() ||
+                      "?"}
                   </div>
                 )}
                 <div>
-                  <div className="font-medium text-white">{user?.name || "User"}</div>
+                  <div className="font-medium text-white">
+                    {user?.name || "User"}
+                  </div>
                   <div className="text-sm text-white/50">{user?.email}</div>
                 </div>
               </div>

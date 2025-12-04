@@ -34,7 +34,10 @@ type EditorShellProps = {
   onActiveFileChange?: (path: string, content: string) => void;
 };
 
-export default function EditorShell({ fileTree, onActiveFileChange }: EditorShellProps) {
+export default function EditorShell({
+  fileTree,
+  onActiveFileChange,
+}: EditorShellProps) {
   const [leftWidth, setLeftWidth] = useState<number>(300);
   const [explorerWidth, setExplorerWidth] = useState<number>(220);
 
@@ -45,7 +48,9 @@ export default function EditorShell({ fileTree, onActiveFileChange }: EditorShel
   // Sync fileTree to local state when it changes
   React.useEffect(() => {
     if (fileTree.length > 0) {
-      const newContents = Object.fromEntries(fileTree.map((f) => [f.path, f.content]));
+      const newContents = Object.fromEntries(
+        fileTree.map((f) => [f.path, f.content]),
+      );
       setContents(newContents);
 
       // If no file is open, open the first one
@@ -93,7 +98,10 @@ export default function EditorShell({ fileTree, onActiveFileChange }: EditorShel
           {/* Explorer */}
           <div style={{ width: explorerWidth }} className="h-full">
             <FileExplorer
-              files={fileTree.map((f) => ({ name: f.path.split('/').pop() || f.path, path: f.path }))}
+              files={fileTree.map((f) => ({
+                name: f.path.split("/").pop() || f.path,
+                path: f.path,
+              }))}
               onOpenFile={(path) => {
                 if (!open.includes(path)) setOpen((o) => [...o, path]);
                 setActive(path);

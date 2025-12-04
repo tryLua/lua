@@ -1,82 +1,43 @@
+import { Link } from "react-router";
+
 export default function Footer() {
   return (
-    <footer className="w-full border-t border-neutral-800 bg-neutral-950 py-20 text-white">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-2 gap-8 md:grid-cols-4">
-          <div>
-            <span className="font-serif text-2xl">Lua</span>
-          </div>
-          <div>
-            <h3 className="text-sm font-medium text-neutral-500">Resources</h3>
-            <ul className="mt-4 space-y-2">
-              <li>
-                <a
-                  href="#"
-                  className="text-sm text-neutral-300 hover:text-white"
-                >
-                  Manifesto
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#"
-                  className="text-sm text-neutral-300 hover:text-white"
-                >
-                  Careers
-                </a>
-              </li>
-            </ul>
-          </div>
-          <div>
-            <h3 className="text-sm font-medium text-neutral-500">Support</h3>
-            <ul className="mt-4 space-y-2">
-              <li>
-                <a
-                  href="#"
-                  className="text-sm text-neutral-300 hover:text-white"
-                >
-                  Help Center
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#"
-                  className="text-sm text-neutral-300 hover:text-white"
-                >
-                  Contact Us
-                </a>
-              </li>
-            </ul>
-          </div>
-          <div>
-            <h3 className="text-sm font-medium text-neutral-500">Legal</h3>
-            <ul className="mt-4 space-y-2">
-              <li>
-                <a
-                  href="#"
-                  className="text-sm text-neutral-300 hover:text-white"
-                >
-                  Privacy Policy
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#"
-                  className="text-sm text-neutral-300 hover:text-white"
-                >
-                  Terms of Service
-                </a>
-              </li>
-            </ul>
-          </div>
-        </div>
-        <div className="pt-24">
-          <div className="flex flex-col items-center justify-between text-sm text-neutral-400 md:flex-row">
-            <p className="text-sm">
-              &copy; {new Date().getFullYear()} Work Lab. All rights reserved.
-            </p>
-          </div>
-        </div>
+    <footer className="flex h-10 w-full items-center justify-between border-t border-neutral-800 bg-black text-white">
+      <div className="flex h-full items-center justify-center divide-x divide-neutral-800 text-sm lowercase">
+        <Link
+          to="/"
+          className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"
+        >
+          Manifesto
+        </Link>
+        <Link
+          to="/careers"
+          className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"
+        >
+          Careers
+        </Link>
+        <Link
+          to="/help"
+          className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"
+        >
+          Help Center
+        </Link>
+        <Link
+          to="/privacy"
+          className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"
+        >
+          Privacy Policy
+        </Link>
+        <Link
+          to="/terms"
+          className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"
+        >
+          Terms of Service
+        </Link>
+      </div>
+      <div className="flex h-full w-72 items-center gap-1 border-l border-neutral-800 px-4">
+        <img src="/icon.svg" className="h-9 w-9" alt="" />
+        <span className="text-lg text-white uppercase">Lua.</span>
       </div>
     </footer>
   );
