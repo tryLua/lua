@@ -1,6 +1,6 @@
 /**
  * API client for Lua Engine backend
- * 
+ *
  * All requests include credentials (cookies) for session-based authentication.
  */
 
@@ -12,7 +12,7 @@ const ENGINE_URL = getEngineUrl();
  * Base fetch options for authenticated requests
  */
 const authFetchOptions: RequestInit = {
-  credentials: 'include', // Send session cookies
+  credentials: "include", // Send session cookies
 };
 
 /**
@@ -23,7 +23,10 @@ export const billingApi = {
    * Get user's billing info (credits, plan, etc.)
    */
   async getBilling(userId: string) {
-    const res = await fetch(`${ENGINE_URL}/api/user/${userId}/billing`, authFetchOptions);
+    const res = await fetch(
+      `${ENGINE_URL}/api/user/${userId}/billing`,
+      authFetchOptions,
+    );
     if (!res.ok) {
       if (res.status === 401) throw new Error("Not authenticated");
       if (res.status === 403) throw new Error("Access denied");
@@ -38,7 +41,7 @@ export const billingApi = {
   async getTransactions(userId: string, limit = 20, offset = 0) {
     const res = await fetch(
       `${ENGINE_URL}/api/user/${userId}/transactions?limit=${limit}&offset=${offset}`,
-      authFetchOptions
+      authFetchOptions,
     );
     if (!res.ok) {
       if (res.status === 401) throw new Error("Not authenticated");
@@ -52,7 +55,10 @@ export const billingApi = {
    * Get subscription status
    */
   async getSubscription(userId: string) {
-    const res = await fetch(`${ENGINE_URL}/api/user/${userId}/subscription`, authFetchOptions);
+    const res = await fetch(
+      `${ENGINE_URL}/api/user/${userId}/subscription`,
+      authFetchOptions,
+    );
     if (!res.ok) {
       if (res.status === 401) throw new Error("Not authenticated");
       if (res.status === 403) throw new Error("Access denied");
@@ -114,10 +120,13 @@ export const billingApi = {
    * Cancel subscription
    */
   async cancelSubscription(userId: string) {
-    const res = await fetch(`${ENGINE_URL}/api/user/${userId}/subscription/cancel`, {
-      ...authFetchOptions,
-      method: "POST",
-    });
+    const res = await fetch(
+      `${ENGINE_URL}/api/user/${userId}/subscription/cancel`,
+      {
+        ...authFetchOptions,
+        method: "POST",
+      },
+    );
     if (!res.ok) {
       if (res.status === 401) throw new Error("Not authenticated");
       if (res.status === 403) throw new Error("Access denied");

@@ -30,14 +30,16 @@ interface SubscriptionStatus {
 
 export function useBilling(userId: string | undefined) {
   const [billing, setBilling] = useState<BillingInfo | null>(null);
-  const [subscription, setSubscription] = useState<SubscriptionStatus | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionStatus | null>(
+    null,
+  );
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetchBilling = useCallback(async () => {
     if (!userId) return;
-    
+
     try {
       setLoading(true);
       const [billingData, subData, txData] = await Promise.all([
@@ -45,7 +47,7 @@ export function useBilling(userId: string | undefined) {
         billingApi.getSubscription(userId),
         billingApi.getTransactions(userId),
       ]);
-      
+
       setBilling(billingData);
       setSubscription(subData);
       setTransactions(txData.transactions || []);
@@ -69,7 +71,9 @@ export function useBilling(userId: string | undefined) {
         window.location.href = checkout_url;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create checkout");
+      setError(
+        err instanceof Error ? err.message : "Failed to create checkout",
+      );
     }
   };
 
@@ -81,7 +85,9 @@ export function useBilling(userId: string | undefined) {
         window.location.href = checkout_url;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create checkout");
+      setError(
+        err instanceof Error ? err.message : "Failed to create checkout",
+      );
     }
   };
 
@@ -91,7 +97,9 @@ export function useBilling(userId: string | undefined) {
       await billingApi.cancelSubscription(userId);
       await fetchBilling(); // Refresh data
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to cancel subscription");
+      setError(
+        err instanceof Error ? err.message : "Failed to cancel subscription",
+      );
     }
   };
 

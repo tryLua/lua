@@ -5,19 +5,21 @@ import { PrismaClient } from "@prisma/client";
 export const prisma = new PrismaClient();
 
 // Get trusted origins from environment, with fallbacks for development
-const TRUSTED_ORIGINS = (process.env.TRUSTED_ORIGINS || "http://localhost:5173,http://localhost:3000")
-    .split(",")
-    .map(origin => origin.trim());
+const TRUSTED_ORIGINS = (
+  process.env.TRUSTED_ORIGINS || "http://localhost:5173,http://localhost:3000"
+)
+  .split(",")
+  .map((origin) => origin.trim());
 
 export const auth = betterAuth({
-    database: prismaAdapter(prisma, {
-        provider: "postgresql",
-    }),
-    trustedOrigins: TRUSTED_ORIGINS,
-    socialProviders: {
-        google: {
-            clientId: process.env.GOOGLE_CLIENT_ID as string,
-            clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
-        },
+  database: prismaAdapter(prisma, {
+    provider: "postgresql",
+  }),
+  trustedOrigins: TRUSTED_ORIGINS,
+  socialProviders: {
+    google: {
+      clientId: process.env.GOOGLE_CLIENT_ID as string,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
     },
+  },
 });

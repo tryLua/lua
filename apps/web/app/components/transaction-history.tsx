@@ -25,12 +25,18 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
 
   const getTypeIcon = (type: string) => {
     switch (type) {
-      case "USAGE": return "🔥";
-      case "SUBSCRIPTION": return "⚡";
-      case "TOP_UP": return "💰";
-      case "REFUND": return "↩️";
-      case "FREE_GRANT": return "🎁";
-      default: return "📝";
+      case "USAGE":
+        return "🔥";
+      case "SUBSCRIPTION":
+        return "⚡";
+      case "TOP_UP":
+        return "💰";
+      case "REFUND":
+        return "↩️";
+      case "FREE_GRANT":
+        return "🎁";
+      default:
+        return "📝";
     }
   };
 
@@ -77,8 +83,11 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
                 </div>
               </div>
               <div className="text-right">
-                <div className={`font-medium ${tx.amount >= 0 ? "text-green-400" : "text-red-400"}`}>
-                  {tx.amount >= 0 ? "+" : ""}{tx.amount.toFixed(2)} credits
+                <div
+                  className={`font-medium ${tx.amount >= 0 ? "text-green-400" : "text-red-400"}`}
+                >
+                  {tx.amount >= 0 ? "+" : ""}
+                  {tx.amount.toFixed(2)} credits
                 </div>
                 <div className="text-xs text-white/50">
                   Balance: {tx.balance.toFixed(2)}

@@ -1,161 +1,90 @@
 import { Check } from "lucide-react";
-import clsx from "clsx";
-
-export type TierVariant = "featured" | "muted";
-
-function PricingCard({
-  title,
-  price,
-  priceLabel,
-  features,
-  buttonLabel,
-  badgeLabel,
-  tierVariant = "muted",
-}: {
-  title: string;
-  price: string;
-  priceLabel?: string;
-  features: string[];
-  buttonLabel: string;
-  badgeLabel?: string;
-  tierVariant?: TierVariant;
-}) {
-  const featured = tierVariant === "featured";
-
-  return (
-    <div
-      className={clsx(
-        "relative flex flex-col gap-3 px-5 py-5 text-left shadow-sm transition-all duration-150 ease-in-out",
-        featured
-          ? "bg-linear-to-bl from-purple-700/20 to-neutral-900 shadow-lg"
-          : "bg-neutral-900",
-      )}
-    >
-      {badgeLabel && (
-        <div className="absolute top-4 right-4 z-10 flex items-center">
-          <span
-            className={clsx(
-              "inline-flex items-center gap-2 rounded-full border px-2 py-1 text-[11px] font-medium text-white transition-all duration-150 ease-in-out",
-              featured
-                ? "border-transparent bg-black/40"
-                : "border-neutral-700/40 bg-neutral-800/70",
-            )}
-          >
-            {badgeLabel}
-          </span>
-        </div>
-      )}
-
-      <div className="flex flex-col gap-0">
-        <h3 className="text-sm font-semibold text-white">{title}</h3>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span
-            className={clsx(
-              "text-2xl font-bold transition-all duration-150 ease-in-out",
-              featured ? "text-white" : "text-white",
-            )}
-          >
-            {price}
-          </span>
-          <span className="text-sm text-neutral-400">{priceLabel}</span>
-        </div>
-      </div>
-
-      <div className="mt-2 flex-1 lg:mb-6">
-        <ul className="flex flex-col gap-3 text-xs text-neutral-300">
-          {features.map((f) => (
-            <li key={f} className="flex items-center gap-3">
-              <span
-                className={clsx(
-                  "flex h-4 w-4 items-center justify-center rounded-full border text-white transition-all duration-150 ease-in-out",
-                  "border-neutral-700/40",
-                  "bg-neutral-800",
-                )}
-              >
-                <Check className="mt-px h-2.5 w-2.5" />
-              </span>
-              <span className="leading-tight text-neutral-200">{f}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="mt-4">
-        <button
-          className={clsx(
-            "w-full cursor-pointer rounded-full py-2 text-sm font-semibold transition-all duration-150 ease-in-out hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/25",
-            featured
-              ? "bg-linear-to-b from-purple-400 to-purple-700 text-white shadow-md"
-              : "bg-linear-to-b from-white/95 to-neutral-200 text-black shadow-sm",
-          )}
-        >
-          {buttonLabel}
-        </button>
-      </div>
-    </div>
-  );
-}
 
 export default function Pricing() {
   return (
-    <div className="mt-28 mb-36 w-full px-4">
-      <h2 className="mb-8 text-center text-2xl font-semibold text-white">
-        Pricing
-      </h2>
-      <div className="mx-auto w-fit overflow-hidden rounded-4xl bg-linear-to-br from-purple-300/20 to-neutral-900 p-1.5 shadow-lg">
-        <div className="w-fit overflow-hidden rounded-[28px] border border-neutral-700/40">
-          <div className="grid max-w-5xl grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3">
-            <PricingCard
-              title="Free"
-              price="$0"
-              priceLabel="per week"
-              features={[
-                "1 workspace",
-                "2 credits per week",
-                "1 public project",
-                "Public project share links",
-                "Basic AI model",
-              ]}
-              buttonLabel="Get started"
-              tierVariant="muted"
-            />
+    <section className="w-full bg-black px-4 py-20 pb-24">
+      <div className="mx-auto max-w-5xl">
+        <div className="mb-10 flex flex-col items-center text-center">
+          <h2 className="font-serif text-4xl font-normal text-white italic md:text-5xl">
+            Pricing
+          </h2>
+          <p className="text-bawse mt-4 max-w-md font-light text-neutral-400">
+            Upgrade to premium for advanced features. <br /> Top up credits as
+            needed.
+          </p>
+        </div>
 
-            <PricingCard
-              title="Pro"
-              price="$40"
-              priceLabel="per month"
-              features={[
-                "1 workspace (individual use)",
-                "Up to 5 projects — public or private",
-                "50 credits per month",
-                "Premium AI model for better results",
-                "Unlimited private/public share links",
-                "Vercel & Cloudflare deployment integrations",
-                "Buy additional credits anytime ($10 = 10 credits)",
-              ]}
-              buttonLabel="Get started"
-              badgeLabel="Best value"
-              tierVariant="featured"
-            />
+        <div className="grid gap-6 md:grid-cols-2 md:items-start md:gap-4">
+          {/* Premium Card */}
+          <div className="relative flex flex-col border border-neutral-800 bg-neutral-900/50 p-6 md:order-2">
+            <div className="absolute -top-3 left-1/2 -translate-x-1/2 overflow-hidden border border-neutral-700 bg-gradient-to-b from-neutral-800 to-neutral-950 px-6 py-2 text-[10px] font-medium tracking-widest text-white uppercase shadow-sm">
+              Recommended
+            </div>
+            <div className="mb-6">
+              <h3 className="text-base font-medium text-white">Premium</h3>
+              <div className="mt-2 flex items-baseline gap-1">
+                <span className="text-4xl font-light text-white">$40</span>
+                <span className="text-sm text-neutral-500">/month</span>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-neutral-400">
+                Additional credits can be purchased only after upgrading.
+              </p>
+            </div>
 
-            <PricingCard
-              title="Team"
-              price="$50"
-              priceLabel="per month"
-              features={[
-                "Everything in Pro",
-                "Team management: invites, roles & permissions",
-                "Shared workspaces & shared projects",
-                "Centralized billing & usage reporting",
-                "Seat-based pricing and admin tools",
-              ]}
-              buttonLabel="Get demo"
-              badgeLabel="Popular"
-              tierVariant="muted"
-            />
+            <ul className="mb-6 flex-1 space-y-3">
+              {[
+                "40 monthly credits",
+                "Private projects",
+                "Code export",
+                "Custom domain",
+                "Priority features",
+              ].map((item) => (
+                <li
+                  key={item}
+                  className="flex items-start gap-2 text-xs text-neutral-300"
+                >
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+
+            <button className="w-full cursor-pointer bg-blue-600 px-4 py-3 text-xs font-medium tracking-wider text-white uppercase transition-all hover:bg-blue-700">
+              Upgrade Now
+            </button>
+          </div>
+
+          {/* Free Card */}
+          <div className="flex flex-col border border-neutral-800 bg-black p-6 md:order-1">
+            <div className="mb-6">
+              <h3 className="text-base font-medium text-white">Free</h3>
+              <div className="mt-2 flex items-baseline gap-1">
+                <span className="text-4xl font-light text-white">$0</span>
+                <span className="text-sm text-neutral-500">/month</span>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-neutral-400">
+                10 credits. Public projects only.
+              </p>
+            </div>
+
+            <ul className="mb-6 flex-1 space-y-3">
+              {["10 credits", "Public projects only"].map((item) => (
+                <li
+                  key={item}
+                  className="flex items-start gap-2 text-xs text-neutral-300"
+                >
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-700" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+
+            <button className="w-full cursor-pointer border border-blue-800 px-4 py-3 text-xs font-medium tracking-wider text-white uppercase transition-all hover:bg-neutral-900">
+              Get Started
+            </button>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

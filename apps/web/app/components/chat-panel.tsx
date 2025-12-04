@@ -47,7 +47,12 @@ interface ChatPanelProps {
   projectId?: string;
 }
 
-export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl, projectId }: ChatPanelProps) {
+export default function ChatPanel({
+  onFileUpdate,
+  onSandboxUrlChange,
+  sandboxUrl,
+  projectId,
+}: ChatPanelProps) {
   const { prompt, image, setPrompt, setImage } = usePromptStore();
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -113,10 +118,15 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
     if (projectId) {
       const fetchMessages = async () => {
         try {
-          const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
-          const response = await fetch(`${engineUrl}/api/projects/${projectId}/messages`, {
-            credentials: 'include', // Send session cookies for auth
-          });
+          const engineUrl =
+            import.meta.env.VITE_LUA_ENGINE_URL ||
+            (import.meta.env.DEV ? "http://localhost:8000" : "");
+          const response = await fetch(
+            `${engineUrl}/api/projects/${projectId}/messages`,
+            {
+              credentials: "include", // Send session cookies for auth
+            },
+          );
           if (response.ok) {
             const history = await response.json();
             if (Array.isArray(history) && history.length > 0) {
@@ -126,10 +136,11 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
                 content: msg.content,
                 role: msg.role,
                 timestamp: new Date(msg.createdAt),
-                activities: msg.activities?.map((act: any) => ({
-                  type: act.type,
-                  content: act.content
-                })) || []
+                activities:
+                  msg.activities?.map((act: any) => ({
+                    type: act.type,
+                    content: act.content,
+                  })) || [],
               }));
 
               // Prepend welcome message if needed, or just set messages
@@ -142,7 +153,7 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
                   role: "assistant",
                   timestamp: new Date(Date.now() - 1000),
                 },
-                ...mappedMessages
+                ...mappedMessages,
               ]);
             }
           }
@@ -173,12 +184,12 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
             }
             updateActivity(messageId, "tool_call", {
               tool: "createOrUpdateFiles",
-              files: args.files.map((f: any) => f.path)
+              files: args.files.map((f: any) => f.path),
             });
           } else if (toolCall.name === "readFiles") {
             updateActivity(messageId, "tool_call", {
               tool: "readFiles",
-              files: args.paths || []
+              files: args.paths || [],
             });
           }
         });
@@ -198,12 +209,12 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
             }
             updateActivity(messageId, "tool_call", {
               tool: "createOrUpdateFiles",
-              files: args.files.map((f: any) => f.path)
+              files: args.files.map((f: any) => f.path),
             });
           } else if (functionCall.name === "readFiles") {
             updateActivity(messageId, "tool_call", {
               tool: "readFiles",
-              files: args.paths || []
+              files: args.paths || [],
             });
           }
         } catch (e) {
@@ -213,24 +224,35 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
     });
   };
 
-  const updateActivity = (messageId: string, type: Activity["type"], content: any) => {
-    setMessages(prev => prev.map(msg => {
-      if (msg.id !== messageId) return msg;
+  const updateActivity = (
+    messageId: string,
+    type: Activity["type"],
+    content: any,
+  ) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== messageId) return msg;
 
-      const existingActivities = msg.activities || [];
-      // Check if we need to update an existing activity or add new
-      // For simple todos, we just replace the list
-      if (type === "todo") {
-        const todoActivityIndex = existingActivities.findIndex(a => a.type === "todo");
-        if (todoActivityIndex >= 0) {
-          const newActivities = [...existingActivities];
-          newActivities[todoActivityIndex] = { type, content };
-          return { ...msg, activities: newActivities };
+        const existingActivities = msg.activities || [];
+        // Check if we need to update an existing activity or add new
+        // For simple todos, we just replace the list
+        if (type === "todo") {
+          const todoActivityIndex = existingActivities.findIndex(
+            (a) => a.type === "todo",
+          );
+          if (todoActivityIndex >= 0) {
+            const newActivities = [...existingActivities];
+            newActivities[todoActivityIndex] = { type, content };
+            return { ...msg, activities: newActivities };
+          }
         }
-      }
 
-      return { ...msg, activities: [...existingActivities, { type, content }] };
-    }));
+        return {
+          ...msg,
+          activities: [...existingActivities, { type, content }],
+        };
+      }),
+    );
   };
 
   // const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
@@ -350,39 +372,52 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
                 let textContent = "";
 
                 if (modelMsg?.content) {
-                  if (typeof modelMsg.content === 'string') {
+                  if (typeof modelMsg.content === "string") {
                     textContent = modelMsg.content;
                   } else if (Array.isArray(modelMsg.content)) {
                     // Handle array content (e.g. from multimodal models)
                     textContent = modelMsg.content
-                      .filter((c: any) => c.type === 'text')
+                      .filter((c: any) => c.type === "text")
                       .map((c: any) => c.text)
-                      .join('');
+                      .join("");
                   }
                 }
 
                 if (textContent) {
-                  console.log("📝 Client content chunk:", textContent.slice(0, 20));
-                  setMessages(prev => prev.map(msg =>
-                    msg.id === assistantMessageId
-                      ? { ...msg, content: msg.content + textContent }
-                      : msg
-                  ));
+                  console.log(
+                    "📝 Client content chunk:",
+                    textContent.slice(0, 20),
+                  );
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === assistantMessageId
+                        ? { ...msg, content: msg.content + textContent }
+                        : msg,
+                    ),
+                  );
                 }
               }
             } else if (event.type === "content" && event.data?.text) {
-              setMessages(prev => prev.map(msg =>
-                msg.id === assistantMessageId
-                  ? { ...msg, content: msg.content + event.data.text }
-                  : msg
-              ));
+              setMessages((prev) =>
+                prev.map((msg) =>
+                  msg.id === assistantMessageId
+                    ? { ...msg, content: msg.content + event.data.text }
+                    : msg,
+                ),
+              );
             } else if (event.type === "error") {
               console.error("❌ Received error event:", event.data.error);
-              setMessages(prev => prev.map(msg =>
-                msg.id === assistantMessageId
-                  ? { ...msg, content: msg.content + "\n\n**Error:** " + event.data.error }
-                  : msg
-              ));
+              setMessages((prev) =>
+                prev.map((msg) =>
+                  msg.id === assistantMessageId
+                    ? {
+                        ...msg,
+                        content:
+                          msg.content + "\n\n**Error:** " + event.data.error,
+                      }
+                    : msg,
+                ),
+              );
             }
           } catch (e) {
             console.error("Error parsing JSON chunk", e);
@@ -462,7 +497,7 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
               href={sandboxUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="cursor-pointer rounded border border-green-500/30 bg-green-500/10 px-2.5 py-1 text-[10px] text-green-400 transition-colors hover:bg-green-500/20 flex items-center gap-1"
+              className="flex cursor-pointer items-center gap-1 rounded border border-green-500/30 bg-green-500/10 px-2.5 py-1 text-[10px] text-green-400 transition-colors hover:bg-green-500/20"
               title="Open Sandbox"
             >
               <ExternalLink className="h-3 w-3" />
@@ -615,158 +650,190 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
                     msg.role === "assistant",
                 })}
               >
-                {msg.content && (() => {
-                  // Extract task_summary if present
-                  const taskSummaryMatch = msg.content.match(/<task_summary>([\s\S]*?)<\/task_summary>/);
-                  if (taskSummaryMatch) {
-                    return (
-                      <div className="text-xs leading-relaxed whitespace-pre-wrap bg-green-500/10 border border-green-500/20 rounded p-3 text-green-400">
-                        {taskSummaryMatch[1].trim()}
-                      </div>
+                {msg.content &&
+                  (() => {
+                    // Extract task_summary if present
+                    const taskSummaryMatch = msg.content.match(
+                      /<task_summary>([\s\S]*?)<\/task_summary>/,
                     );
-                  }
-                  return (
-                    <p className="text-xs leading-relaxed whitespace-pre-wrap">
-                      {msg.content}
-                    </p>
-                  );
-                })()}
+                    if (taskSummaryMatch) {
+                      return (
+                        <div className="rounded border border-green-500/20 bg-green-500/10 p-3 text-xs leading-relaxed whitespace-pre-wrap text-green-400">
+                          {taskSummaryMatch[1].trim()}
+                        </div>
+                      );
+                    }
+                    return (
+                      <p className="text-xs leading-relaxed whitespace-pre-wrap">
+                        {msg.content}
+                      </p>
+                    );
+                  })()}
 
                 {/* Activities (Todos, Tool Calls, Task Summary) */}
-                {msg.activities && msg.activities.length > 0 && (() => {
-                  // Only show the LAST todo activity (final state)
-                  const todoActivities = msg.activities.filter(a => a.type === "todo");
-                  const lastTodoActivity = todoActivities.length > 0 ? todoActivities[todoActivities.length - 1] : null;
+                {msg.activities &&
+                  msg.activities.length > 0 &&
+                  (() => {
+                    // Only show the LAST todo activity (final state)
+                    const todoActivities = msg.activities.filter(
+                      (a) => a.type === "todo",
+                    );
+                    const lastTodoActivity =
+                      todoActivities.length > 0
+                        ? todoActivities[todoActivities.length - 1]
+                        : null;
 
-                  // Show all tool_call activities
-                  const toolCallActivities = msg.activities.filter(a => a.type === "tool_call");
+                    // Show all tool_call activities
+                    const toolCallActivities = msg.activities.filter(
+                      (a) => a.type === "tool_call",
+                    );
 
-                  return (
-                    <div className="mt-4 space-y-4">
-                      {/* Render last todo state only */}
-                      {lastTodoActivity && Array.isArray(lastTodoActivity.content) && (
-                        <div className="text-xs key={`todo-final`}">
-                          <div className="space-y-2">
-                            {lastTodoActivity.content.map((todo: any, i: number) => (
-                              <div key={i} className="flex items-start gap-3 group">
-                                {todo.status === "completed" ? (
-                                  <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-green-500/20 text-green-400">
-                                    <CheckCircle2 className="h-3 w-3" />
+                    return (
+                      <div className="mt-4 space-y-4">
+                        {/* Render last todo state only */}
+                        {lastTodoActivity &&
+                          Array.isArray(lastTodoActivity.content) && (
+                            <div className="key={`todo-final`} text-xs">
+                              <div className="space-y-2">
+                                {lastTodoActivity.content.map(
+                                  (todo: any, i: number) => (
+                                    <div
+                                      key={i}
+                                      className="group flex items-start gap-3"
+                                    >
+                                      {todo.status === "completed" ? (
+                                        <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-green-500/20 text-green-400">
+                                          <CheckCircle2 className="h-3 w-3" />
+                                        </div>
+                                      ) : todo.status === "in_progress" ? (
+                                        <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-blue-400">
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                        </div>
+                                      ) : (
+                                        <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-white/20 transition-colors group-hover:border-white/40"></div>
+                                      )}
+                                      <span
+                                        className={clsx(
+                                          "leading-relaxed text-white/90",
+                                          {
+                                            "text-white/50 line-through":
+                                              todo.status === "completed",
+                                          },
+                                        )}
+                                      >
+                                        {todo.content}
+                                      </span>
+                                    </div>
+                                  ),
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                        {/* Render all tool_call activities */}
+                        {toolCallActivities.map((activity, idx) => (
+                          <div key={`tool-${idx}`} className="text-xs">
+                            {activity.type === "tool_call" && (
+                              <div className="space-y-2">
+                                {activity.content.tool ===
+                                "createOrUpdateFiles" ? (
+                                  <div className="space-y-2">
+                                    {Array.isArray(activity.content.files) &&
+                                      activity.content.files.map(
+                                        (file: string, i: number) => (
+                                          <div
+                                            key={i}
+                                            className="flex items-center gap-3 text-white/80"
+                                          >
+                                            <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-white/10 text-white/60">
+                                              <FileCode className="h-3 w-3" />
+                                            </div>
+                                            <span className="font-mono text-[11px] text-blue-300">
+                                              {file}
+                                            </span>
+                                            <span className="text-[10px] text-white/40">
+                                              Created/Updated
+                                            </span>
+                                          </div>
+                                        ),
+                                      )}
                                   </div>
-                                ) : todo.status === "in_progress" ? (
-                                  <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-blue-400">
-                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : activity.content.tool === "readFiles" ? (
+                                  <div className="space-y-2">
+                                    {Array.isArray(activity.content.files) &&
+                                      activity.content.files.map(
+                                        (file: string, i: number) => (
+                                          <div
+                                            key={i}
+                                            className="flex items-center gap-3 text-white/80"
+                                          >
+                                            <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-white/10 text-white/60">
+                                              <FileText className="h-3 w-3" />
+                                            </div>
+                                            <span className="font-mono text-[11px] text-yellow-300">
+                                              {file}
+                                            </span>
+                                            <span className="text-[10px] text-white/40">
+                                              Read
+                                            </span>
+                                          </div>
+                                        ),
+                                      )}
                                   </div>
                                 ) : (
-                                  <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-white/20 group-hover:border-white/40 transition-colors">
+                                  <div className="flex items-center gap-3 text-white/60">
+                                    <Terminal className="h-4 w-4" />
+                                    {activity.type === "tool_call" &&
+                                    typeof activity.content === "object" &&
+                                    activity.content ? (
+                                      <div className="rounded border border-white/10 bg-white/5 p-2 font-mono text-[10px]">
+                                        <div className="flex items-center gap-2 text-white/50">
+                                          <Terminal className="h-3 w-3" />
+                                          <span>{activity.content.tool}</span>
+                                        </div>
+                                        {activity.content.files &&
+                                          Array.isArray(
+                                            activity.content.files,
+                                          ) && (
+                                            <div className="mt-1 space-y-0.5 pl-5 text-white/70">
+                                              {activity.content.files.map(
+                                                (file: string, i: number) => (
+                                                  <div key={i}>{file}</div>
+                                                ),
+                                              )}
+                                            </div>
+                                          )}
+                                      </div>
+                                    ) : (
+                                      <span className="font-mono text-[11px]">
+                                        {JSON.stringify(activity.content)}
+                                      </span>
+                                    )}
                                   </div>
                                 )}
-                                <span
-                                  className={clsx("leading-relaxed text-white/90", {
-                                    "text-white/50 line-through":
-                                      todo.status === "completed",
-                                  })}
-                                >
-                                  {todo.content}
-                                </span>
                               </div>
-                            ))}
+                            )}
+                            {activity.type === "task_summary" && (
+                              <div className="mt-4 rounded-lg border border-green-500/20 bg-green-500/5 p-3">
+                                <div className="mb-2 flex items-center gap-2 text-green-400">
+                                  <CheckCheck className="h-4 w-4" />
+                                  <span className="text-xs font-medium tracking-wider uppercase">
+                                    Task Completed
+                                  </span>
+                                </div>
+                                <p className="text-xs leading-relaxed text-white/80">
+                                  {activity.content}
+                                </p>
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      )}
-
-                      {/* Render all tool_call activities */}
-                      {toolCallActivities.map((activity, idx) => (
-                        <div key={`tool-${idx}`} className="text-xs">
-                          {activity.type === "tool_call" && (
-                            <div className="space-y-2">
-                              {activity.content.tool === "createOrUpdateFiles" ? (
-                                <div className="space-y-2">
-                                  {Array.isArray(activity.content.files) && activity.content.files.map(
-                                    (file: string, i: number) => (
-                                      <div
-                                        key={i}
-                                        className="flex items-center gap-3 text-white/80"
-                                      >
-                                        <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-white/10 text-white/60">
-                                          <FileCode className="h-3 w-3" />
-                                        </div>
-                                        <span className="font-mono text-[11px] text-blue-300">
-                                          {file}
-                                        </span>
-                                        <span className="text-[10px] text-white/40">
-                                          Created/Updated
-                                        </span>
-                                      </div>
-                                    ),
-                                  )}
-                                </div>
-                              ) : activity.content.tool === "readFiles" ? (
-                                <div className="space-y-2">
-                                  {Array.isArray(activity.content.files) && activity.content.files.map(
-                                    (file: string, i: number) => (
-                                      <div
-                                        key={i}
-                                        className="flex items-center gap-3 text-white/80"
-                                      >
-                                        <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-white/10 text-white/60">
-                                          <FileText className="h-3 w-3" />
-                                        </div>
-                                        <span className="font-mono text-[11px] text-yellow-300">
-                                          {file}
-                                        </span>
-                                        <span className="text-[10px] text-white/40">
-                                          Read
-                                        </span>
-                                      </div>
-                                    ),
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-3 text-white/60">
-                                  <Terminal className="h-4 w-4" />
-                                  {activity.type === "tool_call" && typeof activity.content === 'object' && activity.content ? (
-                                    <div className="rounded border border-white/10 bg-white/5 p-2 font-mono text-[10px]">
-                                      <div className="flex items-center gap-2 text-white/50">
-                                        <Terminal className="h-3 w-3" />
-                                        <span>{activity.content.tool}</span>
-                                      </div>
-                                      {activity.content.files && Array.isArray(activity.content.files) && (
-                                        <div className="mt-1 space-y-0.5 pl-5 text-white/70">
-                                          {activity.content.files.map((file: string, i: number) => (
-                                            <div key={i}>{file}</div>
-                                          ))}
-                                        </div>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="font-mono text-[11px]">
-                                      {JSON.stringify(activity.content)}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                          {activity.type === "task_summary" && (
-                            <div className="mt-4 rounded-lg border border-green-500/20 bg-green-500/5 p-3">
-                              <div className="flex items-center gap-2 mb-2 text-green-400">
-                                <CheckCheck className="h-4 w-4" />
-                                <span className="text-xs font-medium uppercase tracking-wider">Task Completed</span>
-                              </div>
-                              <p className="text-xs text-white/80 leading-relaxed">
-                                {activity.content}
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
+                        ))}
+                      </div>
+                    );
+                  })()}
               </div>
               {/* Timestamp and actions */}
-              < div
+              <div
                 className={clsx("mt-1.5 flex items-center gap-2 px-2", {
                   "justify-end": msg.role === "user",
                   "justify-start": msg.role === "assistant",
@@ -777,8 +844,8 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
                 </span>
                 {msg.role === "assistant" &&
                   msg.id ===
-                  messages.filter((m) => m.role === "assistant").pop()
-                    ?.id && (
+                    messages.filter((m) => m.role === "assistant").pop()
+                      ?.id && (
                     <button
                       type="button"
                       className="cursor-pointer rounded p-0.5 text-white/40 transition-colors hover:bg-white/10 hover:text-white/70"
@@ -794,7 +861,7 @@ export default function ChatPanel({ onFileUpdate, onSandboxUrlChange, sandboxUrl
       </div>
 
       {/* Input area */}
-      < div className="border-t border-white/10 p-2" >
+      <div className="border-t border-white/10 p-2">
         <div className="flex w-full flex-col gap-2 rounded-2xl border border-white/10 bg-white/5 p-1.5 transition-all duration-150 ease-in-out focus-within:border-white/20 hover:border-white/20">
           <textarea
             ref={textareaRef}

@@ -7,7 +7,7 @@ import ChatPanel from "../components/chat-panel";
 import { useState, useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router";
 
-export function meta({ }: Route.MetaArgs) {
+export function meta({}: Route.MetaArgs) {
   return [
     { title: "Editor" },
     { name: "description", content: "A compact editor UI" },
@@ -28,10 +28,15 @@ export default function Editor() {
     if (projectId) {
       const fetchFiles = async () => {
         try {
-          const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
-          const response = await fetch(`${engineUrl}/api/projects/${projectId}/files`, {
-            credentials: 'include', // Send session cookies for auth
-          });
+          const engineUrl =
+            import.meta.env.VITE_LUA_ENGINE_URL ||
+            (import.meta.env.DEV ? "http://localhost:8000" : "");
+          const response = await fetch(
+            `${engineUrl}/api/projects/${projectId}/files`,
+            {
+              credentials: "include", // Send session cookies for auth
+            },
+          );
           if (response.ok) {
             const files = await response.json();
             // Transform to file tree format if needed, or just array
@@ -44,17 +49,17 @@ export default function Editor() {
 
               // Start Preview automatically
               // We do this in a separate async call to not block file rendering
-              fetch(`${engineUrl}/api/projects/${projectId}/preview`, { 
-                method: 'POST',
-                credentials: 'include', // Send session cookies for auth
+              fetch(`${engineUrl}/api/projects/${projectId}/preview`, {
+                method: "POST",
+                credentials: "include", // Send session cookies for auth
               })
-                .then(res => res.json())
-                .then(data => {
+                .then((res) => res.json())
+                .then((data) => {
                   if (data.url) {
                     setSandboxUrl(data.url);
                   }
                 })
-                .catch(err => console.error("Failed to start preview:", err));
+                .catch((err) => console.error("Failed to start preview:", err));
             }
           }
         } catch (error) {
@@ -65,12 +70,15 @@ export default function Editor() {
     }
   }, [projectId]);
 
-  const handleActiveFileChange = useCallback((path: string, content: string) => {
-    setActiveFile(prev => {
-      if (prev.path === path && prev.content === content) return prev;
-      return { path, content };
-    });
-  }, []);
+  const handleActiveFileChange = useCallback(
+    (path: string, content: string) => {
+      setActiveFile((prev) => {
+        if (prev.path === path && prev.content === content) return prev;
+        return { path, content };
+      });
+    },
+    [],
+  );
 
   const handleFileUpdate = (newFile: { path: string; content: string }) => {
     setFileTree((prev) => {

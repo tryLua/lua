@@ -33,7 +33,11 @@ export function BillingCard({ userId }: BillingCardProps) {
   const isPro = billing.plan === "PRO";
 
   const handleCancel = async () => {
-    if (!confirm("Are you sure you want to cancel your Pro subscription? You'll keep access until the end of your billing period.")) {
+    if (
+      !confirm(
+        "Are you sure you want to cancel your Pro subscription? You'll keep access until the end of your billing period.",
+      )
+    ) {
       return;
     }
     setCancelling(true);
@@ -54,7 +58,9 @@ export function BillingCard({ userId }: BillingCardProps) {
             </div>
             <div>
               <div className="font-medium text-white">Pro Plan</div>
-              <div className="text-sm text-white/50">${billing.plan_price}/month</div>
+              <div className="text-sm text-white/50">
+                ${billing.plan_price}/month
+              </div>
             </div>
           </div>
 
@@ -107,7 +113,9 @@ export function BillingCard({ userId }: BillingCardProps) {
           </div>
 
           <div className="mb-6 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-4">
-            <div className="mb-2 font-medium text-yellow-400">Upgrade to Pro</div>
+            <div className="mb-2 font-medium text-yellow-400">
+              Upgrade to Pro
+            </div>
             <ul className="mb-4 space-y-1 text-sm text-white/70">
               <li>• 50 credits/month (vs 2/week)</li>
               <li>• Premium AI model for better results</li>
