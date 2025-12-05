@@ -43,19 +43,7 @@ const panelHTML = `
                 
                 <!-- Initial view for capturing a component -->
                 <div id="cc-pre-capture-view">
-                    <div class="cc-form-group">
-                        <label for="cc-folder-select">Folder</label>
-                        <select id="cc-folder-select">
-                            <option value="default">Default Folder</option>
-                        </select>
-                    </div>
-                    <div class="cc-form-group">
-                        <label for="cc-new-folder-name">New Folder</label>
-                        <div class="cc-input-group">
-                            <input type="text" id="cc-new-folder-name" placeholder="Folder name...">
-                            <button id="cc-create-folder-btn" class="cc-btn-secondary">Create</button>
-                        </div>
-                    </div>
+
                     <div class="cc-form-group">
                         <label for="cc-component-name">Component Name</label>
                         <input type="text" id="cc-component-name" placeholder="e.g., 'Primary Button'">
@@ -459,7 +447,9 @@ export const uiManager = {
         document.getElementById('cc-logout-btn').addEventListener('click', () => this.logout());
 
         // Dummy actions
-        document.getElementById('cc-create-folder-btn').addEventListener('click', () => this.createFolder());
+        // Dummy actions
+        // Dummy actions
+        // document.getElementById('cc-create-folder-btn').addEventListener('click', () => this.createFolder());
         document.getElementById('cc-save-btn').addEventListener('click', () => this.save());
         document.getElementById('cc-reset-btn').addEventListener('click', () => this.reset());
     },
@@ -592,28 +582,10 @@ export const uiManager = {
 
 
 
-    createFolder() {
-        try {
-            const newFolderInput = document.getElementById('cc-new-folder-name');
-            const folderSelect = document.getElementById('cc-folder-select');
-            const newFolderName = newFolderInput.value.trim();
-            if (newFolderName) {
-                const option = document.createElement('option');
-                option.value = newFolderName.toLowerCase().replace(/\s+/g, '-');
-                option.textContent = newFolderName;
-                folderSelect.appendChild(option);
-                folderSelect.value = option.value;
-                newFolderInput.value = '';
-                this.showStatus(`Folder "${newFolderName}" created.`, false);
-            }
-        } catch (e) {
-            console.error("Create folder exception:", e);
-        }
-    },
+
 
     save() {
         try {
-            const folder = document.getElementById('cc-folder-select').value;
             const componentName = document.getElementById('cc-component-name').value || 'GeneratedComponent';
 
             if (!this.capturedBlueprint) {
@@ -623,7 +595,6 @@ export const uiManager = {
 
             // Generate code automatically
             const payload = {
-                folder: folder,
                 name: componentName,
                 data: this.capturedBlueprint,
                 timestamp: new Date().toISOString()

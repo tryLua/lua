@@ -802,101 +802,97 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
         #         "name": request.data.get("meta", {}).get("title", domain)
         #     })
             
-        # if request.type == "GLOBAL_SCAN":
-        #     # Process Global Design System
-        #     extracted_system = await process_global_scan(request.data)
+        if request.type == "GLOBAL_SCAN":
+            # Process Global Design System
+            # extracted_system = await process_global_scan(request.data)
             
-        #     # Generate embedding from description
-        #     from langchain_google_genai import GoogleGenerativeAIEmbeddings
-        #     from src.config.settings import Config
-        #     embeddings = GoogleGenerativeAIEmbeddings(
-        #         model="models/text-embedding-004",
-        #         google_api_key=Config.GEMINI_API_KEY
-        #     )
+            # # Generate embedding from description
+            # from langchain_google_genai import GoogleGenerativeAIEmbeddings
+            # from src.config.settings import Config
+            # embeddings = GoogleGenerativeAIEmbeddings(
+            #     model="models/text-embedding-004",
+            #     google_api_key=Config.GEMINI_API_KEY
+            # )
             
-        #     # Create semantic text for embedding
-        #     semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
-        #     embedding_vector = embeddings.embed_query(semantic_text)
+            # # Create semantic text for embedding
+            # semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
+            # embedding_vector = embeddings.embed_query(semantic_text)
             
-        #     # Save to DB (without embedding first)
-        #     design_system = await db.designsystem.create(data={
-        #         "websiteId": website.id,
-        #         "tokens": json.dumps(extracted_system["tokens"]),
-        #         "globalRules": json.dumps(extracted_system["global_rules"]),
-        #         "industry": extracted_system["industry"],
-        #         "mood": extracted_system["mood"],
-        #         "description": extracted_system["description"],
-        #     })
+            # # Save to DB (without embedding first)
+            # design_system = await db.designsystem.create(data={
+            #     "websiteId": website.id,
+            #     "tokens": json.dumps(extracted_system["tokens"]),
+            #     "globalRules": json.dumps(extracted_system["global_rules"]),
+            #     "industry": extracted_system["industry"],
+            #     "mood": extracted_system["mood"],
+            #     "description": extracted_system["description"],
+            # })
             
-        #     # Update embedding using raw SQL
-        #     if embedding_vector:
-        #         await db.execute_raw(
-        #             'UPDATE "design_systems" SET "embedding" = $1::vector WHERE "id" = $2',
-        #             embedding_vector,
-        #             design_system.id
-        #         )
+            # # Update embedding using raw SQL
+            # if embedding_vector:
+            #     await db.execute_raw(
+            #         'UPDATE "design_systems" SET "embedding" = $1::vector WHERE "id" = $2',
+            #         embedding_vector,
+            #         design_system.id
+            #     )
             
-        #     return {"status": "success", "id": design_system.id, "type": "design_system"}
+            return {"status": "success", "id": design_system.id, "type": "design_system"}
             
-        # elif request.type == "COMPONENT_CAPTURE":
-        #     # Process Component
-        #     component_data = request.data.get("component", {})
-        #     html = component_data.get("html", "")
-        #     styles = component_data.get("structure", {}).get("styles", {})
+        elif request.type == "COMPONENT_CAPTURE":
+            # Process Component
+            # component_data = request.data.get("component", {})
+            # html = component_data.get("html", "")
+            # styles = component_data.get("structure", {}).get("styles", {})
             
-        #     extracted_component = await process_component_capture(html, styles)
+            # extracted_component = await process_component_capture(html, styles)
             
-        #     # Generate embedding from description
-        #     from langchain_google_genai import GoogleGenerativeAIEmbeddings
-        #     from src.config.settings import Config
-        #     embeddings = GoogleGenerativeAIEmbeddings(
-        #         model="models/text-embedding-004",
-        #         google_api_key=Config.GEMINI_API_KEY
-        #     )
+            # # Generate embedding from description
+            # from langchain_google_genai import GoogleGenerativeAIEmbeddings
+            # from src.config.settings import Config
+            # embeddings = GoogleGenerativeAIEmbeddings(
+            #     model="models/text-embedding-004",
+            #     google_api_key=Config.GEMINI_API_KEY
+            # )
             
-        #     # Create semantic text for embedding (combining category, layout, and description)
-        #     semantic_text = f"{extracted_component.get('category', 'FEATURE')} component. {extracted_component.get('description', '')}"
-        #     embedding_vector = embeddings.embed_query(semantic_text)
+            # # Create semantic text for embedding (combining category, layout, and description)
+            # semantic_text = f"{extracted_component.get('category', 'FEATURE')} component. {extracted_component.get('description', '')}"
+            # embedding_vector = embeddings.embed_query(semantic_text)
             
-        #     # Save to DB with granular taxonomy
-        #     component = await db.component.create(data={
-        #         "userId": user_id,
-        #         # Granular classification
-        #         "category": extracted_component.get("category", "FEATURE"),
-        #         "layout": extracted_component.get("layout", "CENTER"),
-        #         "variantName": extracted_component.get("variant_name", "unknown_variant"),
-        #         "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
-        #         
-        #         # Feature Flags
-        #         "hasImage": extracted_component.get("has_image", False),
-        #         "hasVideo": extracted_component.get("has_video", False),
-        #         "hasForm": extracted_component.get("has_form", False),
-        #         "hasBackgroundPattern": extracted_component.get("has_background_pattern", False),
-        #         
-        #         # Artifacts
-        #         "reactCode": extracted_component.get("react_code", "// Code generation failed"),
-        #         "structureJson": json.dumps(component_data), # Save original DOM
-        #         "propsDefinition": json.dumps(extracted_component.get("props_definition", [])),
-        #         
-        #         "description": extracted_component.get("description", "No description generated"),
-        #     })
+            # # Save to DB with granular taxonomy
+            # component = await db.component.create(data={
+            #     "userId": request.user_id,
+            #     # Granular classification
+            #     "category": extracted_component.get("category", "FEATURE"),
+            #     "layout": extracted_component.get("layout", "CENTER"),
+            #     "variantName": extracted_component.get("variant_name", "unknown_variant"),
+            #     "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
+                
+            #     # Feature Flags
+            #     "hasImage": extracted_component.get("has_image", False),
+            #     "hasVideo": extracted_component.get("has_video", False),
+            #     "hasForm": extracted_component.get("has_form", False),
+            #     "hasBackgroundPattern": extracted_component.get("has_background_pattern", False),
+                
+            #     # Artifacts
+            #     "reactCode": extracted_component.get("react_code", "// Code generation failed"),
+            #     "structureJson": json.dumps(component_data), # Save original DOM
+            #     "propsDefinition": json.dumps(extracted_component.get("props_definition", [])),
+                
+            #     "description": extracted_component.get("description", "No description generated"),
+            # })
             
-        #     # Update embedding using raw SQL if needed
-        #     if embedding_vector:
-        #         await db.execute_raw(
-        #             'UPDATE "components" SET "embedding" = $1::vector WHERE "id" = $2',
-        #             embedding_vector,
-        #             component.id
-        #         )
+            # # Update embedding using raw SQL if needed
+            # if embedding_vector:
+            #     await db.execute_raw(
+            #         'UPDATE "components" SET "embedding" = $1::vector WHERE "id" = $2',
+            #         embedding_vector,
+            #         component.id
+            #     )
 
-        #     return {"status": "success", "id": component.id, "type": "component"}
+            return {"status": "success", "id": component.id, "type": "component"}
         
-        # Temporary success return for testing
-        print(f"✅ Bypassing processing for {request.type}")
-        return {"status": "success", "message": "Capture received (processing bypassed)", "type": request.type.lower()}
-            
-        # else:
-        #     raise HTTPException(status_code=400, detail="Invalid capture type")
+        else:
+            raise HTTPException(status_code=400, detail="Invalid capture type")
 
     except Exception as e:
         print(f"❌ Error processing capture: {e}")
