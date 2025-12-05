@@ -62,6 +62,7 @@ const panelHTML = `
                     </div>
                     <button id="cc-select-component-btn" class="cc-btn-primary">Select Component</button>
                     <button id="cc-global-scan-btn" class="cc-btn-secondary" style="margin-top: 10px; width: 100%;">Global Scan</button>
+                    <button id="cc-save-scan-btn" class="cc-btn-primary hidden" style="margin-top: 10px; width: 100%;">Save Design System</button>
                 </div>
                 
                 <!-- View after a component has been captured -->
@@ -450,6 +451,7 @@ export const uiManager = {
         // Main actions
         document.getElementById('cc-select-component-btn').addEventListener('click', () => this.startSelection());
         document.getElementById('cc-global-scan-btn').addEventListener('click', () => this.handleGlobalScan());
+        document.getElementById('cc-save-scan-btn').addEventListener('click', () => this.saveGlobalScan());
         document.getElementById('cc-close-btn').addEventListener('click', () => this.togglePanel());
 
         // Auth actions
@@ -479,7 +481,7 @@ export const uiManager = {
                 }
             });
         } catch (e) {
-            console.log("Extension context invalidated during checkAuth");
+            console.log("Check auth exception:", e);
         }
     },
 
@@ -745,8 +747,16 @@ export const uiManager = {
             import(chrome.runtime.getURL('global-scanner.js'))
                 .then(module => {
                     const result = module.scanGlobalSystem();
-                    console.log('🌍 GLOBAL SYSTEM SCAN:', JSON.stringify(result, null, 2));
-                    this.showStatus("Global Scan Complete! Check console.", false);
+                    console.log('🌍 GLOBAL SYSTEM SCAN:', result);
+
+                    // Store result for saving
+                    this.scannedDesignSystem = result;
+
+                    this.showStatus("Scan Complete! Ready to save.", false);
+
+                    // Toggle buttons
+                    document.getElementById('cc-global-scan-btn').classList.add('hidden');
+                    document.getElementById('cc-save-scan-btn').classList.remove('hidden');
                 })
                 .catch(err => {
                     console.error("Failed to load global scanner module:", err);
@@ -756,5 +766,35 @@ export const uiManager = {
             console.error("Global scan exception:", e);
             this.showStatus("Error during scan. Please reload page.", true);
         }
+    },
+
+    saveGlobalScan() {
+        if (!this.scannedDesignSystem) {
+            this.showStatus("No scan data found.", true);
+            return;
+        }
+
+        this.showStatus("Saving Design System...", false);
+
+        chrome.runtime.sendMessage({
+            action: "saveDesignSystem",
+            payload: this.scannedDesignSystem
+        }, (response) => {
+            if (chrome.runtime.lastError) {
+                console.error("Save error:", chrome.runtime.lastError.message);
+                this.showStatus("Error saving scan.", true);
+                return;
+            }
+
+            if (response && response.success) {
+                this.showStatus("Design System Saved Successfully!", false);
+                // Reset UI
+                document.getElementById('cc-save-scan-btn').classList.add('hidden');
+                document.getElementById('cc-global-scan-btn').classList.remove('hidden');
+                this.scannedDesignSystem = null;
+            } else {
+                this.showStatus("Failed to save: " + (response?.error || "Unknown error"), true);
+            }
+        });
     }
 };

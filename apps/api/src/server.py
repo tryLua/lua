@@ -14,6 +14,7 @@ import logging
 from src.config.settings import Config
 from src.database.client import db, connect_db, disconnect_db
 from src.functions.generate import generate_code
+from src.functions.extraction import process_component_capture, process_global_scan
 from src.services.points import PointsService, InsufficientCreditsError
 from src.services.payments import PaymentsService
 from src.config import get_model_for_user, calculate_credits, Plan
@@ -660,33 +661,45 @@ async def capture_from_extension(
             })
             
         if request.type == "GLOBAL_SCAN":
-            # Process Global Design System
-            extracted_system = await process_global_scan(request.data)
+            # # Process Global Design System
+            # extracted_system = await process_global_scan(request.data)
+            # 
+            # # Generate embedding from description
+            # from langchain_google_genai import GoogleGenerativeAIEmbeddings
+            # from src.config.settings import Config
+            # embeddings = GoogleGenerativeAIEmbeddings(
+            #     model="models/text-embedding-004",
+            #     google_api_key=Config.GEMINI_API_KEY
+            # )
+            # 
+            # # Create semantic text for embedding
+            # semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
+            # # embedding_vector = embeddings.embed_query(semantic_text)
+            # 
+            # # Save to DB (without embedding first)
+            # design_system = await db.designsystem.create(data={
+            #     "websiteId": website.id,
+            #     "tokens": json.dumps(extracted_system["tokens"]),
+            #     "globalRules": json.dumps(extracted_system["global_rules"]),
+            #     "industry": extracted_system["industry"],
+            #     "mood": extracted_system["mood"],
+            #     "description": extracted_system["description"],
+            # })
+            # 
+            # # Update embedding using raw SQL
+            # if embedding_vector:
+            #     await db.execute_raw(
+            #         'UPDATE "design_systems" SET "embedding" = $1::vector WHERE "id" = $2',
+            #         embedding_vector,
+            #         design_system.id
+            #     )
             
-            # Generate embedding from description
-            from langchain_google_genai import GoogleGenerativeAIEmbeddings
-            from src.config.settings import Config
-            embeddings = GoogleGenerativeAIEmbeddings(
-                model="models/gemini-embedding-001",
-                google_api_key=Config.GEMINI_API_KEY
-            )
+            print("--------------------------------------------------")
+            print("🐛 DEBUG MODE: Skipping Global Scan AI & DB Save")
+            print(f"📊 Raw Data Keys: {list(request.data.keys())}")
+            print("--------------------------------------------------")
             
-            # Create semantic text for embedding
-            semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
-            embedding_vector = embeddings.embed_query(semantic_text)
-            
-            # Save to DB with embedding
-            design_system = await db.designsystem.create(data={
-                "websiteId": website.id,
-                "tokens": json.dumps(extracted_system["tokens"]),
-                "globalRules": json.dumps(extracted_system["global_rules"]),
-                "industry": extracted_system["industry"],
-                "mood": extracted_system["mood"],
-                "description": extracted_system["description"],
-                "embedding": embedding_vector,
-            })
-            
-            return {"status": "success", "id": design_system.id, "type": "design_system"}
+            return {"status": "success", "id": "mock-ds-id", "type": "design_system"}
             
         elif request.type == "COMPONENT_CAPTURE":
             # Process Component
@@ -778,7 +791,8 @@ def start_server(host: str = "0.0.0.0", port: int = 8000):
     import uvicorn
     print(f"🚀 Starting Lua AI Builder API server on {host}:{port}")
     print(f"📚 API Documentation: http://{host}:{port}/docs")
-    uvicorn.run(app, host=host, port=port)
+    # Use import string for reload support
+    uvicorn.run("src.server:app", host=host, port=port, reload=True)
 
 if __name__ == "__main__":
     start_server()

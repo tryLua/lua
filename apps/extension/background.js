@@ -195,6 +195,59 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true; // Keep channel open for async response
     }
 
+    if (request.action === "saveDesignSystem") {
+        console.log("--------------------------------------------------");
+        console.log("📥 BACKGROUND: Received Design System Data");
+        console.log("--------------------------------------------------");
+
+        // Get auth data from storage
+        chrome.storage.local.get(["user", "sessionToken"], async (result) => {
+            const user = result.user;
+            const sessionToken = result.sessionToken;
+
+            if (!user || !sessionToken) {
+                console.error("❌ Save failed: User not authenticated");
+                sendResponse({ success: false, error: "Not authenticated" });
+                return;
+            }
+
+            try {
+                const apiPayload = {
+                    type: "GLOBAL_SCAN",
+                    data: request.payload,
+                    user_id: user.id || "unknown",
+                    url: sender.tab.url
+                };
+
+                console.log("🚀 Sending Design System to API:", apiPayload);
+
+                const response = await fetch("http://localhost:8000/api/extension/capture", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${sessionToken}`
+                    },
+                    body: JSON.stringify(apiPayload)
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`API Error ${response.status}: ${errorText}`);
+                }
+
+                const responseData = await response.json();
+                console.log("✅ Design System saved successfully:", responseData);
+                sendResponse({ success: true, data: responseData });
+
+            } catch (error) {
+                console.error("❌ Save failed:", error);
+                sendResponse({ success: false, error: error.message });
+            }
+        });
+
+        return true; // Keep channel open for async response
+    }
+
     if (request.action === "takeScreenshot" && sender.tab?.id) {
         const tabId = sender.tab.id;
         const targetId = request.targetId;
