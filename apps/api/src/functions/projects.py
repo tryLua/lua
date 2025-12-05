@@ -53,15 +53,21 @@ async def start_project_preview(project_id: str) -> Optional[str]:
     Reuses existing sandbox if available, otherwise creates a new one.
     """
     try:
+        print(f"🎬 Starting preview for project: {project_id}")
+        
         # 1. Check if project has an existing sandbox
         project = await db.project.find_unique(where={'id': project_id})
         if not project:
+            print(f"❌ Project not found: {project_id}")
             return None
             
         # 2. Fetch files
         files = await get_project_files(project_id)
         if not files:
+            print(f"❌ No files found for project: {project_id}")
             return None
+        
+        print(f"📁 Found {len(files)} files to write")
         
         # 3. Try to reuse existing sandbox or create new
         sandbox, expires_at, is_new = SandboxManager.get_or_create_sandbox(
@@ -79,6 +85,7 @@ async def start_project_preview(project_id: str) -> Optional[str]:
         
         # 5. Get URL
         url = SandboxManager.get_url(sandbox)
+        print(f"✅ Preview URL: {url}")
         
         # 6. Update project with sandbox info if new
         if is_new:
@@ -94,7 +101,7 @@ async def start_project_preview(project_id: str) -> Optional[str]:
         return url
         
     except Exception as e:
-        print(f"Error starting preview: {e}")
+        print(f"❌ Error starting preview: {e}")
         return None
 
 async def get_project_messages(project_id: str) -> List[Dict[str, Any]]:

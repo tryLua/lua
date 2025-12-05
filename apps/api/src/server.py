@@ -529,7 +529,7 @@ async def generate(
                     # No tokens reported - this shouldn't happen, log a warning
                     # Use minimal fallback to avoid overcharging
                     logger.warning(f"⚠️ No token usage reported! Using minimal fallback.")
-                    fallback_input = estimated_input  # Use the estimate that includes history
+                    fallback_input = prompt_tokens + 1000  # Just prompt + small buffer
                     fallback_output = 500  # Minimal output
                     actual_credits = await ps.finalize_credits(
                         reservation=reservation,
@@ -621,6 +621,158 @@ async def generate(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
+# =========================================================================
+# JOB QUEUE ENDPOINTS - Background Generation (NEW!)
+# =========================================================================
+
+from src.services.jobs import job_service
+
+class CreateJobRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    project_id: str
+    conversation_history: Optional[List[Dict[str, Any]]] = None
+
+
+@app.post("/api/jobs")
+async def create_job(
+    request: CreateJobRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Create a new generation job.
+    
+    Returns job_id immediately. The job runs in background.
+    Use GET /api/jobs/{job_id}/stream to receive events.
+    
+    Benefits:
+    - User can refresh/leave without losing progress
+    - Automatic retry on failure
+    - Reconnect to running job
+    """
+    user_id = current_user["user_id"]
+    
+    try:
+        job = await job_service.create_job(
+            user_id=user_id,
+            project_id=request.project_id,
+            prompt=request.prompt,
+            conversation_history=request.conversation_history
+        )
+        
+        # Start job execution in background
+        # (In future, this will be triggered by Cloud Tasks)
+        asyncio.create_task(job_service.execute_job(job["job_id"]))
+        
+        return job
+        
+    except InsufficientCreditsError as e:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "insufficient_credits",
+                "required": e.required,
+                "available": e.available,
+            }
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Create job error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(
+    job_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """Get job status and details."""
+    job = await job_service.get_job(job_id)
+    
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not your job")
+    
+    return job
+
+
+@app.get("/api/jobs/{job_id}/stream")
+async def stream_job(
+    job_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Stream job events via Server-Sent Events.
+    
+    If job is already completed, returns all stored events.
+    If job is running, streams live events.
+    
+    Supports reconnection - just call this endpoint again.
+    """
+    user_id = current_user["user_id"]
+    
+    async def event_generator():
+        try:
+            async for event in job_service.stream_job_events(job_id, user_id):
+                yield f'data: {json.dumps(event, default=custom_serializer)}\n\n'
+        except Exception as e:
+            logger.error(f"Stream error for job {job_id}: {e}")
+            yield f'data: {json.dumps({"type": "error", "data": {"error": str(e)}})}\n\n'
+    
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
+    )
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(
+    job_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """Cancel a running job."""
+    try:
+        result = await job_service.cancel_job(job_id, current_user["user_id"])
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/projects/{project_id}/active-job")
+async def get_project_active_job(
+    project_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Get active job for a project (if any).
+    
+    Used by frontend to resume showing progress after page refresh.
+    """
+    # Verify ownership
+    project = await db.project.find_unique(where={"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if project.userId != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not your project")
+    
+    job = await job_service.get_project_active_job(project_id)
+    
+    if not job:
+        return {"active_job": None}
+    
+    return {"active_job": job}
+
+
 # --- Extension Endpoints ---
 
 from src.functions.extraction import process_global_scan, process_component_capture
@@ -632,22 +784,12 @@ class ExtensionCaptureRequest(BaseModel):
     url: str
 
 @app.post("/api/extension/capture")
-async def capture_from_extension(
-    request: ExtensionCaptureRequest,
-    current_user: dict = Depends(get_current_user)
-):
+async def capture_from_extension(request: ExtensionCaptureRequest):
     """
     Handle data captured from the Chrome Extension.
-    Requires authentication via Bearer token (session token).
     """
     try:
-        # Use authenticated user ID
-        user_id = current_user["user_id"]
-        print(f"📥 Received Extension Capture: {request.type} from {request.url} (User: {user_id})")
-        print(f"📦 Payload Data Keys: {list(request.data.keys())}")
-        if request.type == "COMPONENT_CAPTURE":
-            comp_data = request.data.get("component", {})
-            print(f"🧩 Component Structure Keys: {list(comp_data.get('structure', {}).keys())}")
+        print(f"📥 Received Extension Capture: {request.type} from {request.url}")
         
         # 1. Ensure Website exists
         # from urllib.parse import urlparse

@@ -483,8 +483,36 @@ class DeepAgentWrapper:
                     import logging
                     logging.exception(f"⚠️ Token tracking error: {e}")
                 
-                # Yield each chunk as interaction_log event
-                yield ("interaction_log", chunk)
+                # Filter out internal LangGraph types that aren't useful for streaming
+                # Only yield chunks that contain actual model output
+                if 'model' in chunk:
+                    # Extract just the relevant data from model chunks
+                    model_data = chunk.get('model', {})
+                    # Serialize to remove non-JSON-serializable types
+                    try:
+                        # Convert LangChain messages to dicts
+                        if 'messages' in model_data:
+                            serialized_messages = []
+                            for msg in model_data.get('messages', []):
+                                if hasattr(msg, 'model_dump'):
+                                    serialized_messages.append(msg.model_dump())
+                                elif hasattr(msg, 'dict'):
+                                    serialized_messages.append(msg.dict())
+                                elif isinstance(msg, dict):
+                                    serialized_messages.append(msg)
+                                else:
+                                    serialized_messages.append({"content": str(msg)})
+                            yield ("interaction_log", {"model": {"messages": serialized_messages}})
+                        else:
+                            yield ("interaction_log", {"model": model_data})
+                    except Exception as serialize_err:
+                        print(f"⚠️ Serialization error: {serialize_err}")
+                        # Skip non-serializable chunks
+                        pass
+                elif 'tools' in chunk:
+                    # Tool execution results
+                    yield ("interaction_log", {"tools": chunk.get('tools', {})})
+                # Skip internal LangGraph chunks like PatchToolCallsMiddleware
                 
         except Exception as e:
             print(f"❌ Agent Error: {e}")
