@@ -93,6 +93,10 @@ class Config:
             errors.append("E2B_API_KEY is required")
         if not cls.DATABASE_URL:
             errors.append("DATABASE_URL is required")
+        
+        # Security: Require webhook secret when payments are enabled
+        if cls.DODO_API_KEY and not cls.DODO_WEBHOOK_SECRET:
+            errors.append("DODO_WEBHOOK_SECRET is required when DODO_API_KEY is configured")
             
         if errors:
             raise ValueError(f"Configuration errors: {', '.join(errors)}")
