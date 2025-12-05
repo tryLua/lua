@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from langchain_core.messages import HumanMessage, AIMessage
 from src.agent.core import DeepAgent
 from src.database.client import db
-from src.sandbox.manager import SandboxManager, SANDBOX_TIMEOUT
+from src.sandbox.manager import SandboxManager
 
 async def generate_code(
     prompt: str,
@@ -146,7 +146,6 @@ async def generate_code(
                     messages_list.append(AIMessage(content=content))
     elif project_id:
         # Fallback: Load conversation history from database
-        # Limit to last 20 messages to prevent performance issues and excessive token costs
         try:
             db_messages = await db.message.find_many(
                 where={
@@ -154,13 +153,10 @@ async def generate_code(
                         'projectId': project_id
                     }
                 },
-                order={'createdAt': 'desc'},
-                take=20  # Limit to last 20 messages
+                order={'createdAt': 'asc'}
             )
-            # Reverse to get chronological order
-            db_messages = list(reversed(db_messages)) if db_messages else []
             if db_messages:
-                print(f"📜 Loading {len(db_messages)} previous messages from database (limited to last 20)")
+                print(f"📜 Loading {len(db_messages)} previous messages from database")
                 for m in db_messages:
                     if m.role == 'user':
                         messages_list.append(HumanMessage(content=m.content))
@@ -205,7 +201,7 @@ async def generate_code(
                 if sandbox_id and is_new:
                     # New sandbox was created, persist to project
                     try:
-                        expires_at = datetime.now(timezone.utc) + timedelta(seconds=SANDBOX_TIMEOUT)
+                        expires_at = datetime.now(timezone.utc) + timedelta(seconds=1800)  # 30 min
                         await db.project.update(
                             where={'id': project_id},
                             data={
@@ -261,7 +257,10 @@ async def generate_code(
                 if model_msg:
                     if isinstance(model_msg, dict):
                         tool_calls = model_msg.get('tool_calls', [])
+                        print(f"🔧 Dict message, tool_calls count: {len(tool_calls)}")
                     elif hasattr(model_msg, 'tool_calls') and model_msg.tool_calls:
+                        tool_calls = model_msg.tool_calls
+                        print(f"🔧 Object message, tool_calls count: {len(tool_calls)}")
                         tool_calls = model_msg.tool_calls
                     
                     # Fallback for legacy function_call
@@ -280,6 +279,7 @@ async def generate_code(
                 
                 for tool_call in tool_calls:
                     tool_name = tool_call.get('name')
+                    print(f"🛠️ Processing tool call: {tool_name}")
                     args = tool_call.get('args', {})
                     if isinstance(args, str):
                         try:
@@ -289,6 +289,7 @@ async def generate_code(
                     
                     # Persist Activity
                     if assistant_message_id:
+                        print(f"📋 assistant_message_id present: {assistant_message_id[:20]}...")
                         activity_type = None
                         activity_content = None
                         
