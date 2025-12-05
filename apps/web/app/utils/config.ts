@@ -4,15 +4,14 @@
  * Centralizes all environment-based configuration.
  * 
  * In development: Uses Vite proxy (configured in vite.config.ts)
- * In production: Set LUA_ENGINE_URL environment variable on the server
+ * In production: Set VITE_API_URL environment variable at build time
  */
 
 /**
  * Get the API base URL
  * 
  * - Development: Empty string (Vite proxy handles /api/* -> localhost:8000)
- * - Production SSR: Uses server-side LUA_ENGINE_URL env var
- * - Production Client: Empty string (same-origin or CORS configured)
+ * - Production: Uses VITE_API_URL env var (embedded at build time)
  */
 export function getApiUrl(): string {
   // In development, Vite proxy handles it - use empty string
@@ -20,22 +19,23 @@ export function getApiUrl(): string {
     return "";
   }
   
-  // In production on server-side (SSR), use env var
+  // In production, use the VITE_API_URL env var (set at build time)
+  // This gets embedded into the client bundle
+  if (import.meta.env.VITE_API_URL) {
+    return import.meta.env.VITE_API_URL;
+  }
+  
+  // Fallback for SSR - check process.env
   if (typeof process !== "undefined" && process.env?.LUA_ENGINE_URL) {
     return process.env.LUA_ENGINE_URL;
   }
   
-  // In production on client-side, use the injected config or empty
-  if (typeof window !== "undefined" && (window as any).__LUA_CONFIG__?.apiUrl) {
-    return (window as any).__LUA_CONFIG__.apiUrl;
-  }
-  
-  // Fallback: empty string means same-origin (requires proper routing)
+  // Last resort fallback - shouldn't reach here in properly configured prod
   return "";
 }
 
 // Legacy export for backward compatibility
-export const ENGINE_URL = "";
+export const ENGINE_URL = import.meta.env.VITE_API_URL || "";
 
 /**
  * Validate that required environment variables are set
