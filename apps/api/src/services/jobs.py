@@ -1,0 +1,563 @@
+"""
+Job Service - Core logic for background job execution
+
+Handles job lifecycle:
+1. Create job (quick, returns job_id to user)
+2. Execute job (long-running, publishes events via PostgreSQL NOTIFY)
+3. Stream job events (SSE endpoint subscribes to job)
+4. Cancel/query job status
+
+This allows users to refresh/leave while jobs continue in background.
+"""
+
+import asyncio
+import json
+from datetime import datetime, timezone
+from typing import Optional, AsyncGenerator, Dict, Any, List
+
+from prisma import Json
+from src.database.client import db
+from src.services.pubsub import PostgresPubSub, publish_job_event
+from src.services.points import PointsService, InsufficientCreditsError
+from src.functions.generate import generate_code
+from src.config.models import get_model_for_user
+from src.config.pricing import calculate_credits
+
+
+class JobService:
+    """
+    Service for managing generation jobs.
+    
+    Flow:
+    1. create_job() - Creates job record, returns job_id immediately
+    2. execute_job() - Called async, runs the actual generation
+    3. stream_job_events() - SSE endpoint streams events to frontend
+    """
+    
+    def __init__(self):
+        self.db = db
+        self.pubsub = PostgresPubSub
+    
+    # =========================================================================
+    # JOB CREATION
+    # =========================================================================
+    
+    async def create_job(
+        self,
+        user_id: str,
+        project_id: str,
+        prompt: str,
+        conversation_history: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
+        """
+        Create a new job and return job info.
+        
+        This is fast - just creates the DB record.
+        The actual execution happens in execute_job().
+        
+        Args:
+            user_id: User creating the job
+            project_id: Project to run job for
+            prompt: User's prompt
+            conversation_history: Optional previous messages
+            
+        Returns:
+            Job info dict with job_id
+        """
+        # Validate user exists
+        user = await self.db.user.find_unique(where={"id": user_id})
+        if not user:
+            raise ValueError("User not found")
+        
+        # Validate project exists and belongs to user
+        project = await self.db.project.find_unique(where={"id": project_id})
+        if not project:
+            raise ValueError("Project not found")
+        if project.userId != user_id:
+            raise ValueError("Project does not belong to user")
+        
+        # Check for existing running job for this project
+        existing_job = await self.db.job.find_first(
+            where={
+                "projectId": project_id,
+                "status": {"in": ["PENDING", "RUNNING"]}
+            }
+        )
+        if existing_job:
+            # Return the existing job instead of creating a new one
+            return {
+                "job_id": existing_job.id,
+                "status": existing_job.status,
+                "created_at": existing_job.createdAt.isoformat(),
+                "existing": True
+            }
+        
+        # Estimate tokens for credit check
+        prompt_tokens = len(prompt) // 4
+        history_tokens = sum(
+            len(m.get('content', '')) // 4 
+            for m in (conversation_history or [])
+        )
+        estimated_input = prompt_tokens + history_tokens + 2000
+        estimated_output = 4000
+        
+        # Get model for user's plan
+        model_config = get_model_for_user(user.plan)
+        estimated_credits = calculate_credits(model_config.id, estimated_input, estimated_output)
+        estimated_credits = max(0.05, estimated_credits)
+        
+        # Check if user has enough credits
+        if user.points < estimated_credits:
+            raise InsufficientCreditsError(estimated_credits, float(user.points))
+        
+        # Create job record - use scalar field names directly
+        job_data = {
+            "userId": user_id,
+            "projectId": project_id,
+            "prompt": prompt,
+            "status": "PENDING",
+            "progress": 0
+        }
+        
+        # Only add conversationHistory if it has data
+        if conversation_history:
+            job_data["conversationHistory"] = Json(conversation_history)
+        
+        job = await self.db.job.create(data=job_data)
+        
+        return {
+            "job_id": job.id,
+            "status": "PENDING",
+            "created_at": job.createdAt.isoformat(),
+            "estimated_credits": estimated_credits
+        }
+    
+    # =========================================================================
+    # JOB EXECUTION
+    # =========================================================================
+    
+    async def execute_job(self, job_id: str) -> None:
+        """
+        Execute a job (long-running operation).
+        
+        This is called by:
+        - Background task in the same request (for now)
+        - Cloud Tasks HTTP call (future)
+        
+        Publishes events via PostgreSQL NOTIFY as the job progresses.
+        Stores all events in JobEvent table for replay.
+        """
+        # Fetch job with relations
+        job = await self.db.job.find_unique(
+            where={"id": job_id},
+            include={"user": True, "project": True}
+        )
+        
+        if not job:
+            print(f"❌ Job {job_id} not found")
+            return
+        
+        if job.status != "PENDING":
+            print(f"⚠️ Job {job_id} is not pending (status: {job.status})")
+            return
+        
+        # Update status to RUNNING
+        await self.db.job.update(
+            where={"id": job_id},
+            data={
+                "status": "RUNNING",
+                "startedAt": datetime.now(timezone.utc)
+            }
+        )
+        
+        # Notify subscribers
+        await self._publish_event(job_id, "status", {"status": "RUNNING"})
+        
+        # Get model for user's plan
+        model_config = get_model_for_user(job.user.plan)
+        
+        # Reserve credits
+        ps = PointsService(self.db)
+        prompt_tokens = len(job.prompt) // 4
+        history_tokens = sum(
+            len(m.get('content', '')) // 4 
+            for m in (job.conversationHistory or [])
+        )
+        estimated_input = prompt_tokens + history_tokens + 2000
+        estimated_output = 4000
+        
+        reservation = None
+        total_input_tokens = 0
+        total_output_tokens = 0
+        
+        try:
+            # Reserve credits
+            reservation = await ps.reserve_credits(
+                user_id=job.userId,
+                estimated_input_tokens=estimated_input,
+                estimated_output_tokens=estimated_output,
+                model_id=model_config.id,
+                project_id=job.projectId
+            )
+            
+            await self.db.job.update(
+                where={"id": job_id},
+                data={"billingStatus": "RESERVED"}
+            )
+            
+            # Publish billing event
+            await self._publish_event(job_id, "billing", {
+                "reserved_credits": reservation["credits"],
+                "balance_after": round(job.user.points - reservation["credits"], 2)
+            })
+            
+        except InsufficientCreditsError as e:
+            await self._fail_job(job_id, f"Insufficient credits: need {e.required:.2f}, have {e.available:.2f}")
+            return
+        except Exception as e:
+            await self._fail_job(job_id, f"Billing error: {str(e)}")
+            return
+        
+        try:
+            # Run the actual generation
+            async for event in generate_code(
+                prompt=job.prompt,
+                project_id=job.projectId,
+                user_id=job.userId,
+                conversation_history=job.conversationHistory,
+                model_id=model_config.id
+            ):
+                # Check if job was cancelled (fetch full job, Prisma Python doesn't support select)
+                cancelled_job = await self.db.job.find_unique(
+                    where={"id": job_id}
+                )
+                if cancelled_job and cancelled_job.status == "CANCELLED":
+                    print(f"🛑 Job {job_id} was cancelled, stopping execution")
+                    raise asyncio.CancelledError("Job cancelled by user")
+                
+                # Track token usage
+                if event.get("type") == "token_usage":
+                    token_data = event.get("data", {})
+                    total_input_tokens = token_data.get("input_tokens", total_input_tokens)
+                    total_output_tokens = token_data.get("output_tokens", total_output_tokens)
+                
+                # Update progress for certain events
+                if event.get("type") == "todo":
+                    await self._update_progress(job_id, event.get("data", {}))
+                
+                # Serialize event data to ensure it's JSON-compatible
+                event_data = event.get("data", {})
+                try:
+                    # Try to serialize - this catches non-JSON-serializable types
+                    serialized_data = json.loads(json.dumps(event_data, default=str))
+                except (TypeError, ValueError):
+                    # If serialization fails, convert to string representation
+                    serialized_data = {"_raw": str(event_data)}
+                
+                # Store event in DB
+                await self.db.jobevent.create(
+                    data={
+                        "jobId": job_id,
+                        "type": event.get("type", "unknown"),
+                        "data": Json(serialized_data)
+                    }
+                )
+                
+                # Publish to subscribers
+                await self._publish_event(job_id, event.get("type"), serialized_data)
+            
+            # Job completed successfully
+            await self._complete_job(
+                job_id, reservation, ps,
+                total_input_tokens, total_output_tokens,
+                model_config.id
+            )
+            
+        except asyncio.CancelledError:
+            await self._cancel_job(
+                job_id, reservation, ps,
+                total_input_tokens, total_output_tokens,
+                model_config.id
+            )
+            
+        except Exception as e:
+            print(f"❌ Job {job_id} error: {e}")
+            await self._fail_job(
+                job_id, str(e), reservation, ps,
+                total_input_tokens, total_output_tokens,
+                model_config.id
+            )
+    
+    # =========================================================================
+    # JOB STATUS UPDATES
+    # =========================================================================
+    
+    async def _publish_event(self, job_id: str, event_type: str, data: Dict[str, Any]) -> None:
+        """Publish event to subscribers and log."""
+        await publish_job_event(job_id, event_type, data)
+        print(f"📤 Job {job_id}: {event_type}")
+    
+    async def _update_progress(self, job_id: str, todo_data: Dict[str, Any]) -> None:
+        """Update job progress based on todo status."""
+        # Simple progress estimation based on todo status
+        status = todo_data.get("status", "pending")
+        text = todo_data.get("text", "")
+        
+        # Update current step
+        await self.db.job.update(
+            where={"id": job_id},
+            data={"currentStep": text[:100] if text else None}
+        )
+    
+    async def _complete_job(
+        self, job_id: str, reservation: dict, ps: PointsService,
+        input_tokens: int, output_tokens: int, model_id: str
+    ) -> None:
+        """Mark job as completed and finalize billing."""
+        
+        # Finalize credits
+        if input_tokens > 0 or output_tokens > 0:
+            credits_used = await ps.finalize_credits(
+                reservation=reservation,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                model_id=model_id
+            )
+        else:
+            # Fallback for no token reporting
+            credits_used = await ps.finalize_credits(
+                reservation=reservation,
+                input_tokens=1000,
+                output_tokens=500,
+                model_id=model_id
+            )
+        
+        # Get updated user balance
+        user = await self.db.user.find_unique(where={"id": reservation["user_id"]})
+        
+        await self.db.job.update(
+            where={"id": job_id},
+            data={
+                "status": "COMPLETED",
+                "completedAt": datetime.now(timezone.utc),
+                "inputTokens": input_tokens,
+                "outputTokens": output_tokens,
+                "creditsUsed": credits_used,
+                "billingStatus": "FINALIZED",
+                "progress": 100
+            }
+        )
+        
+        await self._publish_event(job_id, "billing_final", {
+            "credits_charged": credits_used,
+            "new_balance": round(float(user.points), 2) if user else 0,
+            "tokens_used": {"input": input_tokens, "output": output_tokens}
+        })
+        
+        await self._publish_event(job_id, "completed", {
+            "credits_used": credits_used
+        })
+        
+        print(f"✅ Job {job_id} completed, charged {credits_used:.4f} credits")
+    
+    async def _fail_job(
+        self, job_id: str, error: str,
+        reservation: Optional[dict] = None, ps: Optional[PointsService] = None,
+        input_tokens: int = 0, output_tokens: int = 0, model_id: Optional[str] = None
+    ) -> None:
+        """Mark job as failed and handle billing."""
+        
+        billing_status = "PENDING"
+        
+        if reservation and ps:
+            try:
+                if input_tokens > 0 or output_tokens > 0:
+                    await ps.charge_partial(
+                        reservation, input_tokens, output_tokens,
+                        model_id, f"Failed: {error[:50]}"
+                    )
+                    billing_status = "PARTIAL"
+                else:
+                    await ps.refund_credits(reservation, f"Failed: {error[:50]}")
+                    billing_status = "REFUNDED"
+            except Exception as e:
+                print(f"❌ Billing error during failure handling: {e}")
+        
+        await self.db.job.update(
+            where={"id": job_id},
+            data={
+                "status": "FAILED",
+                "completedAt": datetime.now(timezone.utc),
+                "error": error[:500],
+                "billingStatus": billing_status,
+                "inputTokens": input_tokens,
+                "outputTokens": output_tokens
+            }
+        )
+        
+        await self._publish_event(job_id, "failed", {"error": error})
+        print(f"❌ Job {job_id} failed: {error[:100]}")
+    
+    async def _cancel_job(
+        self, job_id: str, reservation: dict, ps: PointsService,
+        input_tokens: int, output_tokens: int, model_id: str
+    ) -> None:
+        """Mark job as cancelled and handle billing."""
+        
+        billing_status = "REFUNDED"
+        
+        try:
+            if input_tokens > 0 or output_tokens > 0:
+                await ps.charge_partial(
+                    reservation, input_tokens, output_tokens,
+                    model_id, "User cancelled"
+                )
+                billing_status = "PARTIAL"
+            else:
+                await ps.refund_credits(reservation, "User cancelled")
+        except Exception as e:
+            print(f"❌ Billing error during cancellation: {e}")
+        
+        await self.db.job.update(
+            where={"id": job_id},
+            data={
+                "status": "CANCELLED",
+                "completedAt": datetime.now(timezone.utc),
+                "billingStatus": billing_status,
+                "inputTokens": input_tokens,
+                "outputTokens": output_tokens
+            }
+        )
+        
+        await self._publish_event(job_id, "cancelled", {})
+        print(f"🛑 Job {job_id} cancelled")
+    
+    # =========================================================================
+    # JOB QUERIES
+    # =========================================================================
+    
+    async def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        """Get job status and details."""
+        job = await self.db.job.find_unique(where={"id": job_id})
+        if not job:
+            return None
+        
+        return {
+            "job_id": job.id,
+            "project_id": job.projectId,
+            "user_id": job.userId,
+            "status": job.status,
+            "progress": job.progress,
+            "current_step": job.currentStep,
+            "created_at": job.createdAt.isoformat(),
+            "started_at": job.startedAt.isoformat() if job.startedAt else None,
+            "completed_at": job.completedAt.isoformat() if job.completedAt else None,
+            "error": job.error,
+            "credits_used": job.creditsUsed,
+            "tokens": {
+                "input": job.inputTokens,
+                "output": job.outputTokens
+            }
+        }
+    
+    async def get_project_active_job(self, project_id: str) -> Optional[Dict[str, Any]]:
+        """Get active (pending/running) job for a project."""
+        job = await self.db.job.find_first(
+            where={
+                "projectId": project_id,
+                "status": {"in": ["PENDING", "RUNNING"]}
+            },
+            order={"createdAt": "desc"}
+        )
+        
+        if not job:
+            return None
+        
+        return await self.get_job(job.id)
+    
+    async def cancel_job(self, job_id: str, user_id: str) -> Dict[str, Any]:
+        """Cancel a running job."""
+        job = await self.db.job.find_unique(where={"id": job_id})
+        
+        if not job:
+            raise ValueError("Job not found")
+        
+        if job.userId != user_id:
+            raise ValueError("Not your job")
+        
+        if job.status not in ["PENDING", "RUNNING"]:
+            raise ValueError(f"Job cannot be cancelled (status: {job.status})")
+        
+        # Mark as cancelled - the execute loop will pick this up
+        await self.db.job.update(
+            where={"id": job_id},
+            data={"status": "CANCELLED"}
+        )
+        
+        # Publish cancel event
+        await self._publish_event(job_id, "cancelled", {})
+        
+        return {"status": "cancelled", "job_id": job_id}
+    
+    # =========================================================================
+    # EVENT STREAMING
+    # =========================================================================
+    
+    async def stream_job_events(self, job_id: str, user_id: str) -> AsyncGenerator[Dict[str, Any], None]:
+        """
+        Stream job events for SSE endpoint.
+        
+        If job is already completed, returns stored events.
+        If job is running, subscribes to live events.
+        """
+        job = await self.db.job.find_unique(where={"id": job_id})
+        
+        if not job:
+            yield {"type": "error", "data": {"error": "Job not found"}}
+            return
+        
+        if job.userId != user_id:
+            yield {"type": "error", "data": {"error": "Not your job"}}
+            return
+        
+        # Send initial status
+        yield {
+            "type": "status",
+            "data": {
+                "status": job.status,
+                "progress": job.progress,
+                "current_step": job.currentStep
+            }
+        }
+        
+        # If job already completed, return stored events
+        if job.status in ["COMPLETED", "FAILED", "CANCELLED"]:
+            events = await self.db.jobevent.find_many(
+                where={"jobId": job_id},
+                order={"createdAt": "asc"}
+            )
+            
+            for event in events:
+                yield {"type": event.type, "data": event.data}
+            
+            # Send terminal event
+            if job.status == "COMPLETED":
+                yield {"type": "completed", "data": {"credits_used": job.creditsUsed}}
+            elif job.status == "FAILED":
+                yield {"type": "failed", "data": {"error": job.error}}
+            else:
+                yield {"type": "cancelled", "data": {}}
+            
+            return
+        
+        # Subscribe to live events for running jobs
+        async for event in self.pubsub.subscribe(job_id):
+            yield event
+            
+            # Break on terminal events
+            if event.get("type") in ["completed", "failed", "cancelled"]:
+                break
+
+
+# Singleton instance
+job_service = JobService()
