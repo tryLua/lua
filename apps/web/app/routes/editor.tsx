@@ -6,6 +6,7 @@ import Preview from "../components/preview";
 import ChatPanel from "../components/chat-panel";
 import { useState, useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router";
+import { getApiUrl } from "~/utils/config";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -28,11 +29,9 @@ export default function Editor() {
     if (projectId) {
       const fetchFiles = async () => {
         try {
-          const engineUrl =
-            import.meta.env.VITE_LUA_ENGINE_URL ||
-            (import.meta.env.DEV ? "http://localhost:8000" : "");
+          const apiUrl = getApiUrl();
           const response = await fetch(
-            `${engineUrl}/api/projects/${projectId}/files`,
+            `${apiUrl}/api/projects/${projectId}/files`,
             {
               credentials: "include", // Send session cookies for auth
             },
@@ -49,7 +48,7 @@ export default function Editor() {
 
               // Start Preview automatically
               // We do this in a separate async call to not block file rendering
-              fetch(`${engineUrl}/api/projects/${projectId}/preview`, {
+              fetch(`${apiUrl}/api/projects/${projectId}/preview`, {
                 method: "POST",
                 credentials: "include", // Send session cookies for auth
               })

@@ -37,3 +37,4 @@ npm-debug.log*
 # Prisma
 apps/api/prisma/migrations/
 apps/web/prisma/migrations/
+github-sa-key.json

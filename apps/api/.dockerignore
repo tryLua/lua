@@ -1,0 +1,41 @@
+# Virtual environment
+.venv
+venv
+env
+
+# Python cache
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Environment files (secrets loaded from Cloud Run)
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# Git
+.git
+.gitignore
+
+# Tests
+tests
+pytest.ini
+.pytest_cache
+.coverage
+
+# Docs
+*.md
+docs
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose*.yml

@@ -17,14 +17,14 @@ import {
   ExternalLink,
   FileText,
   CheckCheck,
-  Square,
-  StopCircle,
+  Square
 } from "lucide-react";
 import { Link } from "react-router";
 import clsx from "clsx";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePromptStore } from "../stores/prompt-store";
 import { authClient } from "~/utils/auth-client";
+import { getApiUrl } from "~/utils/config";
 
 type Activity = {
   type: "todo" | "tool_call" | "task_summary";
@@ -118,11 +118,9 @@ export default function ChatPanel({
     if (projectId) {
       const fetchMessages = async () => {
         try {
-          const engineUrl =
-            import.meta.env.VITE_LUA_ENGINE_URL ||
-            (import.meta.env.DEV ? "http://localhost:8000" : "");
+          const apiUrl = getApiUrl();
           const response = await fetch(
-            `${engineUrl}/api/projects/${projectId}/messages`,
+            `${apiUrl}/api/projects/${projectId}/messages`,
             {
               credentials: "include", // Send session cookies for auth
             },
@@ -308,7 +306,7 @@ export default function ChatPanel({
     setMessages((prev) => [...prev, assistantMessage]);
 
     try {
-      const engineUrl = import.meta.env.VITE_LUA_ENGINE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
+      const apiUrl = getApiUrl();
       
       // Build conversation history from previous messages (excluding welcome and current)
       const conversationHistory = messages
@@ -318,7 +316,7 @@ export default function ChatPanel({
           content: m.content
         }));
       
-      const response = await fetch(`${engineUrl}/api/generate`, {
+      const response = await fetch(`${apiUrl}/api/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: 'include', // Send session cookies for auth

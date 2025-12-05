@@ -528,7 +528,7 @@ async def generate(
                     # No tokens reported - this shouldn't happen, log a warning
                     # Use minimal fallback to avoid overcharging
                     logger.warning(f"⚠️ No token usage reported! Using minimal fallback.")
-                    fallback_input = prompt_tokens + 1000  # Just prompt + small buffer
+                    fallback_input = estimated_input  # Use the estimate that includes history
                     fallback_output = 500  # Minimal output
                     actual_credits = await ps.finalize_credits(
                         reservation=reservation,
