@@ -1,59 +1,61 @@
 {
-  "manifest_version": 3,
-  "name": "Design Token Extractor V2",
-  "version": "1.0",
-  "description": "Extract design tokens from full page or selected component.",
-  "permissions": [
-    "activeTab",
-    "scripting",
-    "storage",
-    "cookies"
-  ],
-  "host_permissions": [
-    "http://localhost:5173/*"
-  ],
-  "externally_connectable": {
-    "matches": [
-      "http://localhost:5173/*"
-    ]
-  },
-  "action": {
-    "default_title": "Design Token Extractor V2"
-  },
-  "background": {
-    "service_worker": "background.js"
-  },
-  "content_scripts": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "css": [
-        "style.css"
-      ],
-      "js": [
-        "content.js"
-      ]
+    "manifest_version": 3,
+    "name": "Design Token Extractor V2",
+    "version": "1.0",
+    "description": "Extract design tokens from full page or selected component.",
+    "permissions": [
+        "activeTab",
+        "scripting",
+        "storage",
+        "cookies"
+    ],
+    "host_permissions": [
+        "http://localhost:5173/*"
+    ],
+    "externally_connectable": {
+        "matches": [
+            "http://localhost:5173/*"
+        ]
     },
-    {
-      "matches": [
-        "http://localhost:5173/extension-success"
-      ],
-      "js": [
-        "auth-content.js"
-      ]
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "selector.js",
-        "ui.js",
-        "global-scanner.js"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
-    }
-  ]
+    "action": {
+        "default_title": "Design Token Extractor V2"
+    },
+    "background": {
+        "service_worker": "background.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "css": [
+                "style.css"
+            ],
+            "js": [
+                "config.js",
+                "content.js"
+            ]
+        },
+        {
+            "matches": [
+                "http://localhost:5173/extension-success"
+            ],
+            "js": [
+                "config.js",
+                "auth-content.js"
+            ]
+        }
+    ],
+    "web_accessible_resources": [
+        {
+            "resources": [
+                "selector.js",
+                "ui.js",
+                "global-scanner.js"
+            ],
+            "matches": [
+                "<all_urls>"
+            ]
+        }
+    ]
 }
