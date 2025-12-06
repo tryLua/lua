@@ -18,26 +18,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 // Listen for messages from ui.js (via window.postMessage) and relay to background
-window.addEventListener('message', (event) => {
-    // Only accept messages from the same window
-    if (event.source !== window) return;
-
-    if (event.data.type === 'SCREENSHOT_REQUEST') {
-        const targetId = event.data.targetId;
-
-        // Forward to background script
-        chrome.runtime.sendMessage(
-            { action: "takeScreenshot", targetId: targetId },
-            (response) => {
-                // Send response back to ui.js
-                window.postMessage({
-                    type: 'SCREENSHOT_RESPONSE',
-                    payload: response || { error: chrome.runtime.lastError?.message }
-                }, '*');
-            }
-        );
-    }
-});
+// Listen for messages from ui.js (via window.postMessage) and relay to background
+// Note: selector.js now handles screenshot requests directly via chrome.runtime.sendMessage
+// so the window message bridge is no longer needed for screenshots.
+// Keeping this comment as a placeholder if we need other window messages later.
 
 async function togglePanel() {
     // If the UI manager hasn't been loaded yet, load it.

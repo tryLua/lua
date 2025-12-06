@@ -14,6 +14,7 @@ import logging
 from src.config.settings import Config
 from src.database.client import db, connect_db, disconnect_db
 from src.functions.generate import generate_code
+from src.functions.extraction import process_component_capture, process_global_scan
 from src.services.points import PointsService, InsufficientCreditsError
 from src.services.payments import PaymentsService
 from src.config import get_model_for_user, calculate_credits, Plan
@@ -649,111 +650,111 @@ async def capture_from_extension(
             print(f"🧩 Component Structure Keys: {list(comp_data.get('structure', {}).keys())}")
         
         # 1. Ensure Website exists
-        from urllib.parse import urlparse
-        domain = urlparse(request.url).netloc
+        # from urllib.parse import urlparse
+        # domain = urlparse(request.url).netloc
         
-        website = await db.website.find_unique(where={"domain": domain})
-        if not website:
-            website = await db.website.create(data={
-                "domain": domain,
-                "name": request.data.get("meta", {}).get("title", domain)
-            })
+        # website = await db.website.find_unique(where={"domain": domain})
+        # if not website:
+        #     website = await db.website.create(data={
+        #         "domain": domain,
+        #         "name": request.data.get("meta", {}).get("title", domain)
+        #     })
             
-        if request.type == "GLOBAL_SCAN":
-            # Process Global Design System
-            extracted_system = await process_global_scan(request.data)
+        # if request.type == "GLOBAL_SCAN":
+        #     # Process Global Design System
+        #     extracted_system = await process_global_scan(request.data)
             
-            # Generate embedding from description
-            from langchain_google_genai import GoogleGenerativeAIEmbeddings
-            from src.config.settings import Config
-            embeddings = GoogleGenerativeAIEmbeddings(
-                model="models/gemini-embedding-001",
-                google_api_key=Config.GEMINI_API_KEY
-            )
+        #     # Generate embedding from description
+        #     from langchain_google_genai import GoogleGenerativeAIEmbeddings
+        #     from src.config.settings import Config
+        #     embeddings = GoogleGenerativeAIEmbeddings(
+        #         model="models/text-embedding-004",
+        #         google_api_key=Config.GEMINI_API_KEY
+        #     )
             
-            # Create semantic text for embedding
-            semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
-            embedding_vector = embeddings.embed_query(semantic_text)
+        #     # Create semantic text for embedding
+        #     semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
+        #     embedding_vector = embeddings.embed_query(semantic_text)
             
-            # Save to DB with embedding
-            design_system = await db.designsystem.create(data={
-                "websiteId": website.id,
-                "tokens": json.dumps(extracted_system["tokens"]),
-                "globalRules": json.dumps(extracted_system["global_rules"]),
-                "industry": extracted_system["industry"],
-                "mood": extracted_system["mood"],
-                "description": extracted_system["description"],
-                "embedding": embedding_vector,
-            })
+        #     # Save to DB (without embedding first)
+        #     design_system = await db.designsystem.create(data={
+        #         "websiteId": website.id,
+        #         "tokens": json.dumps(extracted_system["tokens"]),
+        #         "globalRules": json.dumps(extracted_system["global_rules"]),
+        #         "industry": extracted_system["industry"],
+        #         "mood": extracted_system["mood"],
+        #         "description": extracted_system["description"],
+        #     })
             
-            return {"status": "success", "id": design_system.id, "type": "design_system"}
+        #     # Update embedding using raw SQL
+        #     if embedding_vector:
+        #         await db.execute_raw(
+        #             'UPDATE "design_systems" SET "embedding" = $1::vector WHERE "id" = $2',
+        #             embedding_vector,
+        #             design_system.id
+        #         )
             
-        elif request.type == "COMPONENT_CAPTURE":
-            # Process Component
-            component_data = request.data.get("component", {})
-            html = component_data.get("html", "")
-            styles = component_data.get("structure", {}).get("styles", {})
+        #     return {"status": "success", "id": design_system.id, "type": "design_system"}
             
-            # extracted_component = await process_component_capture(html, styles)
+        # elif request.type == "COMPONENT_CAPTURE":
+        #     # Process Component
+        #     component_data = request.data.get("component", {})
+        #     html = component_data.get("html", "")
+        #     styles = component_data.get("structure", {}).get("styles", {})
             
-            # # Generate embedding from description
-            # from langchain_google_genai import GoogleGenerativeAIEmbeddings
-            # from src.config.settings import Config
-            # embeddings = GoogleGenerativeAIEmbeddings(
-            #     model="models/text-embedding-004",
-            #     google_api_key=Config.GEMINI_API_KEY
-            # )
+        #     extracted_component = await process_component_capture(html, styles)
             
-            # # Create semantic text for embedding (combining category, layout, and description)
-            # semantic_text = f"mock description"
-            # # embedding_vector = embeddings.embed_query(semantic_text)
+        #     # Generate embedding from description
+        #     from langchain_google_genai import GoogleGenerativeAIEmbeddings
+        #     from src.config.settings import Config
+        #     embeddings = GoogleGenerativeAIEmbeddings(
+        #         model="models/text-embedding-004",
+        #         google_api_key=Config.GEMINI_API_KEY
+        #     )
             
-            # # Save to DB with granular taxonomy
-            # # Note: Embedding support in Prisma Python with Unsupported types can be tricky.
-            # # We might need to use raw SQL to update the embedding later.
-            # component = await db.component.create(data={
-            #     "userId": user_id,
-            #     # Granular classification
-            #     "category": extracted_component.get("category", "FEATURE"),
-            #     "layout": extracted_component.get("layout", "CENTER"),
-            #     "variantName": extracted_component.get("variant_name", "unknown_variant"),
-            #     "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
-            #     
-            #     # Feature Flags
-            #     "hasImage": extracted_component.get("has_image", False),
-            #     "hasVideo": extracted_component.get("has_video", False),
-            #     "hasForm": extracted_component.get("has_form", False),
-            #     "hasBackgroundPattern": extracted_component.get("has_background_pattern", False),
-            #     
-            #     # Artifacts
-            #     "reactCode": extracted_component.get("react_code", "// Code generation failed"),
-            #     "structureJson": json.dumps(component_data), # Save original DOM
-            #     "propsDefinition": json.dumps(extracted_component.get("props_definition", [])),
-            #     
-            #     "description": extracted_component.get("description", "No description generated"),
-            #     # "embedding": embedding_vector # Skipping embedding for now to fix 500 error
-            # })
+        #     # Create semantic text for embedding (combining category, layout, and description)
+        #     semantic_text = f"{extracted_component.get('category', 'FEATURE')} component. {extracted_component.get('description', '')}"
+        #     embedding_vector = embeddings.embed_query(semantic_text)
             
-            # # Update embedding using raw SQL if needed
-            # if embedding_vector:
-            #     await db.execute_raw(
-            #         'UPDATE "components" SET "embedding" = $1::vector WHERE "id" = $2',
-            #         embedding_vector,
-            #         component.id
-            #     )
-            # Link to latest design system for this website if available
-            # "designSystemId": ... (Logic to find relevant DS)
+        #     # Save to DB with granular taxonomy
+        #     component = await db.component.create(data={
+        #         "userId": user_id,
+        #         # Granular classification
+        #         "category": extracted_component.get("category", "FEATURE"),
+        #         "layout": extracted_component.get("layout", "CENTER"),
+        #         "variantName": extracted_component.get("variant_name", "unknown_variant"),
+        #         "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
+        #         
+        #         # Feature Flags
+        #         "hasImage": extracted_component.get("has_image", False),
+        #         "hasVideo": extracted_component.get("has_video", False),
+        #         "hasForm": extracted_component.get("has_form", False),
+        #         "hasBackgroundPattern": extracted_component.get("has_background_pattern", False),
+        #         
+        #         # Artifacts
+        #         "reactCode": extracted_component.get("react_code", "// Code generation failed"),
+        #         "structureJson": json.dumps(component_data), # Save original DOM
+        #         "propsDefinition": json.dumps(extracted_component.get("props_definition", [])),
+        #         
+        #         "description": extracted_component.get("description", "No description generated"),
+        #     })
+            
+        #     # Update embedding using raw SQL if needed
+        #     if embedding_vector:
+        #         await db.execute_raw(
+        #             'UPDATE "components" SET "embedding" = $1::vector WHERE "id" = $2',
+        #             embedding_vector,
+        #             component.id
+        #         )
 
-            print("--------------------------------------------------")
-            print("🐛 DEBUG MODE: Skipping AI processing & DB Save")
-            print(f"📄 HTML Length: {len(html)}")
-            print(f"🎨 Styles Keys: {list(styles.keys())}")
-            print("--------------------------------------------------")
+        #     return {"status": "success", "id": component.id, "type": "component"}
+        
+        # Temporary success return for testing
+        print(f"✅ Bypassing processing for {request.type}")
+        return {"status": "success", "message": "Capture received (processing bypassed)", "type": request.type.lower()}
             
-            return {"status": "success", "id": "mock-id", "type": "component"}
-            
-        else:
-            raise HTTPException(status_code=400, detail="Invalid capture type")
+        # else:
+        #     raise HTTPException(status_code=400, detail="Invalid capture type")
 
     except Exception as e:
         print(f"❌ Error processing capture: {e}")
@@ -778,7 +779,8 @@ def start_server(host: str = "0.0.0.0", port: int = 8000):
     import uvicorn
     print(f"🚀 Starting Lua AI Builder API server on {host}:{port}")
     print(f"📚 API Documentation: http://{host}:{port}/docs")
-    uvicorn.run(app, host=host, port=port)
+    # Use import string for reload support
+    uvicorn.run("src.server:app", host=host, port=port, reload=True)
 
 if __name__ == "__main__":
     start_server()

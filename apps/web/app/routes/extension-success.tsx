@@ -24,15 +24,7 @@ export default function ExtensionSuccess() {
             localStorage.setItem('luna_user_email', session.user.email || '');
             localStorage.setItem('luna_auth_timestamp', Date.now().toString());
 
-            // Also send postMessage as backup
-            window.postMessage({
-                type: 'EXTENSION_USER_DATA',
-                user: {
-                    name: session.user.name,
-                    email: session.user.email,
-                    id: session.user.id
-                }
-            }, '*');
+
         }
     }, [session, isPending, navigate]);
 
