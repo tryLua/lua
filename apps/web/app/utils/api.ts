@@ -4,9 +4,7 @@
  * All requests include credentials (cookies) for session-based authentication.
  */
 
-import { getEngineUrl } from "./config";
-
-const ENGINE_URL = getEngineUrl();
+import { getApiUrl } from "./config";
 
 /**
  * Base fetch options for authenticated requests
@@ -24,7 +22,7 @@ export const billingApi = {
    */
   async getBilling(userId: string) {
     const res = await fetch(
-      `${ENGINE_URL}/api/user/${userId}/billing`,
+      `${getApiUrl()}/api/user/${userId}/billing`,
       authFetchOptions,
     );
     if (!res.ok) {
@@ -40,7 +38,7 @@ export const billingApi = {
    */
   async getTransactions(userId: string, limit = 20, offset = 0) {
     const res = await fetch(
-      `${ENGINE_URL}/api/user/${userId}/transactions?limit=${limit}&offset=${offset}`,
+      `${getApiUrl()}/api/user/${userId}/transactions?limit=${limit}&offset=${offset}`,
       authFetchOptions,
     );
     if (!res.ok) {
@@ -56,7 +54,7 @@ export const billingApi = {
    */
   async getSubscription(userId: string) {
     const res = await fetch(
-      `${ENGINE_URL}/api/user/${userId}/subscription`,
+      `${getApiUrl()}/api/user/${userId}/subscription`,
       authFetchOptions,
     );
     if (!res.ok) {
@@ -71,7 +69,7 @@ export const billingApi = {
    * Create Pro subscription checkout
    */
   async createProCheckout(userId: string) {
-    const res = await fetch(`${ENGINE_URL}/api/payments/checkout/pro`, {
+    const res = await fetch(`${getApiUrl()}/api/payments/checkout/pro`, {
       ...authFetchOptions,
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -89,7 +87,7 @@ export const billingApi = {
    * Create add-on checkout (Pro users only)
    */
   async createAddonCheckout(userId: string, addonId = "addon") {
-    const res = await fetch(`${ENGINE_URL}/api/payments/checkout/addon`, {
+    const res = await fetch(`${getApiUrl()}/api/payments/checkout/addon`, {
       ...authFetchOptions,
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -111,7 +109,7 @@ export const billingApi = {
    * Get available add-on packages (public endpoint)
    */
   async getAddons() {
-    const res = await fetch(`${ENGINE_URL}/api/payments/addons`);
+    const res = await fetch(`${getApiUrl()}/api/payments/addons`);
     if (!res.ok) throw new Error("Failed to fetch add-ons");
     return res.json();
   },
@@ -121,7 +119,7 @@ export const billingApi = {
    */
   async cancelSubscription(userId: string) {
     const res = await fetch(
-      `${ENGINE_URL}/api/user/${userId}/subscription/cancel`,
+      `${getApiUrl()}/api/user/${userId}/subscription/cancel`,
       {
         ...authFetchOptions,
         method: "POST",
