@@ -35,6 +35,26 @@ enum TransactionType {
   ADMIN_ADJUSTMENT // Manual adjustment by admin
 }
 
+// =====================================================
+// JOB QUEUE SYSTEM
+// =====================================================
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum BillingStatus {
+  PENDING
+  RESERVED
+  FINALIZED
+  REFUNDED
+  PARTIAL
+}
+
 model User {
   id            String   @id @default(cuid())
   name          String?
@@ -71,6 +91,7 @@ model User {
   components        Component[] // Extension: User's captured components
   pointTransactions PointTransaction[] // All credit movements
   payments          Payment[] // Payment history
+  jobs              Job[] // Generation jobs
 
   @@map("user")
 }
@@ -191,6 +212,7 @@ model Project {
   // Add other project fields as needed
   conversations Conversation[]
   files         ProjectFile[]
+  jobs          Job[] // Generation jobs for this project
 }
 
 model Conversation {
@@ -240,6 +262,67 @@ model ProjectFile {
 
   @@unique([projectId, path])
   @@map("project_file")
+}
+
+// =====================================================
+// JOB QUEUE MODELS
+// =====================================================
+
+model Job {
+  id        String    @id @default(cuid())
+  projectId String
+  userId    String
+  status    JobStatus @default(PENDING)
+
+  // Input
+  prompt              String    @db.Text
+  conversationHistory Json?     // Previous messages for context
+
+  // Progress tracking
+  progress    Int     @default(0) // 0-100 percentage
+  currentStep String? // "Analyzing...", "Writing code..."
+
+  // Token & Billing
+  inputTokens   Int           @default(0)
+  outputTokens  Int           @default(0)
+  creditsUsed   Float         @default(0)
+  billingStatus BillingStatus @default(PENDING)
+
+  // Sandbox info (persisted for reconnection)
+  sandboxId        String?
+  sandboxExpiresAt DateTime?
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  // Result
+  error     String?   @db.Text // Error message if failed
+  messageId String?   // Link to created assistant message
+
+  // Relations
+  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events  JobEvent[]
+
+  @@index([userId, status])
+  @@index([projectId, status])
+  @@index([status, createdAt])
+  @@map("job")
+}
+
+model JobEvent {
+  id        String   @id @default(cuid())
+  jobId     String
+  type      String   // "text", "todo", "tool_call", "file", "error", "progress"
+  data      Json     // Event payload
+  createdAt DateTime @default(now())
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@map("job_event")
 }
 
 // Extension & AI Models - Granular Taxonomy
