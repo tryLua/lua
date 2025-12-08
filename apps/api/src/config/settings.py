@@ -58,6 +58,16 @@ class Config:
     # =========================================================================
     DODO_API_KEY: str = os.getenv("DODO_API_KEY", "")
     DODO_WEBHOOK_SECRET: str = os.getenv("DODO_WEBHOOK_SECRET", "")
+    
+    # =========================================================================
+    # SANDBOX LIFECYCLE (E2B Preview Management)
+    # =========================================================================
+    # Time (seconds) before sandbox is killed if user leaves the page
+    SANDBOX_IDLE_TIMEOUT: int = int(os.getenv("SANDBOX_IDLE_TIMEOUT", "300"))  # 5 minutes default
+    # Maximum time (seconds) a sandbox can live before auto-cleanup
+    SANDBOX_MAX_LIFETIME: int = int(os.getenv("SANDBOX_MAX_LIFETIME", "1800"))  # 30 minutes default
+    # Interval (seconds) to check for idle sandboxes to cleanup
+    SANDBOX_CLEANUP_INTERVAL: int = int(os.getenv("SANDBOX_CLEANUP_INTERVAL", "60"))  # 1 minute default
     DODO_ENVIRONMENT: str = os.getenv("DODO_ENVIRONMENT", "test_mode")  # "test_mode" or "live_mode"
     
     # Dodo Product IDs
