@@ -1,5 +1,7 @@
 from typing import List, Optional, Dict, Any
 from src.database.client import db
+from src.config import Plan
+from datetime import datetime, timezone
 
 async def get_user_projects(user_id: str) -> List[Dict[str, Any]]:
     """
@@ -18,16 +20,37 @@ async def get_user_projects(user_id: str) -> List[Dict[str, Any]]:
 async def create_project(user_id: str, name: str, description: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
     Create a new project for a user.
+    
+    Business logic:
+    - FREE users: Projects are PUBLIC (shared in community)
+    - PRO users: Projects are PRIVATE (only owner sees them)
     """
     try:
+        # Get user to check their plan
+        user = await db.user.find_unique(where={"id": user_id})
+        if not user:
+            print(f"Error: User not found: {user_id}")
+            return None
+        
+        # Determine visibility and paid status based on user plan
+        visibility = "PRIVATE" if user.plan == Plan.PRO else "PUBLIC"
+        is_paid = user.plan == Plan.PRO
+        
+        print(f"📝 Creating project for {user.plan} user: visibility={visibility}, isPaid={is_paid}")
+        
         project = await db.project.create(
             data={
                 'userId': user_id,
                 'name': name,
-                'description': description or ""
+                'description': description or "",
+                'visibility': visibility,
+                'isPaid': is_paid
             }
         )
-        return project.model_dump()
+        
+        result = project.model_dump()
+        print(f"✅ Project created: {result['id']} (visibility={result['visibility']}, isPaid={result['isPaid']})")
+        return result
     except Exception as e:
         print(f"Error creating project: {e}")
         return None
@@ -104,14 +127,20 @@ async def start_project_preview(project_id: str) -> Optional[str]:
         print(f"❌ Error starting preview: {e}")
         return None
 
-async def get_project_messages(project_id: str) -> List[Dict[str, Any]]:
+async def get_project_messages(
+    project_id: str,
+    limit: int = 50,
+    offset: int = 0
+) -> Dict[str, Any]:
     """
-    Fetch all messages for a given project, across all conversations.
-    Ordered by creation time.
+    Fetch messages for a given project with pagination.
+    Uses include for loading related activities (compatible with Prisma v0.15.0)
     """
     try:
-        print(f"🔍 Fetching messages for project: {project_id}")
-        # Fetch messages where the associated conversation belongs to the project
+        print(f"🔍 Fetching messages for project: {project_id} (limit={limit}, offset={offset})")
+        
+        # Optimized query: pagination to reduce payload
+        # Load with related activities for context
         messages = await db.message.find_many(
             where={
                 'conversation': {
@@ -119,12 +148,37 @@ async def get_project_messages(project_id: str) -> List[Dict[str, Any]]:
                 }
             },
             order={'createdAt': 'asc'},
-            include={'activities': True}
+            take=limit,
+            skip=offset,
+            include={
+                'activities': True
+            }
         )
-        print(f"✅ Found {len(messages)} messages")
         
-        # Serialize
-        return [m.model_dump() for m in messages]
+        # Get total count for pagination info
+        total = await db.message.count(
+            where={
+                'conversation': {
+                    'projectId': project_id
+                }
+            }
+        )
+        
+        has_more = (offset + limit) < total
+        print(f"✅ Found {len(messages)} of {total} messages (hasMore: {has_more})")
+        
+        # Return serialized with pagination metadata
+        return {
+            'messages': [m.model_dump() for m in messages],
+            'total': total,
+            'page': offset // limit if limit > 0 else 0,
+            'hasMore': has_more
+        }
     except Exception as e:
         print(f"Error fetching project messages: {e}")
-        return []
+        return {
+            'messages': [],
+            'total': 0,
+            'hasMore': False,
+            'page': 0
+        }

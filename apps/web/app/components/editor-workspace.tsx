@@ -359,7 +359,11 @@ export default function EditorWorkspace({
             credentials: "include",
           });
           if (response.ok) {
-            const history = await response.json();
+            const data = await response.json();
+            
+            // Handle both old (array) and new (pagination object) response formats
+            const history = Array.isArray(data) ? data : (data.messages || []);
+            
             if (Array.isArray(history) && history.length > 0) {
               const loadedMessages: Message[] = history.map((msg: any) => ({
                 id: msg.id || crypto.randomUUID(),

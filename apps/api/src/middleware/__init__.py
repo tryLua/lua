@@ -6,6 +6,7 @@ from .auth import (
     get_optional_user,
     require_ownership,
     verify_project_ownership,
+    verify_project_access,
     verify_session
 )
 from .rate_limit import rate_limiter, rate_limit_middleware, rate_limit
@@ -17,6 +18,7 @@ __all__ = [
     "get_optional_user", 
     "require_ownership",
     "verify_project_ownership",
+    "verify_project_access",
     "verify_session",
     # Rate limiting
     "rate_limiter",

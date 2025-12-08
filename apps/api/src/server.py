@@ -20,8 +20,10 @@ from src.services.payments import PaymentsService
 from src.config import get_model_for_user, calculate_credits, Plan
 from src.middleware import (
     get_current_user,
+    get_optional_user,
     require_ownership,
     verify_project_ownership,
+    verify_project_access,
     SecurityHeadersMiddleware,
 )
 
@@ -76,6 +78,9 @@ class CreateProjectRequest(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=50)
     name: str = Field(..., min_length=1, max_length=MAX_PROJECT_NAME_LENGTH)
     description: Optional[str] = Field(None, max_length=MAX_DESCRIPTION_LENGTH)
+
+class UpdateProjectVisibilityRequest(BaseModel):
+    visibility: str = Field(..., pattern="^(PRIVATE|PUBLIC)$")
 
 @app.get("/")
 async def root():
@@ -167,10 +172,117 @@ from src.functions.projects import get_project_messages
 @app.get("/api/projects/{project_id}/messages")
 async def get_messages(
     project_id: str,
+    limit: int = 50,
+    offset: int = 0,
     project: dict = Depends(verify_project_ownership)
 ):
-    """Get conversation history for a project (requires ownership)"""
-    return await get_project_messages(project_id)
+    """Get paginated conversation history for a project (requires ownership)"""
+    return await get_project_messages(project_id, limit=limit, offset=offset)
+
+
+@app.get("/api/projects/public")
+async def list_public_projects(
+    limit: int = 20,
+    offset: int = 0
+):
+    """
+    List all public projects (for community dashboard).
+    No authentication required.
+    Returns projects visible to everyone (FREE user projects).
+    """
+    # Validate query params
+    if limit < 1 or limit > 100:
+        limit = 20
+    if offset < 0:
+        offset = 0
+    
+    try:
+        # Run find_many and count in parallel for efficiency
+        projects_task = db.project.find_many(
+            where={
+                'visibility': 'PUBLIC',
+                'isPaid': False
+            },
+            include={'user': True},
+            order={'createdAt': 'desc'},
+            take=limit,
+            skip=offset
+        )
+        count_task = db.project.count(
+            where={
+                'visibility': 'PUBLIC',
+                'isPaid': False
+            }
+        )
+        
+        projects, total = await asyncio.gather(projects_task, count_task)
+        
+        # Return project info without revealing owner email
+        result = []
+        for p in projects:
+            result.append({
+                'id': p.id,
+                'name': p.name,
+                'description': p.description,
+                'creatorName': p.user.name or p.user.email.split('@')[0],
+                'createdAt': p.createdAt,
+                'visibility': p.visibility
+            })
+        
+        return {'projects': result, 'total': total}
+    except Exception as e:
+        logger.error(f"Error listing public projects: {e}")
+        raise HTTPException(status_code=500, detail="Failed to list public projects")
+
+
+@app.put("/api/projects/{project_id}/visibility")
+async def update_project_visibility(
+    project_id: str,
+    request: UpdateProjectVisibilityRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Update project visibility (PRIVATE/PUBLIC).
+    Only owner can change visibility.
+    
+    Rules:
+    - FREE users: Can only create PUBLIC projects (read-only for others)
+    - PRO users: Can create PRIVATE projects (owner-only)
+    """
+    project = await db.project.find_unique(
+        where={'id': project_id},
+        include={'user': True}
+    )
+    
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Only owner can change visibility
+    if project.userId != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only owner can change project visibility")
+    
+    # Validate request
+    if request.visibility not in ['PRIVATE', 'PUBLIC']:
+        raise HTTPException(status_code=400, detail="Visibility must be PRIVATE or PUBLIC")
+    
+    # Business rule: FREE users can only have PUBLIC projects
+    if project.user.plan == Plan.FREE and request.visibility == "PRIVATE":
+        raise HTTPException(
+            status_code=400,
+            detail="FREE users can only create PUBLIC projects. Upgrade to PRO to make private projects."
+        )
+    
+    try:
+        updated = await db.project.update(
+            where={'id': project_id},
+            data={'visibility': request.visibility}
+        )
+        
+        logger.info(f"✅ Project {project_id} visibility changed to {request.visibility}")
+        return updated.model_dump()
+    except Exception as e:
+        logger.error(f"Error updating project visibility: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update project visibility")
 
 
 # =========================================================================

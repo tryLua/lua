@@ -156,6 +156,9 @@ async def verify_project_ownership(
     """
     Verify that the current user owns the project.
     Returns project data if valid.
+    
+    Note: This is for WRITE operations (edit, generate).
+    For READ-ONLY operations on public projects, use verify_project_access instead.
     """
     project = await db.project.find_unique(
         where={"id": project_id}
@@ -171,3 +174,58 @@ async def verify_project_ownership(
         )
     
     return project.model_dump()
+
+
+async def verify_project_access(
+    project_id: str,
+    current_user: Optional[dict] = Depends(get_optional_user),
+    write_required: bool = False
+) -> dict:
+    """
+    Verify access to a project (works for both public and private).
+    
+    Rules:
+    - Owner: Full access (read + write)
+    - Public project (not paid): Read-only access for everyone
+    - Paid/Private: Only owner can access
+    
+    Args:
+        write_required: If True, requires write access (owner only)
+        current_user: Optional - None if not authenticated
+    
+    Returns:
+        Project data with accessLevel field: "owner" | "read_only" | None
+    """
+    project = await db.project.find_unique(
+        where={"id": project_id},
+        include={"user": True}
+    )
+    
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    current_user_id = current_user["user_id"] if current_user else None
+    is_owner = current_user_id == project.userId
+    
+    # Owner always has access
+    if is_owner:
+        result = project.model_dump()
+        result["accessLevel"] = "owner"
+        return result
+    
+    # Check if project is public and not paid
+    if project.visibility == "PUBLIC" and not project.isPaid:
+        if write_required:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot edit public projects (read-only access)"
+            )
+        result = project.model_dump()
+        result["accessLevel"] = "read_only"
+        return result
+    
+    # Private/paid project - only owner can access
+    raise HTTPException(
+        status_code=403,
+        detail="This project is private. You don't have permission to access it."
+    )
