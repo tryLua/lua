@@ -53,6 +53,12 @@ enum BillingStatus {
   PARTIAL
 }
 
+// Project Visibility Enum
+enum Visibility {
+  PRIVATE // Only owner can view/edit
+  PUBLIC  // Everyone can view (read-only)
+}
+
 model User {
   id            String   @id @default(cuid())
   name          String?
@@ -128,9 +134,9 @@ model Payment {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   dodoPaymentId String @unique // Dodo payment/checkout ID
-  amount        Int // Amount in cents (e.g., 4000 = $40)
-  currency      String @default("USD")
-  status        String // succeeded, failed, pending, refunded
+  amount        Int // Amount in cents (e.g., 4000 = $40). Must be > 0
+  currency      String @default("USD") // ISO 4217 currency code (e.g., USD, EUR)
+  status        String // Payment status: succeeded, failed, pending, refunded
 
   // What was purchased
   productType    String // "pro_subscription" or "addon"
@@ -199,10 +205,15 @@ model Project {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  // Visibility & Access Control
+  visibility Visibility @default(PRIVATE) // PRIVATE for Pro/paid users, PUBLIC for Free users
+  isPaid     Boolean    @default(false)   // Only Pro users can set to false (public projects)
+
   // E2B Sandbox persistence
   sandboxId        String?   // E2B sandbox ID for reconnection
   sandboxUrl       String?   // Preview URL
-  sandboxExpiresAt DateTime? // When sandbox times out (E2B default 5 min)
+  sandboxExpiresAt DateTime? // When sandbox times out (idle timeout)
+  sandboxCreatedAt DateTime? // When sandbox was created (for lifecycle management)
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -211,6 +222,10 @@ model Project {
   conversations Conversation[]
   files         ProjectFile[]
   jobs          Job[] // Generation jobs for this project
+
+  // High-performance indexes for common queries
+  @@index([userId, visibility]) // User's public/private projects
+  @@index([visibility, createdAt]) // Public project feed
 }
 
 model Conversation {
@@ -229,11 +244,13 @@ model Message {
   id             String       @id @default(cuid())
   conversationId String
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  role           String // "user" | "assistant"
+  role           String // "user" | "assistant" (role-based marker for message sender)
   content        String       @db.Text
   activities     Activity[] // The logs/todos for this specific turn
   createdAt      DateTime     @default(now())
 
+  // High-performance index for loading conversation history
+  @@index([conversationId, createdAt])
   @@map("message")
 }
 
@@ -241,8 +258,9 @@ model Activity {
   id        String   @id @default(cuid())
   messageId String
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  type      String // "todo", "tool_call", "thought"
-  content   Json // { status: "pending", text: "Create file..." }
+  type      String // "todo", "tool_call", "thought" (activity type marker)
+  // Activity content schema: { status: "pending"|"completed"|"failed", text: string, timestamp?: DateTime, details?: object }
+  content   Json // Flexible object containing status, text, and optional metadata
   createdAt DateTime @default(now())
 
   @@map("activity")
@@ -274,11 +292,11 @@ model Job {
 
   // Input
   prompt              String    @db.Text
-  conversationHistory Json?     // Previous messages for context
+  conversationHistory Json?     // Previous messages array: [{ role: "user"|"assistant", content: string }, ...]
 
   // Progress tracking
-  progress    Int     @default(0) // 0-100 percentage
-  currentStep String? // "Analyzing...", "Writing code..."
+  progress    Int     @default(0) // 0-100 percentage (validated: 0 <= progress <= 100)
+  currentStep String? // Current step label: "Analyzing...", "Writing code...", etc.
 
   // Token & Billing
   inputTokens   Int           @default(0)
@@ -359,7 +377,8 @@ model Website {
   id            String         @id @default(cuid())
   domain        String         @unique
   name          String?
-  scrapedAt     DateTime       @default(now())
+  createdAt     DateTime       @default(now()) // When website was first added to system
+  scrapedAt     DateTime       @default(now()) // When design system was last refreshed
   designSystems DesignSystem[]
 
   @@map("websites")
@@ -370,8 +389,10 @@ model DesignSystem {
   websiteId String
   website   Website @relation(fields: [websiteId], references: [id], onDelete: Cascade)
 
-  tokens      Json // Colors, Typography, Spacing
-  globalRules Json // Breakpoints, Wrapper, Backgrounds
+  // Design tokens schema: { colors: { primary: string, secondary: string, ... }, typography: { fontFamily: string, sizes: { xs: number, sm: number, ... }, weights: { ... } }, spacing: { unit: number, scale: number[] } }
+  tokens      Json // Color palette, typography scale, and spacing system
+  // Global rules schema: { breakpoints: { mobile: number, tablet: number, desktop: number }, wrapper: { maxWidth: number, padding: number }, gridGap: number, baseLineHeight: number }
+  globalRules Json // Responsive breakpoints, layout constraints, and grid configuration
 
   industry    String?
   mood        String?
@@ -383,16 +404,18 @@ model DesignSystem {
   components Component[]
   createdAt  DateTime    @default(now())
 
+  // Index for website-specific design system lookups
+  @@index([websiteId])
   @@map("design_systems")
 }
 
 model Component {
   id             String        @id @default(cuid())
   designSystemId String?
-  designSystem   DesignSystem? @relation(fields: [designSystemId], references: [id])
+  designSystem   DesignSystem? @relation(fields: [designSystemId], references: [id], onDelete: SetNull) // Component survives if DesignSystem is deleted
 
   userId String
-  user   User   @relation(fields: [userId], references: [id])
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   // Granular Classification
   category      ComponentCategory
@@ -408,15 +431,20 @@ model Component {
 
   // The Artifacts
   reactCode       String @db.Text
-  structureJson   Json // Original DOM tree
-  propsDefinition Json? // List of props
+  structureJson   Json // Original DOM tree (e.g., { type: "div", className: "...", children: [...] })
+  propsDefinition Json? // Component prop definitions (e.g., [{ name: "title", type: "string", default: "..." }, ...])
 
   // Semantic description for embedding
   description String? @db.Text
 
-  embedding Unsupported("vector(768)")? // Gemini embeddings
+  embedding Unsupported("vector(768)")? // Gemini embeddings (768-dimensional vector)
 
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt // Track component modifications
 
+  // Comprehensive indexes for component search and filtering
+  @@index([userId, category]) // User's components by category
+  @@index([designSystemId, layout]) // Design system components by layout
+  @@index([userId, createdAt]) // Recent user components
   @@map("components")
 }

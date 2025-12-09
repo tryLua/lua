@@ -2,9 +2,13 @@ from e2b_code_interpreter import Sandbox
 from src.config.settings import Config
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
+import logging
 
-# Sandbox timeout in seconds (30 minutes)
-SANDBOX_TIMEOUT = 1800
+logger = logging.getLogger(__name__)
+
+# Load sandbox timeouts from config
+SANDBOX_IDLE_TIMEOUT = Config.SANDBOX_IDLE_TIMEOUT  # Time before killing on idle
+SANDBOX_MAX_LIFETIME = Config.SANDBOX_MAX_LIFETIME  # Max lifetime before auto-cleanup
 
 class SandboxManager:
     @staticmethod
@@ -15,31 +19,32 @@ class SandboxManager:
     @staticmethod
     def create_sandbox() -> Tuple[Sandbox, datetime]:
         """Create a new E2B sandbox and return it with expiration time."""
-        print("Starting E2B Sandbox...")
+        logger.info("🚀 Starting E2B Sandbox...")
         try:
             sandbox = Sandbox.create(Config.TEMPLATE_NAME)
-            print(f"Sandbox created. ID: {sandbox.sandbox_id}")
+            logger.info(f"✅ Sandbox created. ID: {sandbox.sandbox_id}")
         except Exception as e:
-            print(f"Error creating sandbox: {e}")
-            print("Trying default sandbox...")
+            logger.warning(f"⚠️ Error creating sandbox with template: {e}")
+            logger.info("Trying default sandbox...")
             sandbox = Sandbox.create()
         
-        sandbox.set_timeout(SANDBOX_TIMEOUT)
-        expires_at = SandboxManager._now_utc() + timedelta(seconds=SANDBOX_TIMEOUT)
+        sandbox.set_timeout(SANDBOX_MAX_LIFETIME)
+        expires_at = SandboxManager._now_utc() + timedelta(seconds=SANDBOX_MAX_LIFETIME)
+        logger.info(f"⏱️ Sandbox will expire at: {expires_at} (max lifetime: {SANDBOX_MAX_LIFETIME}s)")
         return sandbox, expires_at
     
     @staticmethod
     def reconnect(sandbox_id: str) -> Optional[Sandbox]:
         """Reconnect to an existing sandbox by ID."""
-        print(f"Reconnecting to sandbox: {sandbox_id}")
+        logger.info(f"🔄 Reconnecting to sandbox: {sandbox_id}")
         try:
             sandbox = Sandbox.connect(sandbox_id)
             # Extend timeout on reconnect
-            sandbox.set_timeout(SANDBOX_TIMEOUT)
-            print(f"Successfully reconnected to sandbox: {sandbox_id}")
+            sandbox.set_timeout(SANDBOX_MAX_LIFETIME)
+            logger.info(f"✅ Successfully reconnected to sandbox: {sandbox_id}")
             return sandbox
         except Exception as e:
-            print(f"Failed to reconnect to sandbox {sandbox_id}: {e}")
+            logger.warning(f"❌ Failed to reconnect to sandbox {sandbox_id}: {e}")
             return None
     
     @staticmethod
@@ -49,6 +54,7 @@ class SandboxManager:
     ) -> Tuple[Sandbox, datetime, bool]:
         """
         Get existing sandbox or create new one.
+        Implements idle timeout: kills sandbox if user left the page.
         
         Returns:
             Tuple of (sandbox, expires_at, is_new)
@@ -63,26 +69,35 @@ class SandboxManager:
                 if sandbox_expires_at.tzinfo is None:
                     sandbox_expires_at = sandbox_expires_at.replace(tzinfo=timezone.utc)
             
-            # Check if sandbox might still be alive
+            # Check if sandbox might still be alive (not idle timeout expired)
             if sandbox_expires_at and sandbox_expires_at > now:
-                print(f"Sandbox not expired yet (expires: {sandbox_expires_at}, now: {now})")
+                logger.info(f"✓ Sandbox not expired yet (expires: {sandbox_expires_at}, now: {now})")
                 sandbox = SandboxManager.reconnect(sandbox_id)
                 if sandbox:
                     # Extend expiration since we reconnected successfully
-                    new_expires = now + timedelta(seconds=SANDBOX_TIMEOUT)
+                    new_expires = now + timedelta(seconds=SANDBOX_IDLE_TIMEOUT)
+                    logger.info(f"⏱️ Sandbox idle timeout reset to: {new_expires} ({SANDBOX_IDLE_TIMEOUT}s from now)")
                     return sandbox, new_expires, False
             else:
-                # Try anyway in case it's still alive (E2B might extend timeout)
-                print(f"Sandbox may have expired, trying reconnect anyway...")
+                # Idle timeout expired, try reconnect anyway in case E2B extended it
+                logger.info(f"⏰ Sandbox idle timeout expired, attempting reconnect...")
                 sandbox = SandboxManager.reconnect(sandbox_id)
                 if sandbox:
-                    new_expires = now + timedelta(seconds=SANDBOX_TIMEOUT)
+                    # User came back - reset idle timer
+                    new_expires = now + timedelta(seconds=SANDBOX_IDLE_TIMEOUT)
+                    logger.info(f"✅ Sandbox reconnected! Reset idle timeout to: {new_expires}")
                     return sandbox, new_expires, False
+                else:
+                    # Sandbox is dead, create new one
+                    logger.warning(f"❌ Failed to reconnect - creating new sandbox")
         
         # Create new sandbox
-        print("Creating new sandbox (no existing or reconnect failed)")
-        sandbox, expires_at = SandboxManager.create_sandbox()
-        return sandbox, expires_at, True
+        logger.info("📝 Creating new sandbox (no existing or reconnect failed)")
+        sandbox, max_expires = SandboxManager.create_sandbox()
+        # Return idle timeout (not max lifetime) for DB storage
+        idle_expires = now + timedelta(seconds=SANDBOX_IDLE_TIMEOUT)
+        logger.info(f"📦 New sandbox will auto-kill if idle for {SANDBOX_IDLE_TIMEOUT}s")
+        return sandbox, idle_expires, True
 
     @staticmethod
     def get_url(sandbox: Sandbox, port: int = 3000):

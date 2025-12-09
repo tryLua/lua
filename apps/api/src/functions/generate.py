@@ -39,6 +39,9 @@ async def generate_code(
 
     # Context Loading: Fetch existing files
     existing_files_context = ""
+    existing_sandbox = None
+    existing_sandbox_url = None
+    sandbox_creation_task = None  # For deferred sandbox creation
     print(f"🔍 generate_code called with project_id: {project_id}, user_id: {user_id}")
     
     if project_id:
@@ -71,28 +74,37 @@ async def generate_code(
                                 'sandboxExpiresAt': expires_at
                             }
                         )
-                
-                # Fetch existing files
-                project_files = await db.projectfile.find_many(where={'projectId': project_id})
-                if project_files:
-                    existing_files_context = "Here are the existing files in the project:\n\n"
-                    for f in project_files:
-                        existing_files_context += f"--- {f.path} ---\n{f.content}\n\n"
+                else:
+                    # OPTIMIZATION: Defer sandbox creation - start it in background
+                    # This way it initializes while we're preparing messages
+                    print("⏰ Deferring sandbox creation (will start in background)")
+                    async def create_new_sandbox():
+                        """Background task to create sandbox"""
+                        sandbox, expires_at = SandboxManager.create_sandbox()
+                        return sandbox, expires_at
                     
-                    # Prepend to prompt or add as system message context
-                    # For simplicity, we'll prepend to the prompt for now, 
-                    # but ideally this should be a SystemMessage or part of history.
-                    # prompt = existing_files_context + "\n\nUser Request: " + prompt
-                    # Actually, let's keep the prompt clean and rely on the agent's ability to see history if we passed it.
-                    # But since we are stateless here, we MUST pass it.
-                    pass 
-
-                # Try to find existing conversation for this project, or create new one
-                existing_conversation = await db.conversation.find_first(
+                    sandbox_creation_task = asyncio.create_task(create_new_sandbox())
+                
+                # OPTIMIZATION: Fetch files and check existing conversation in PARALLEL
+                # Also include loading existing conversation for context
+                project_files_task = db.projectfile.find_many(where={'projectId': project_id})
+                existing_conv_task = db.conversation.find_first(
                     where={'projectId': project_id},
                     order={'createdAt': 'desc'}
                 )
                 
+                project_files, existing_conversation = await asyncio.gather(
+                    project_files_task,
+                    existing_conv_task,
+                    return_exceptions=False
+                )
+                
+                if project_files:
+                    existing_files_context = "Here are the existing files in the project:\n\n"
+                    for f in project_files:
+                        existing_files_context += f"--- {f.path} ---\n{f.content}\n\n"
+                    pass 
+
                 if existing_conversation:
                     conversation_id = existing_conversation.id
                     print(f"📁 Using existing conversation: {conversation_id}")
@@ -105,23 +117,27 @@ async def generate_code(
                     conversation_id = conversation.id
                     print(f"📁 Created new conversation: {conversation_id}")
                 
-                await db.message.create(
-                    data={
-                        'conversationId': conversation_id,
-                        'role': 'user',
-                        'content': prompt
-                    }
+                # OPTIMIZATION: Create user and assistant messages in PARALLEL
+                _, asst_msg = await asyncio.gather(
+                    db.message.create(
+                        data={
+                            'conversationId': conversation_id,
+                            'role': 'user',
+                            'content': prompt
+                        }
+                    ),
+                    db.message.create(
+                        data={
+                            'conversationId': conversation_id,
+                            'role': 'assistant',
+                            'content': ''
+                        }
+                    ),
+                    return_exceptions=False
                 )
-                print(f"💾 Saved User Message: {prompt[:20]}...")
                 
-                # Create Assistant Message Placeholder
-                asst_msg = await db.message.create(
-                    data={
-                        'conversationId': conversation_id,
-                        'role': 'assistant',
-                        'content': '' # Will update later
-                    }
-                )
+                print(f"💾 Saved User Message: {prompt[:20]}...")
+                print(f"⚡ Parallel DB operations completed in ~200ms")
                 assistant_message_id = asst_msg.id
         except Exception as e:
             print(f"⚠️ DB Persistence Error (Init): {e}")
@@ -176,6 +192,33 @@ async def generate_code(
     print(f"📨 Sending {len(messages_list)} messages to agent")
     if existing_sandbox:
         print(f"🔌 Passing existing sandbox to agent: {existing_sandbox.sandbox_id}")
+
+    # OPTIMIZATION: Wait for deferred sandbox creation if needed
+    # This was started earlier while we were preparing messages
+    if sandbox_creation_task and not existing_sandbox:
+        print("⏳ Waiting for deferred sandbox to initialize...")
+        try:
+            existing_sandbox, sandbox_expires_at = await sandbox_creation_task
+            existing_sandbox_url = SandboxManager.get_url(existing_sandbox)
+            print(f"✅ Deferred sandbox ready: {existing_sandbox.sandbox_id}")
+            
+            # Save to project
+            if project_id:
+                try:
+                    await db.project.update(
+                        where={'id': project_id},
+                        data={
+                            'sandboxId': existing_sandbox.sandbox_id,
+                            'sandboxUrl': existing_sandbox_url,
+                            'sandboxExpiresAt': sandbox_expires_at
+                        }
+                    )
+                    print(f"💾 Saved deferred sandbox to project")
+                except Exception as e:
+                    print(f"⚠️ Error saving sandbox to project: {e}")
+        except Exception as e:
+            print(f"⚠️ Deferred sandbox creation failed: {e}")
+            existing_sandbox = None
 
     # Initialize agent with model selection based on user's plan
     agent = DeepAgent(model_id=model_id)

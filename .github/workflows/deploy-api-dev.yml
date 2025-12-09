@@ -9,13 +9,13 @@ on:
     branches:
       - develop
     paths:
-      - 'apps/api/**'
-      - '.github/workflows/deploy-api-dev.yml'
+      - "apps/api/**"
+      - ".github/workflows/deploy-api-dev.yml"
   pull_request:
     branches:
       - main
     paths:
-      - 'apps/api/**'
+      - "apps/api/**"
 
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
@@ -76,7 +76,7 @@ jobs:
             --allow-unauthenticated
             --min-instances=0
             --max-instances=2
-            --memory=256Mi
+            --memory=512Mi
             --cpu=1
             --timeout=300
             --concurrency=80
