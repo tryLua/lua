@@ -33,6 +33,7 @@ COPY prisma ./prisma
 
 # Generate Prisma client
 RUN python -m prisma generate
+RUN python -m prisma py fetch
 
 # Copy application code
 COPY src ./src
@@ -64,6 +65,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy Python dependencies from builder
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=builder /root/.cache/prisma-python /root/.cache/prisma-python
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/docker-entrypoint.sh .
