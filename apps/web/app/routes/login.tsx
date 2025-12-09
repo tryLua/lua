@@ -84,15 +84,8 @@ export default function Login() {
             <span>Continue with Google</span>
           </button>
 
-          {/* Divider */}
-          <div className="my-8 flex items-center">
-            <div className="flex-1 border-t border-white/10"></div>
-            <span className="px-4 text-sm text-white/40">or</span>
-            <div className="flex-1 border-t border-white/10"></div>
-          </div>
-
           {/* Info Text */}
-          <p className="text-center text-sm text-white/50">
+          <p className="mt-8 text-center text-sm text-white/50">
             By continuing, you agree to our{" "}
             <a href="#" className="text-white/70 underline hover:text-white">
               Terms

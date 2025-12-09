@@ -1,5 +1,7 @@
 import { useBilling } from "../hooks/use-billing";
 import { useState } from "react";
+import { cn } from "~/lib/utils";
+import { tokens } from "~/styles/tokens";
 
 interface BillingCardProps {
   userId: string;
@@ -21,9 +23,9 @@ export function BillingCard({ userId }: BillingCardProps) {
 
   if (loading) {
     return (
-      <div className="animate-pulse rounded-xl border border-white/10 bg-white/5 p-6">
-        <div className="mb-4 h-6 w-32 rounded bg-white/10" />
-        <div className="h-4 w-48 rounded bg-white/10" />
+      <div className={cn("animate-pulse rounded-xl border p-6", tokens.colors.border.subtle, tokens.colors.background.surface)}>
+        <div className={cn("mb-4 h-6 w-32 rounded", tokens.colors.background.input)} />
+        <div className={cn("h-4 w-48 rounded", tokens.colors.background.input)} />
       </div>
     );
   }
@@ -46,8 +48,8 @@ export function BillingCard({ userId }: BillingCardProps) {
   };
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/5 p-6">
-      <h3 className="mb-4 text-lg font-medium text-white">Subscription</h3>
+    <div className={cn("rounded-xl border p-6", tokens.colors.border.subtle, tokens.colors.background.surface)}>
+      <h3 className={cn("mb-4 text-lg font-medium", tokens.colors.text.primary)}>Subscription</h3>
 
       {isPro ? (
         // Pro user view
@@ -57,14 +59,14 @@ export function BillingCard({ userId }: BillingCardProps) {
               <span className="text-2xl">⚡</span>
             </div>
             <div>
-              <div className="font-medium text-white">Pro Plan</div>
-              <div className="text-sm text-white/50">
+              <div className={cn("font-medium", tokens.colors.text.primary)}>Pro Plan</div>
+              <div className={cn("text-sm", tokens.colors.text.tertiary)}>
                 ${billing.plan_price}/month
               </div>
             </div>
           </div>
 
-          <ul className="mb-6 space-y-2 text-sm text-white/70">
+          <ul className={cn("mb-6 space-y-2 text-sm", tokens.colors.text.secondary)}>
             <li className="flex items-center gap-2">
               <span className="text-green-400">✓</span>
               {formatCredits(billing.plan_credits)} credits/month
@@ -86,14 +88,23 @@ export function BillingCard({ userId }: BillingCardProps) {
           <div className="flex gap-3">
             <button
               onClick={() => buyAddon("addon")}
-              className="flex-1 rounded-lg bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/20"
+              className={cn(
+                "flex-1 rounded-lg px-4 py-2 text-sm font-medium transition",
+                tokens.colors.background.input,
+                tokens.colors.text.primary,
+                "hover:bg-white/20"
+              )}
             >
               Buy 10 credits ($10)
             </button>
             <button
               onClick={handleCancel}
               disabled={cancelling}
-              className="rounded-lg px-4 py-2 text-sm text-white/50 transition hover:text-red-400 disabled:opacity-50"
+              className={cn(
+                "rounded-lg px-4 py-2 text-sm transition disabled:opacity-50",
+                tokens.colors.text.tertiary,
+                "hover:text-red-400"
+              )}
             >
               {cancelling ? "Cancelling..." : "Cancel"}
             </button>
