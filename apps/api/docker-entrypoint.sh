@@ -12,7 +12,7 @@ fi
 echo "📊 Checking database connection..."
 # Wait for Cloud SQL proxy to be ready (adds initial delay)
 sleep 3
-max_attempts=30
+max_attempts=5
 attempt=1
 db_ready=false
 
