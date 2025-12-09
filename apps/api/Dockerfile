@@ -32,7 +32,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY prisma ./prisma
 
 # Generate Prisma client
-RUN npm install -g prisma && prisma generate
+RUN python -m prisma generate
 
 # Copy application code
 COPY src ./src
@@ -55,6 +55,7 @@ WORKDIR /app
 # Install runtime dependencies including Node.js for Prisma
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
+    openssl \
     ca-certificates \
     curl \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
