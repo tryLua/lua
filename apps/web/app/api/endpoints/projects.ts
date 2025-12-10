@@ -24,5 +24,11 @@ export const projectsApi = {
   
   getActiveJob: (projectId: string) => {
     return apiClient.get<{ active_job: any }>(`/api/projects/${projectId}/active-job`);
+  },
+
+  download: async (projectId: string) => {
+    const response = await apiClient.fetch(`/api/projects/${projectId}/download`);
+    if (!response.ok) throw new Error("Download failed");
+    return response.blob();
   }
 };

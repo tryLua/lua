@@ -1,5 +1,10 @@
 def custom_serializer(obj):
     """JSON serializer for objects not serializable by default json code"""
+    from datetime import datetime, date
+    
+    if isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+        
     # Handle LangChain/Pydantic models
     if hasattr(obj, 'model_dump'):
         return obj.model_dump()

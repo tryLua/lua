@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from langchain_core.messages import HumanMessage, AIMessage
 from src.agent.core import DeepAgent
 from src.database.client import db
+from src.database.redis import redis_client
 from src.sandbox.manager import SandboxManager
 
 async def generate_code(
@@ -74,6 +75,9 @@ async def generate_code(
                                 'sandboxExpiresAt': expires_at
                             }
                         )
+                        # Invalidate project list cache
+                        if project.userId:
+                            await redis_client.delete(f"user:{project.userId}:projects")
                 else:
                     # OPTIMIZATION: Defer sandbox creation - start it in background
                     # This way it initializes while we're preparing messages
@@ -139,6 +143,10 @@ async def generate_code(
                 print(f"💾 Saved User Message: {prompt[:20]}...")
                 print(f"⚡ Parallel DB operations completed in ~200ms")
                 assistant_message_id = asst_msg.id
+                
+                # Invalidate message cache
+                await redis_client.delete_pattern(f"proj:{project_id}:msgs:*")
+                
         except Exception as e:
             print(f"⚠️ DB Persistence Error (Init): {e}")
             # We continue even if DB fails, to at least generate code
@@ -213,6 +221,10 @@ async def generate_code(
                             'sandboxExpiresAt': sandbox_expires_at
                         }
                     )
+                    
+                    # Invalidate project list cache
+                    if user_id:
+                        await redis_client.delete(f"user:{user_id}:projects")
                     print(f"💾 Saved deferred sandbox to project")
                 except Exception as e:
                     print(f"⚠️ Error saving sandbox to project: {e}")

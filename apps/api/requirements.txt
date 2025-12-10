@@ -12,3 +12,4 @@ prisma==0.15.0
 dodopayments==1.61.6
 standardwebhooks==1.0.0
 asyncpg==0.30.0
+upstash-redis==1.0.0

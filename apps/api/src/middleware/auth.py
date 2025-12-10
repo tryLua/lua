@@ -10,6 +10,7 @@ from fastapi import Request, HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from src.database.client import db
+from src.database.redis import redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,13 @@ async def verify_session(session_token: str) -> Optional[dict]:
         # But the token stored in DB is just the token part
         token_part = session_token.split(".")[0] if "." in session_token else session_token
         
+        # 1. Check Cache
+        cache_key = f"session:{token_part}"
+        cached_user = await redis_client.get(cache_key)
+        if cached_user:
+            logger.debug("✅ Session cache hit")
+            return cached_user
+
         logger.debug(f"Looking up session token: {token_part[:10]}...")
         
         session = await db.session.find_first(
@@ -48,13 +56,18 @@ async def verify_session(session_token: str) -> Optional[dict]:
         if session.expiresAt < datetime.now(timezone.utc):
             logger.debug(f"Session expired")
             return None
-        
-        return {
+            
+        user_data = {
             "user_id": session.userId,
             "email": session.user.email if session.user else None,
             "name": session.user.name if session.user else None,
             "plan": session.user.plan if session.user else "FREE"
         }
+        
+        # 2. Set Cache (5 minutes TTL)
+        await redis_client.set(cache_key, user_data, ex=300)
+        
+        return user_data
     except Exception as e:
         logger.error(f"Session verification error: {e}")
         return None
