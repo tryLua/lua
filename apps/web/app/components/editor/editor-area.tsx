@@ -1,5 +1,6 @@
-import { Code2, FileCode2, X } from "lucide-react";
+import { Code2, FileCode2, X, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { cn } from "~/lib/utils";
 import { tokens } from "~/styles/tokens";
 import type { FileNode } from "./types";
@@ -60,6 +61,7 @@ interface EditorAreaProps {
   activeFileNode?: FileNode;
   activeFilePath: string | null;
   activeFileLanguage?: string;
+  isPro?: boolean;
 }
 
 export function EditorArea({
@@ -71,6 +73,7 @@ export function EditorArea({
   activeFileNode,
   activeFilePath,
   activeFileLanguage,
+  isPro = false,
 }: EditorAreaProps) {
   const [MonacoEditor, setMonacoEditor] = useState<MonacoEditorComponent | null>(null);
   const monacoConfig = getMonacoConfig(activeFileNode?.name);
@@ -161,6 +164,28 @@ export function EditorArea({
 
       {/* Code Content */}
       <div className={cn("flex-1 overflow-hidden relative", tokens.colors.background.surface)}>
+        {!isPro && activeFileNode && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/50 backdrop-blur-sm">
+            <div className="flex flex-col items-center gap-4 rounded-xl border border-neutral-800 bg-neutral-900 p-8 text-center shadow-2xl">
+              <div className="rounded-full bg-neutral-800 p-4">
+                <Lock className="h-8 w-8 text-neutral-400" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg font-medium text-white">Code View Locked</h3>
+                <p className="max-w-[250px] text-sm text-neutral-400">
+                  Upgrade to Pro to view and edit the generated code directly.
+                </p>
+              </div>
+              <Link
+                to="/pricing"
+                className="rounded-md bg-white px-6 py-2 text-sm font-medium text-black transition-colors hover:bg-neutral-200"
+              >
+                Upgrade to Pro
+              </Link>
+            </div>
+          </div>
+        )}
+        
         {activeFileNode ? (
           MonacoEditor ? (
             <MonacoEditor
@@ -171,7 +196,10 @@ export function EditorArea({
               language={monacoConfig.language}
               path={monacoConfig.path}
               value={activeFileNode.content ?? ""}
-              options={editorOptions}
+              options={{
+                ...editorOptions,
+                readOnly: !isPro, // Also make it read-only at editor level
+              }}
             />
           ) : (
             <div className={cn("flex h-full flex-col items-center justify-center gap-3 text-xs", tokens.colors.text.tertiary)}>

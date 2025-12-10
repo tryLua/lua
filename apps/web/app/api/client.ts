@@ -109,6 +109,29 @@ class ApiClient {
   delete<T>(endpoint: string, options?: RequestOptions) {
     return this.request<T>(endpoint, { ...options, method: "DELETE" });
   }
+
+  async fetch(endpoint: string, options: RequestOptions = {}): Promise<Response> {
+    const { params, ...init } = options;
+    let url = `${this.baseUrl}${endpoint}`;
+    if (params) {
+      const searchParams = new URLSearchParams();
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined) {
+          searchParams.append(key, String(value));
+        }
+      });
+      url += `?${searchParams.toString()}`;
+    }
+    const headers = {
+      ...init.headers,
+    };
+    const config: RequestInit = {
+      ...init,
+      headers,
+      credentials: "include",
+    };
+    return fetch(url, config);
+  }
 }
 
 export const apiClient = new ApiClient(BASE_URL);

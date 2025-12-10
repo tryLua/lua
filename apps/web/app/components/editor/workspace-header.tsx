@@ -1,19 +1,24 @@
-import { Bell, ChevronDown, Code2, CreditCard, LogOut, Monitor, Settings, Sparkles, User } from "lucide-react";
+import { Bell, ChevronDown, Code2, CreditCard, LogOut, Monitor, Settings, Sparkles, User, Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { cn } from "~/lib/utils";
 import { authClient } from "~/utils/auth-client";
 import { tokens } from "~/styles/tokens";
-import type { ViewMode } from "./types";
+import type { ViewMode, FileNode } from "./types";
+import { projectsApi } from "~/api/endpoints/projects";
 
 interface WorkspaceHeaderProps {
   mode: ViewMode;
   setMode: (mode: ViewMode) => void;
   session: any;
+  fileTree: FileNode[];
+  isPro?: boolean;
+  projectId?: string;
 }
 
-export function WorkspaceHeader({ mode, setMode, session }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ mode, setMode, session, fileTree, isPro = false, projectId }: WorkspaceHeaderProps) {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   // --- Close user menu on click outside ---
@@ -26,6 +31,27 @@ export function WorkspaceHeader({ mode, setMode, session }: WorkspaceHeaderProps
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  const handleDownload = async () => {
+    if (!projectId) return;
+    
+    setIsDownloading(true);
+    try {
+      const blob = await projectsApi.download(projectId);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `project-${projectId}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (error) {
+      console.error("Failed to download project", error);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
 
   return (
     <header className={cn(
@@ -67,6 +93,21 @@ export function WorkspaceHeader({ mode, setMode, session }: WorkspaceHeaderProps
 
       {/* Right Side Controls */}
       <div className="flex items-center gap-2">
+        {isPro && (
+          <button
+            onClick={handleDownload}
+            disabled={isDownloading}
+            className={cn(
+              "flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-all cursor-pointer",
+              tokens.colors.border.subtle,
+              tokens.colors.background.input,
+              "hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed"
+            )}
+          >
+            <Download className="h-3.5 w-3.5" />
+            {isDownloading ? "Zipping..." : "Download"}
+          </button>
+        )}
         <div className={cn(
           "hidden sm:flex h-8 items-center gap-0.5 rounded-md border p-1",
           tokens.colors.border.subtle,

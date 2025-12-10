@@ -28,9 +28,11 @@ class Config:
     MODEL_NAME: str = os.getenv("AI_MODEL_NAME", "gemini-2.5-pro")
     
     # =========================================================================
-    # DATABASE
+    # DATABASE & CACHE
     # =========================================================================
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
+    UPSTASH_REDIS_REST_URL: str = os.getenv("UPSTASH_REDIS_REST_URL", "")
+    UPSTASH_REDIS_REST_TOKEN: str = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
     
     # =========================================================================
     # APPLICATION

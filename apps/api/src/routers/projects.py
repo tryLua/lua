@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.middleware import get_current_user, verify_project_ownership
@@ -44,10 +45,13 @@ async def create_new_project(
 @router.get("/{project_id}/files")
 async def get_files(
     project_id: str,
-    project: dict = Depends(verify_project_ownership)
+    project: dict = Depends(verify_project_ownership),
+    current_user: dict = Depends(get_current_user)
 ):
     """Get all files for a project (requires ownership)"""
-    return await ProjectService.get_project_files(project_id)
+    # Only include content if user is PRO
+    is_pro = current_user.get("plan") == "PRO"
+    return await ProjectService.get_project_files(project_id, include_content=is_pro)
 
 @router.post("/{project_id}/preview")
 async def preview_project(
@@ -93,3 +97,21 @@ async def get_project_active_job(
         return {"active_job": None}
     
     return {"active_job": job}
+
+@router.get("/{project_id}/download")
+async def download_project(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Download project as zip (requires ownership)"""
+    try:
+        zip_content = await ProjectService.download_project(project_id)
+        return Response(
+            content=zip_content,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f"attachment; filename=project-{project_id}.zip"
+            }
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

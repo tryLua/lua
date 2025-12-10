@@ -23,6 +23,7 @@ from src.config.pricing import (
     calculate_credits, should_reset_credits
 )
 from src.config.models import get_model_for_user
+from src.database.redis import redis_client
 
 
 class InsufficientCreditsError(Exception):
@@ -142,6 +143,9 @@ class PointsService:
             }
         )
         
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
+        
         return {
             "transaction_id": transaction.id,
             "user_id": user_id,
@@ -219,6 +223,9 @@ class PointsService:
             }
         )
         
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
+        
         return actual_credits
     
     # Legacy alias
@@ -288,6 +295,9 @@ class PointsService:
                 "description": reason,
             }
         )
+        
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
         
         return reserved
     
@@ -368,6 +378,12 @@ class PointsService:
     
     async def get_user_credits(self, user_id: str) -> dict:
         """Get user's current credits and plan info."""
+        # 1. Check Cache
+        cache_key = f"user:{user_id}:billing"
+        cached_info = await redis_client.get(cache_key)
+        if cached_info:
+            return cached_info
+
         user = await self.db.user.find_unique(where={"id": user_id})
         if not user:
             return None
@@ -380,7 +396,7 @@ class PointsService:
         plan_config = plans.get(Plan(user.plan), plans[Plan.FREE])
         model = get_model_for_user(user.plan)
         
-        return {
+        info = {
             "credits": round(float(user.points), 2),
             "points": round(float(user.points), 2),  # Legacy alias
             "plan": user.plan,
@@ -393,6 +409,11 @@ class PointsService:
             "reset_period": plan_config.reset_period.value if user.plan == "FREE" else None,
             "next_reset": user.freePointsResetAt if user.plan == "FREE" else None,
         }
+        
+        # 2. Set Cache (10 minutes TTL)
+        await redis_client.set(cache_key, info, ex=600)
+        
+        return info
     
     # Legacy alias
     async def get_user_points(self, user_id: str) -> dict:
@@ -432,6 +453,9 @@ class PointsService:
                 "description": description or f"Added {credits:.2f} credits",
             }
         )
+        
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
         
         return new_balance
     

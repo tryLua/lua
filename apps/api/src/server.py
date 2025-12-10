@@ -11,8 +11,19 @@ from src.middleware import SecurityHeadersMiddleware
 from src.routers import health, projects, users, payments, generation, extension
 
 # Setup logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%H:%M:%S"
+)
+
+# Reduce noise from third-party libraries
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("e2b").setLevel(logging.WARNING)
+logging.getLogger("watchfiles").setLevel(logging.WARNING)
+
+logger = logging.getLogger("api")
 
 app = FastAPI(title="Lua AI Builder API", version="1.0.0")
 

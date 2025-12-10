@@ -42,6 +42,7 @@ export default function EditorWorkspace({
 
   // --- Auth ---
   const { data: session } = authClient.useSession();
+  const isPro = session?.user?.plan === "PRO";
 
   // --- View State ---
   const [mode, setMode] = useState<ViewMode>("code");
@@ -192,7 +193,14 @@ export default function EditorWorkspace({
 
       {/* --- RIGHT MAIN: Workspace --- */}
       <main className="flex flex-1 flex-col bg-neutral-950">
-        <WorkspaceHeader mode={mode} setMode={setMode} session={session} />
+        <WorkspaceHeader 
+          mode={mode} 
+          setMode={setMode} 
+          session={session} 
+          fileTree={fileTree}
+          isPro={isPro}
+          projectId={projectId}
+        />
 
         {/* Content Area */}
         <div className="flex-1 overflow-hidden relative">
@@ -213,6 +221,7 @@ export default function EditorWorkspace({
                 activeFileNode={activeFileNode}
                 activeFilePath={activeFilePath}
                 activeFileLanguage={activeFileLanguage}
+                isPro={isPro}
               />
             </div>
           ) : (
