@@ -4,6 +4,10 @@ from typing import Dict, Any
 from src.functions.extraction import process_global_scan, process_component_capture
 from src.database.client import db
 import json
+import logging
+import traceback
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -38,39 +42,39 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             
         if request.type == "GLOBAL_SCAN":
             # Process Global Design System
-            extracted_system = await process_global_scan(request.data)
+            # extracted_system = await process_global_scan(request.data)
             
-            # Generate embedding from description
-            from langchain_google_genai import GoogleGenerativeAIEmbeddings
-            from src.config.settings import Config
-            embeddings = GoogleGenerativeAIEmbeddings(
-                model="models/text-embedding-004",
-                google_api_key=Config.GEMINI_API_KEY
-            )
+            # # Generate embedding from description
+            # from langchain_google_genai import GoogleGenerativeAIEmbeddings
+            # from src.config.settings import Config
+            # embeddings = GoogleGenerativeAIEmbeddings(
+            #     model="models/text-embedding-004",
+            #     google_api_key=Config.GEMINI_API_KEY
+            # )
             
-            # Create semantic text for embedding
-            semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
-            embedding_vector = embeddings.embed_query(semantic_text)
+            # # Create semantic text for embedding
+            # semantic_text = f"{extracted_system['industry']} website with {extracted_system['mood']} vibe. {extracted_system['description']}"
+            # embedding_vector = embeddings.embed_query(semantic_text)
             
-            # Save to DB (without embedding first)
-            design_system = await db.designsystem.create(data={
-                "websiteId": website.id,
-                "tokens": json.dumps(extracted_system["tokens"]),
-                "globalRules": json.dumps(extracted_system["global_rules"]),
-                "industry": extracted_system["industry"],
-                "mood": extracted_system["mood"],
-                "description": extracted_system["description"],
-            })
+            # # Save to DB (without embedding first)
+            # design_system = await db.designsystem.create(data={
+            #     "websiteId": website.id,
+            #     "tokens": json.dumps(extracted_system["tokens"]),
+            #     "globalRules": json.dumps(extracted_system["global_rules"]),
+            #     "industry": extracted_system["industry"],
+            #     "mood": extracted_system["mood"],
+            #     "description": extracted_system["description"],
+            # })
             
-            # Update embedding using raw SQL
-            if embedding_vector:
-                await db.execute_raw(
-                    'UPDATE "design_systems" SET "embedding" = $1::vector WHERE "id" = $2',
-                    embedding_vector,
-                    design_system.id
-                )
+            # # Update embedding using raw SQL
+            # if embedding_vector:
+            #     await db.execute_raw(
+            #         'UPDATE "design_systems" SET "embedding" = $1::vector WHERE "id" = $2',
+            #         embedding_vector,
+            #         design_system.id
+            #     )
             
-            return {"status": "success", "id": design_system.id, "type": "design_system"}
+            return {"status": "success", "id": "design_system.id", "type": "design_system"}
             
         elif request.type == "COMPONENT_CAPTURE":
             # Process Component
@@ -90,6 +94,7 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             # Generate embedding from description
             from langchain_google_genai import GoogleGenerativeAIEmbeddings
             from src.config.settings import Config
+            print("right before embedding")
             embeddings = GoogleGenerativeAIEmbeddings(
                 model="models/text-embedding-004",
                 google_api_key=Config.GEMINI_API_KEY
@@ -100,6 +105,7 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             embedding_vector = embeddings.embed_query(semantic_text)
             
             # Save to DB with granular taxonomy
+            print("right before conversion")
             component = await db.component.create(data={
                 "userId": request.user_id,
                 # Granular classification
@@ -121,6 +127,7 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 
                 "description": extracted_component.get("description", "No description generated"),
             })
+            print("done converting the component")
             
             # Update embedding using raw SQL if needed
             if embedding_vector:
@@ -136,5 +143,5 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             raise HTTPException(status_code=400, detail="Invalid capture type")
 
     except Exception as e:
-        logger.error(f"❌ Error processing capture: {e}")
+        logger.error(f"❌ Error processing capture: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=str(e))

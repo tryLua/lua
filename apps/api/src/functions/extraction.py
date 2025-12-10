@@ -89,6 +89,27 @@ async def process_global_scan(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         print(f"Error extracting Design System: {e}")
         raise e
 
+async def process_component_capture(raw_html: Optional[str] = None, styles: Optional[Dict[str, Any]] = None, screenshot_base64: Optional[str] = None, formatted_spec: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Reconstructs a React component from screenshot and parsed data.
+    """
+    from langchain_core.messages import HumanMessage
+    
+    # System Instruction from User
+    system_instruction = load_prompt("component_capture_v2.xml")
+
+    if formatted_spec:
+        user_content = f"Component Specification (Text Format):\n{formatted_spec}"
+    elif raw_html and styles:
+        user_content = f"HTML Structure: {raw_html}\nComputed Styles: {json.dumps(styles)}"
+    else:
+        user_content = "Please analyze the attached screenshot and regenerate the component."
+    
+    messages = [
+        ("system", system_instruction)
+    ]
+
+    if screenshot_base64:
         # Prepare multimodal message
         messages.append(
             HumanMessage(
@@ -109,7 +130,6 @@ async def process_global_scan(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         ai_message = await llm.ainvoke(messages)
         generated_code = ai_message.content.strip()
         
-        # Cleanup potential markdown code blocks
         # Cleanup potential markdown code blocks
         if generated_code.startswith("```"):
             # This robustly handles ```, ```jsx, ```javascript, etc. by finding the first newline.

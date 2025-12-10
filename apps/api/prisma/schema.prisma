@@ -403,6 +403,7 @@ model DesignSystem {
   // Vector embedding for semantic search (Gemini uses 768 dimensions)
   embedding Unsupported("vector(768)")?
 
+
   components Component[]
   createdAt  DateTime    @default(now())
 
@@ -450,3 +451,4 @@ model Component {
   @@index([userId, createdAt]) // Recent user components
   @@map("components")
 }
+
