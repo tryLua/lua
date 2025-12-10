@@ -15,13 +15,6 @@ export function useChat({ projectId, userId, onFileCreate, onSandboxUrlChange }:
   const navigate = useNavigate();
   
   const [messages, setMessages] = useState<Message[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content: "Welcome to Lua — your assistant is ready to help you build anything.",
-      timestamp: new Date(),
-      status: "completed",
-    },
   ]);
   const [chatInput, setChatInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -29,6 +22,29 @@ export function useChat({ projectId, userId, onFileCreate, onSandboxUrlChange }:
   const [activeTasks, setActiveTasks] = useState<TodoItem[]>([]);
   
   const eventSourceRef = useRef<EventSource | null>(null);
+
+  // Helper function to show inline file activity (DRY)
+  const showFileActivity = (messageId: string, toolName: string, args: any) => {
+    if (toolName === "createOrUpdateFiles" && args.files) {
+      const fileNames = args.files.map((f: any) => f.path.split('/').pop()).join(', ');
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === messageId
+            ? { ...msg, content: msg.content + `\n✓ Created ${args.files.length} file(s): ${fileNames}` }
+            : msg,
+        ),
+      );
+    } else if (toolName === "readFiles" && args.paths) {
+      const fileNames = args.paths.map((p: string) => p.split('/').pop()).join(', ');
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === messageId
+            ? { ...msg, content: msg.content + `\n📖 Reading: ${fileNames}` }
+            : msg,
+        ),
+      );
+    }
+  };
 
   // --- Cleanup event source on unmount ---
   useEffect(() => {
@@ -141,11 +157,15 @@ export function useChat({ projectId, userId, onFileCreate, onSandboxUrlChange }:
               tool: "createOrUpdateFiles",
               files: args.files.map((f: any) => ({ path: f.path, action: "created" })),
             });
+            
+            showFileActivity(messageId, "createOrUpdateFiles", args);
           } else if (toolCall.name === "readFiles") {
             updateActivity(messageId, "tool_call", {
               tool: "readFiles",
               files: args.paths || [],
             });
+            
+            showFileActivity(messageId, "readFiles", args);
           }
         });
       }
@@ -171,6 +191,15 @@ export function useChat({ projectId, userId, onFileCreate, onSandboxUrlChange }:
               tool: "createOrUpdateFiles",
               files: args.files.map((f: any) => ({ path: f.path, action: "created" })),
             });
+            
+            showFileActivity(messageId, "createOrUpdateFiles", args);
+          } else if (functionCall.name === "readFiles") {
+            updateActivity(messageId, "tool_call", {
+              tool: "readFiles",
+              files: args.paths || [],
+            });
+            
+            showFileActivity(messageId, "readFiles", args);
           }
         } catch (e) {
           // Error parsing function arguments
@@ -217,6 +246,7 @@ export function useChat({ projectId, userId, onFileCreate, onSandboxUrlChange }:
               }
             }
 
+            // Always append text content if present
             if (textContent) {
               setMessages((prev) =>
                 prev.map((msg) =>

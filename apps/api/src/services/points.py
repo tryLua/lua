@@ -456,6 +456,9 @@ class PointsService:
         
         # Invalidate cache
         await redis_client.delete(f"user:{user_id}:billing")
+        # Also invalidate auth cache in case plan changed (though add_credits doesn't change plan directly, 
+        # it's often called alongside plan changes)
+        await redis_client.delete(f"user:{user_id}:auth")
         
         return new_balance
     

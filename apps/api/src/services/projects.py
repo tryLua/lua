@@ -156,7 +156,7 @@ class ProjectService:
                     'projectId': project_id
                 }
             },
-            order={'createdAt': 'asc'},
+            order=[{'createdAt': 'asc'}, {'role': 'desc'}],
             take=limit,
             skip=offset,
             include={
@@ -210,32 +210,75 @@ class ProjectService:
                 }
             )
 
-        # 3. Install zip if needed and zip files
+        # 3. Create archive using tar (available in Next.js sandbox)
         logger.info("Compressing project files...")
         
-        # Check if zip exists
-        check_zip = sandbox.commands.run("which zip")
-        if check_zip.exit_code != 0:
-            logger.info("Installing zip...")
-            # Try apt-get first (Debian/Ubuntu), then apk (Alpine)
-            install_res = sandbox.commands.run("apt-get update && apt-get install -y zip")
-            if install_res.exit_code != 0:
-                sandbox.commands.run("apk add zip")
-            
-        # Zip /home/user contents, excluding node_modules and .next
-        # We assume the app is in /home/user based on Dockerfile
-        zip_cmd = sandbox.commands.run(
-            "cd /home/user && zip -r /tmp/project.zip . -x 'node_modules/*' '.next/*' '.git/*'"
-        )
+        # Create a Node.js script to zip the files using tar
+        zip_script = """
+const fs = require('fs');
+const path = require('path');
+const { execSync } = require('child_process');
+
+// Use tar with options to skip permission errors and exclude special files
+try {
+    execSync('cd /home/user && tar -czf /home/user/.project.tar.gz --exclude=node_modules --exclude=.next --exclude=.git --exclude=.wh.* --exclude=.project.tar.gz --warning=no-file-changed --ignore-failed-read .', { 
+        stdio: 'pipe' 
+    });
+    console.log('Created tar.gz successfully');
+} catch (err) {
+    // Tar returns exit code 1 even for warnings, check if file was created
+    if (fs.existsSync('/home/user/.project.tar.gz')) {
+        console.log('Archive created with warnings (expected)');
+    } else {
+        console.error('Tar failed:', err.message);
+        process.exit(1);
+    }
+}
+"""
         
-        if zip_cmd.exit_code != 0:
-            logger.error(f"Failed to zip project: {zip_cmd.stderr}")
-            raise Exception("Failed to compress project files")
+        # Write the script to the sandbox (in /home/user which we have permissions for)
+        sandbox.files.write("/home/user/.create_archive.js", zip_script)
+        
+        # Run the Node.js script
+        logger.info("Running archive creation script...")
+        try:
+            result = sandbox.commands.run("node /home/user/.create_archive.js", timeout=120)
+            logger.info(f"Archive creation output: {result.stdout if hasattr(result, 'stdout') else 'success'}")
+        except Exception as archive_error:
+            # Check if file was created despite the error
+            logger.warning(f"Archive creation returned error (checking if file exists anyway): {archive_error}")
+            try:
+                # Try to check if the file exists
+                check_result = sandbox.commands.run("test -f /home/user/.project.tar.gz && echo 'exists'")
+                if 'exists' in (check_result.stdout if hasattr(check_result, 'stdout') else ''):
+                    logger.info("Archive file was created successfully despite errors")
+                else:
+                    raise Exception(f"Failed to compress project files: {archive_error}")
+            except Exception:
+                raise Exception(f"Failed to compress project files: {archive_error}")
+        
+        logger.info("Archive created successfully, reading file...")
             
-        # 4. Read zip file
-        zip_content = sandbox.files.read("/tmp/project.zip")
+        # 4. Read tar.gz file as bytes
+        try:
+            archive_content = sandbox.files.read("/home/user/.project.tar.gz", format="bytes")
+        except TypeError:
+            # Older e2b versions might not support format parameter
+            archive_content = sandbox.files.read("/home/user/.project.tar.gz")
+        except Exception as read_error:
+            logger.error(f"Failed to read archive file: {read_error}")
+            raise Exception(f"Failed to read archive file: {read_error}")
+        
+        # Convert bytearray to bytes if needed
+        if isinstance(archive_content, bytearray):
+            archive_content = bytes(archive_content)
+        
+        logger.info(f"Archive file size: {len(archive_content) if archive_content else 0} bytes")
         
         # Cleanup
-        sandbox.commands.run("rm /tmp/project.zip")
+        try:
+            sandbox.commands.run("rm /home/user/.project.tar.gz /home/user/.create_archive.js")
+        except Exception:
+            pass
         
-        return zip_content
+        return archive_content

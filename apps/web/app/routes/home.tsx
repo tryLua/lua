@@ -169,7 +169,7 @@ export default function Home() {
 
       {/* Show projects grid for authenticated users */}
       {session?.user && (
-        <div className="mx-auto max-w-5xl px-6 py-12">
+        <div className="mx-auto max-w-5xl px-6 py-12" id="your-projects">
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-lg font-medium text-neutral-200">Your Projects</h2>
             {projects.length > 6 && (

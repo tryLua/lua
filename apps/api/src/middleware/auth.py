@@ -31,41 +31,55 @@ async def verify_session(session_token: str) -> Optional[dict]:
         # But the token stored in DB is just the token part
         token_part = session_token.split(".")[0] if "." in session_token else session_token
         
-        # 1. Check Cache
-        cache_key = f"session:{token_part}"
-        cached_user = await redis_client.get(cache_key)
-        if cached_user:
-            logger.debug("✅ Session cache hit")
-            return cached_user
+        # 1. Check Session Cache (Token -> UserID)
+        # We split caching into two parts:
+        # - Session->UserID (Immutable, long TTL)
+        # - UserID->UserData (Mutable, short TTL, invalidatable)
+        session_cache_key = f"session:{token_part}"
+        user_id = await redis_client.get(session_cache_key)
+        
+        if not user_id:
+            logger.debug(f"Looking up session token: {token_part[:10]}...")
+            session = await db.session.find_first(
+                where={"token": token_part},
+                include={"user": False} # Optimization: Don't fetch user yet
+            )
+            
+            if not session:
+                logger.debug(f"No session found for token")
+                return None
+            
+            # Check if session is expired
+            from datetime import datetime, timezone
+            if session.expiresAt < datetime.now(timezone.utc):
+                logger.debug(f"Session expired")
+                return None
+            
+            user_id = session.userId
+            # Cache Token -> UserID (1 hour TTL)
+            await redis_client.set(session_cache_key, user_id, ex=3600)
 
-        logger.debug(f"Looking up session token: {token_part[:10]}...")
+        # 2. Check User Data Cache (UserID -> Plan/Details)
+        user_cache_key = f"user:{user_id}:auth"
+        cached_user_data = await redis_client.get(user_cache_key)
         
-        session = await db.session.find_first(
-            where={
-                "token": token_part,
-            },
-            include={"user": True}
-        )
-        
-        if not session:
-            logger.debug(f"No session found for token")
-            return None
-        
-        # Check if session is expired
-        from datetime import datetime, timezone
-        if session.expiresAt < datetime.now(timezone.utc):
-            logger.debug(f"Session expired")
+        if cached_user_data:
+            return cached_user_data
+
+        # DB Lookup for User Details
+        user = await db.user.find_unique(where={"id": user_id})
+        if not user:
             return None
             
         user_data = {
-            "user_id": session.userId,
-            "email": session.user.email if session.user else None,
-            "name": session.user.name if session.user else None,
-            "plan": session.user.plan if session.user else "FREE"
+            "user_id": user.id,
+            "email": user.email,
+            "name": user.name,
+            "plan": user.plan
         }
         
-        # 2. Set Cache (5 minutes TTL)
-        await redis_client.set(cache_key, user_data, ex=300)
+        # Cache User Data (5 minutes TTL)
+        await redis_client.set(user_cache_key, user_data, ex=300)
         
         return user_data
     except Exception as e:

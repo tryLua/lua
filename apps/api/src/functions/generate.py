@@ -121,27 +121,29 @@ async def generate_code(
                     conversation_id = conversation.id
                     print(f"📁 Created new conversation: {conversation_id}")
                 
-                # OPTIMIZATION: Create user and assistant messages in PARALLEL
-                _, asst_msg = await asyncio.gather(
-                    db.message.create(
-                        data={
-                            'conversationId': conversation_id,
-                            'role': 'user',
-                            'content': prompt
-                        }
-                    ),
-                    db.message.create(
-                        data={
-                            'conversationId': conversation_id,
-                            'role': 'assistant',
-                            'content': ''
-                        }
-                    ),
-                    return_exceptions=False
+                # Create user message first to ensure correct order
+                # We explicitly set timestamps to ensure strict ordering even if DB is fast
+                now = datetime.now(timezone.utc)
+                
+                await db.message.create(
+                    data={
+                        'conversationId': conversation_id,
+                        'role': 'user',
+                        'content': prompt,
+                        'createdAt': now
+                    }
+                )
+                
+                asst_msg = await db.message.create(
+                    data={
+                        'conversationId': conversation_id,
+                        'role': 'assistant',
+                        'content': '',
+                        'createdAt': now + timedelta(milliseconds=100)
+                    }
                 )
                 
                 print(f"💾 Saved User Message: {prompt[:20]}...")
-                print(f"⚡ Parallel DB operations completed in ~200ms")
                 assistant_message_id = asst_msg.id
                 
                 # Invalidate message cache
@@ -279,6 +281,20 @@ async def generate_code(
             
             # Capture content for persistence
             if event_type == "interaction_log" and data:
+                # Ensure messages are serialized to dicts for JSON compatibility
+                # This fixes the issue where AIMessage objects were being stringified by json.dumps
+                if 'model' in data and 'messages' in data['model']:
+                    serialized_msgs = []
+                    for m in data['model']['messages']:
+                        if hasattr(m, 'model_dump'):
+                            serialized_msgs.append(m.model_dump())
+                        elif hasattr(m, 'dict'):
+                            serialized_msgs.append(m.dict())
+                        else:
+                            # Handles dicts and other types
+                            serialized_msgs.append(m if isinstance(m, dict) else str(m))
+                    data['model']['messages'] = serialized_msgs
+
                 model_data = data.get('model', {})
                 messages = model_data.get('messages', [])
                 model_msg = None
@@ -456,62 +472,65 @@ async def generate_code(
                     
     except Exception as e:
         yield {"type": "error", "data": {"error": str(e)}}
-
-    # --- Persistence: Finalization ---
-    if assistant_message_id:
-        try:
-            # Estimate tokens (simple char count / 4)
-            est_tokens = len(full_content) // 4 + len(prompt) // 4
-            
-            # If no text content was captured, generate a summary from activities
-            if not full_content and assistant_message_id:
-                try:
-                    activities = await db.activity.find_many(
-                        where={'messageId': assistant_message_id}
+    
+    finally:
+        # --- Persistence: Finalization ---
+        # This runs whether the stream completes normally, is cancelled, or errors
+        if assistant_message_id:
+            try:
+                # Estimate tokens (simple char count / 4)
+                est_tokens = len(full_content) // 4 + len(prompt) // 4
+                
+                # If no text content was captured, generate a summary from activities
+                if not full_content and assistant_message_id:
+                    try:
+                        activities = await db.activity.find_many(
+                            where={'messageId': assistant_message_id}
+                        )
+                        
+                        if activities:
+                            summary_parts = []
+                            
+                            # Count todos
+                            todos = [a for a in activities if a.type == 'todo']
+                            if todos:
+                                summary_parts.append(f"Created {len(todos)} tasks")
+                            
+                            # Count file operations
+                            file_ops = [a for a in activities if a.type == 'tool_call']
+                            for op in file_ops:
+                                if isinstance(op.content, dict):
+                                    tool = op.content.get('tool', '')
+                                    files = op.content.get('files', [])
+                                    if tool == 'createOrUpdateFiles' and files:
+                                        summary_parts.append(f"Created/updated {len(files)} files")
+                                    elif tool == 'readFiles' and files:
+                                        summary_parts.append(f"Read {len(files)} files")
+                            
+                            if summary_parts:
+                                full_content = "✓ " + ", ".join(summary_parts)
+                                print(f"📝 Generated summary from activities: {full_content}")
+                    except Exception as e:
+                        print(f"⚠️ Error generating content summary: {e}")
+                
+                print(f"💾 Saving message content (length: {len(full_content)}): {full_content[:200] if full_content else '(EMPTY)'}...")
+                await db.message.update(
+                    where={'id': assistant_message_id},
+                    data={'content': full_content}
+                )
+                
+                
+                if conversation_id:
+                    await db.conversation.update(
+                        where={'id': conversation_id},
+                        data={'tokensUsed': {'increment': est_tokens}}
                     )
                     
-                    if activities:
-                        summary_parts = []
-                        
-                        # Count todos
-                        todos = [a for a in activities if a.type == 'todo']
-                        if todos:
-                            summary_parts.append(f"Created {len(todos)} tasks")
-                        
-                        # Count file operations
-                        file_ops = [a for a in activities if a.type == 'tool_call']
-                        for op in file_ops:
-                            if isinstance(op.content, dict):
-                                tool = op.content.get('tool', '')
-                                files = op.content.get('files', [])
-                                if tool == 'createOrUpdateFiles' and files:
-                                    summary_parts.append(f"Created/updated {len(files)} files")
-                                elif tool == 'readFiles' and files:
-                                    summary_parts.append(f"Read {len(files)} files")
-                        
-                        if summary_parts:
-                            full_content = "✓ " + ", ".join(summary_parts)
-                            print(f"📝 Generated summary from activities: {full_content}")
-                except Exception as e:
-                    print(f"⚠️ Error generating content summary: {e}")
-            
-            print(f"💾 Saving message content (length: {len(full_content)}): {full_content[:200] if full_content else '(EMPTY)'}...")
-            await db.message.update(
-                where={'id': assistant_message_id},
-                data={'content': full_content}
-            )
-            
-            if conversation_id:
-                await db.conversation.update(
-                    where={'id': conversation_id},
-                    data={'tokensUsed': {'increment': est_tokens}}
-                )
-                
-            if project_id:
-                await db.project.update(
-                    where={'id': project_id},
-                    data={'tokensUsed': {'increment': est_tokens}}
-                )
-                
-        except Exception as e:
-            print(f"⚠️ DB Persistence Error (Finalize): {e}")
+                if project_id:
+                    await db.project.update(
+                        where={'id': project_id},
+                        data={'tokensUsed': {'increment': est_tokens}}
+                    )
+                    
+            except Exception as e:
+                print(f"⚠️ DB Persistence Error (Finalize): {e}")

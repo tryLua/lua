@@ -41,7 +41,7 @@ export function WorkspaceHeader({ mode, setMode, session, fileTree, isPro = fals
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `project-${projectId}.zip`;
+      a.download = `project-${projectId}.tar.gz`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
@@ -93,7 +93,7 @@ export function WorkspaceHeader({ mode, setMode, session, fileTree, isPro = fals
 
       {/* Right Side Controls */}
       <div className="flex items-center gap-2">
-        {isPro && (
+        {isPro && projectId && (
           <button
             onClick={handleDownload}
             disabled={isDownloading}

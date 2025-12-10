@@ -1,5 +1,7 @@
 import { authClient } from "~/utils/auth-client";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
+import Footer from "~/components/footer";
+import Navbar from "~/components/navbar";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -16,44 +18,22 @@ export default function Login() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-black">
-      {/* Background Image with Dark Overlay */}
-      <div className="absolute inset-0">
-        <img
-          src="/hero.png"
-          alt="Background"
-          className="h-full w-full object-cover opacity-30"
-        />
-        <div className="absolute inset-0 bg-gradient-to-br from-black via-black/95 to-black/90" />
-      </div>
-
-      {/* Back Button */}
-      <button
-        onClick={() => navigate("/")}
-        className="absolute top-8 left-8 z-10 text-white/60 transition-colors hover:text-white"
-      >
-        <svg
-          className="h-6 w-6"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M10 19l-7-7m0 0l7-7m-7 7h18"
-          />
-        </svg>
-      </button>
-
-      {/* Login Card with Glassmorphism */}
-      <div className="relative z-10 w-full max-w-md px-6">
-        <div className="rounded-3xl border border-white/10 bg-black/40 p-10 shadow-2xl backdrop-blur-xl">
+<div className="flex min-h-screen flex-col bg-black text-white">
+      <Navbar />
+      <main className="flex flex-1 items-center justify-center px-6">
+        <div className="w-full max-w-sm text-center">
           {/* Logo/Title */}
-          <div className="mb-8 text-center">
-            <h1 className="font-serif text-4xl font-medium text-white">Lua</h1>
-            <p className="mt-3 text-base text-white/60">
+          <div className="mb-10 flex flex-col items-center justify-center">
+            <div className="mt-px flex items-center gap-1 border-neutral-800 px-4 py-2.5">
+              <img src="/icon.svg" className="h-11 w-11" alt="" />
+              <Link
+                to="/"
+                className="text-2xl tracking-wide text-white uppercase"
+              >
+                Lua.
+              </Link>
+            </div>
+            <p className="text-base text-neutral-300">
               Sign in to start building
             </p>
           </div>
@@ -61,7 +41,7 @@ export default function Login() {
           {/* Google Sign-In Button */}
           <button
             onClick={handleGoogleLogin}
-            className="group relative flex w-full items-center justify-center gap-3 rounded-full border border-white/20 bg-white px-6 py-4 text-base font-semibold text-black transition-all hover:border-white/30 hover:bg-white/95 hover:shadow-lg hover:shadow-white/20 focus:ring-2 focus:ring-white/30 focus:ring-offset-2 focus:ring-offset-black focus:outline-none"
+            className="group relative flex w-full cursor-pointer items-center justify-center gap-3 border border-neutral-700 bg-white px-6 py-4 text-base font-semibold text-black transition-all hover:bg-gray-100 focus:ring focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-black focus:outline-none"
           >
             <svg className="h-5 w-5" viewBox="0 0 24 24">
               <path
@@ -85,29 +65,18 @@ export default function Login() {
           </button>
 
           {/* Info Text */}
-          <p className="mt-8 text-center text-sm text-white/50">
+          <p className="mt-8 mb-8 text-center text-sm text-neutral-500">
             By continuing, you agree to our{" "}
-            <a href="#" className="text-white/70 underline hover:text-white">
+            <a href="#" className="text-neutral-400 underline hover:text-white">
               Terms
             </a>{" "}
             and{" "}
-            <a href="#" className="text-white/70 underline hover:text-white">
+            <a href="#" className="text-neutral-400 underline hover:text-white">
               Privacy Policy
             </a>
           </p>
         </div>
-
-        {/* Bottom Text */}
-        <p className="mt-6 text-center text-sm text-white/40">
-          New to Lua?{" "}
-          <button
-            onClick={() => navigate("/")}
-            className="text-white/70 underline hover:text-white"
-          >
-            Learn more
-          </button>
-        </p>
-      </div>
-    </div>
-  );
+      </main>
+      <Footer />
+    </div>  );
 }

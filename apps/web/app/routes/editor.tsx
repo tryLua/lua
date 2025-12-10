@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router";
 import { projectsApi } from "~/api/endpoints/projects";
 import type { ProjectFile } from "~/api/types";
+import { authClient } from "~/utils/auth-client";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -18,10 +19,14 @@ export default function Editor() {
   const [initialFiles, setInitialFiles] = useState<ProjectFile[]>([]);
   const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  
+  // Get session for triggering file refetch
+  const { data: session } = authClient.useSession();
 
   // Fetch existing files if projectId is present
+  // Refetch when session loads to ensure auth is ready for API calls
   useEffect(() => {
-    if (projectId) {
+    if (projectId && session) {
       const fetchFiles = async () => {
         try {
           const files = await projectsApi.getFiles(projectId);
@@ -47,7 +52,7 @@ export default function Editor() {
       };
       fetchFiles();
     }
-  }, [projectId]);
+  }, [projectId, session?.user?.id]);
 
   return (
     <EditorWorkspace

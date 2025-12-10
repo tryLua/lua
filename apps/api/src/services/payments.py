@@ -337,21 +337,24 @@ class PaymentsService:
         elif payment_type == "pro_subscription":
             # Handle Pro subscription payment
             subscription_id = data.get("subscription_id") or metadata.get("subscription_id")
-            payment_id = data.get("payment_id", subscription_id or "")
             
-            # Check if already processed by payment_id OR subscription_id
-            # This prevents duplicate processing when both payment.succeeded and subscription.active fire
+            if not subscription_id:
+                logger.warning("Pro subscription payment but no subscription_id")
+                return {"status": "error", "message": "No subscription_id"}
+            
+            # Check if this subscription has already been processed
+            # Use subscription_id as the unique key since it's stable across all webhook events
             existing_payment = await self.db.payment.find_first(
                 where={
-                    "OR": [
-                        {"dodoPaymentId": payment_id},
-                        {"dodoPaymentId": subscription_id} if subscription_id else {"dodoPaymentId": "__never_match__"}
-                    ]
+                    "metadata": {
+                        "path": ["subscription_id"],
+                        "equals": subscription_id
+                    }
                 }
             )
             if existing_payment:
-                logger.info(f"Pro subscription payment {payment_id} already processed, skipping")
-                return {"status": "already_processed", "payment_id": payment_id}
+                logger.info(f"Subscription {subscription_id} already processed, skipping duplicate webhook")
+                return {"status": "already_processed", "subscription_id": subscription_id}
             
             # Get Pro plan config from env
             plans = get_plans()
@@ -371,7 +374,7 @@ class PaymentsService:
             await self.db.payment.create(
                 data={
                     "userId": user_id,
-                    "dodoPaymentId": payment_id,
+                    "dodoPaymentId": subscription_id,  # Use subscription_id as the unique key
                     "amount": pro_plan.price_cents,
                     "currency": "USD",
                     "status": "succeeded",
@@ -392,8 +395,12 @@ class PaymentsService:
                 credits=pro_plan.credits,
                 transaction_type="SUBSCRIPTION",
                 description="Pro subscription activated",
-                payment_id=payment_id
+                payment_id=subscription_id  # Use subscription_id for consistency
             )
+            
+            # Invalidate Auth Cache so user gets Pro features immediately
+            from src.database.redis import redis_client
+            await redis_client.delete(f"user:{user_id}:auth")
             
             logger.info(f"User {user_id} upgraded to Pro with subscription {subscription_id}")
             return {
@@ -416,24 +423,27 @@ class PaymentsService:
             logger.warning("Subscription active but no user_id in metadata")
             return {"status": "error", "message": "No user_id in metadata"}
         
+        if not subscription_id:
+            logger.warning("Subscription active but no subscription_id")
+            return {"status": "error", "message": "No subscription_id"}
+        
         # Get Pro plan config from env
         plans = get_plans()
         pro_plan = plans[Plan.PRO]
-        payment_id = data.get("payment_id", subscription_id or "")
         
-        # Check if already processed by payment_id OR subscription_id
-        # This prevents duplicate processing when both payment.succeeded and subscription.active fire
+        # Check if this subscription has already been processed
+        # Use subscription_id as the unique key since it's stable across all webhook events
         existing_payment = await self.db.payment.find_first(
             where={
-                "OR": [
-                    {"dodoPaymentId": payment_id},
-                    {"dodoPaymentId": subscription_id} if subscription_id else {"dodoPaymentId": "__never_match__"}
-                ]
+                "metadata": {
+                    "path": ["subscription_id"],
+                    "equals": subscription_id
+                }
             }
         )
         if existing_payment:
-            logger.info(f"Subscription payment {payment_id} already processed, skipping")
-            return {"status": "already_processed", "payment_id": payment_id}
+            logger.info(f"Subscription {subscription_id} already processed, skipping duplicate webhook")
+            return {"status": "already_processed", "subscription_id": subscription_id}
         
         # Update user to Pro plan
         await self.db.user.update(
@@ -449,7 +459,7 @@ class PaymentsService:
         await self.db.payment.create(
             data={
                 "userId": user_id,
-                "dodoPaymentId": payment_id,
+                "dodoPaymentId": subscription_id,  # Use subscription_id as the unique key
                 "amount": pro_plan.price_cents,
                 "currency": "USD",
                 "status": "succeeded",
@@ -472,6 +482,10 @@ class PaymentsService:
             description="Pro subscription activated",
             payment_id=subscription_id
         )
+        
+        # Invalidate Auth Cache so user gets Pro features immediately
+        from src.database.redis import redis_client
+        await redis_client.delete(f"user:{user_id}:auth")
         
         logger.info(f"User {user_id} upgraded to Pro plan with subscription {subscription_id}")
         return {
@@ -509,6 +523,10 @@ class PaymentsService:
                 "freePointsResetAt": datetime.now(timezone.utc)
             }
         )
+        
+        # Invalidate Auth Cache so user loses Pro features immediately
+        from src.database.redis import redis_client
+        await redis_client.delete(f"user:{user.id}:auth")
         
         logger.info(f"User {user.id} downgraded to Free plan (subscription cancelled)")
         return {

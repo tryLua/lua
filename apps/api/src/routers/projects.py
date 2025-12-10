@@ -2,10 +2,13 @@ from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from typing import Optional
+import logging
 from src.middleware import get_current_user, verify_project_ownership
 from src.services.projects import ProjectService
 from src.database.client import db
 from src.services.jobs import job_service
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -101,17 +104,23 @@ async def get_project_active_job(
 @router.get("/{project_id}/download")
 async def download_project(
     project_id: str,
-    project: dict = Depends(verify_project_ownership)
+    project: dict = Depends(verify_project_ownership),
+    current_user: dict = Depends(get_current_user)
 ):
-    """Download project as zip (requires ownership)"""
+    """Download project as zip (requires ownership and PRO plan)"""
+    # Only PRO users can download
+    if current_user.get("plan") != "PRO":
+        raise HTTPException(status_code=403, detail="Downloading projects is a Pro feature")
+
     try:
-        zip_content = await ProjectService.download_project(project_id)
+        archive_content = await ProjectService.download_project(project_id)
         return Response(
-            content=zip_content,
-            media_type="application/zip",
+            content=archive_content,
+            media_type="application/gzip",
             headers={
-                "Content-Disposition": f"attachment; filename=project-{project_id}.zip"
+                "Content-Disposition": f"attachment; filename=project-{project_id}.tar.gz"
             }
         )
     except Exception as e:
+        logger.exception(f"Failed to download project {project_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))

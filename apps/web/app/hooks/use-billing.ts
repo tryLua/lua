@@ -66,7 +66,10 @@ export function useBilling(userId: string | undefined) {
   const buyAddon = async (addonId = "addon") => {
     if (!userId) return;
     try {
-      const { checkout_url } = await billingApi.createAddonCheckout(userId, addonId);
+      const { checkout_url } = await billingApi.createAddonCheckout({
+        user_id: userId,
+        addon_id: addonId
+      });
       if (checkout_url) {
         window.location.href = checkout_url;
       }
