@@ -15,7 +15,15 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "postgresql",
   }),
-  trustedOrigins: TRUSTED_ORIGINS,
+  trustedOrigins: [
+    ...TRUSTED_ORIGINS,
+    "https://nexus.alwinsunil.in",
+    "https://api.nexus.alwinsunil.in",
+  ],
+  crossSubDomainCookies: {
+    enabled: true,
+    domain: ".nexus.alwinsunil.in",
+  },
   socialProviders: {
     google: {
       clientId: process.env.GOOGLE_CLIENT_ID as string,

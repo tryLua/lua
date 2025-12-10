@@ -1,24 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import { billingApi } from "../utils/api";
-
-interface BillingInfo {
-  plan: string;
-  credits: number;          // Float with 2 decimal places
-  total_credits_used: number;
-  plan_price: number;
-  plan_credits: number;
-  can_buy_addon: boolean;   // Only Pro users can buy add-ons
-}
-
-interface Transaction {
-  id: string;
-  type: string;
-  amount: number;           // Float
-  balance: number;          // Float
-  description: string | null;
-  createdAt: string;
-  modelUsed: string | null;
-}
+import { billingApi } from "~/api/endpoints/billing";
+import type { BillingInfo, Transaction } from "~/api/types";
 
 interface SubscriptionStatus {
   plan: string;
@@ -38,7 +20,10 @@ export function useBilling(userId: string | undefined) {
   const [error, setError] = useState<string | null>(null);
 
   const fetchBilling = useCallback(async () => {
-    if (!userId) return;
+    if (!userId) {
+      setLoading(false);
+      return;
+    }
 
     try {
       setLoading(true);
@@ -53,6 +38,7 @@ export function useBilling(userId: string | undefined) {
       setTransactions(txData.transactions || []);
       setError(null);
     } catch (err) {
+      console.error("useBilling: Error fetching billing", err);
       setError(err instanceof Error ? err.message : "Failed to load billing");
     } finally {
       setLoading(false);
@@ -66,7 +52,7 @@ export function useBilling(userId: string | undefined) {
   const upgradeToPro = async () => {
     if (!userId) return;
     try {
-      const { checkout_url } = await billingApi.createProCheckout(userId);
+      const { checkout_url } = await billingApi.createProCheckout({ user_id: userId });
       if (checkout_url) {
         window.location.href = checkout_url;
       }

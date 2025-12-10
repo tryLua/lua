@@ -2,7 +2,8 @@ import type { Route } from "./+types/editor";
 import EditorWorkspace from "../components/editor-workspace";
 import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router";
-import { getApiUrl } from "~/utils/config";
+import { projectsApi } from "~/api/endpoints/projects";
+import type { ProjectFile } from "~/api/types";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -14,7 +15,7 @@ export function meta({}: Route.MetaArgs) {
 export default function Editor() {
   const [searchParams] = useSearchParams();
   const projectId = searchParams.get("projectId") || undefined;
-  const [initialFiles, setInitialFiles] = useState<{ path: string; content: string }[]>([]);
+  const [initialFiles, setInitialFiles] = useState<ProjectFile[]>([]);
   const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
 
@@ -23,36 +24,25 @@ export default function Editor() {
     if (projectId) {
       const fetchFiles = async () => {
         try {
-          const apiUrl = getApiUrl();
-          const response = await fetch(
-            `${apiUrl}/api/projects/${projectId}/files`,
-            {
-              credentials: "include",
-            },
-          );
-          if (response.ok) {
-            const files = await response.json();
-            setInitialFiles(files);
+          const files = await projectsApi.getFiles(projectId);
+          setInitialFiles(files);
 
-            // Start Preview automatically if there are files
-            if (files.length > 0) {
-              setIsLoadingPreview(true);
-              fetch(`${apiUrl}/api/projects/${projectId}/preview`, {
-                method: "POST",
-                credentials: "include",
-              })
-                .then((res) => res.json())
-                .then((data) => {
-                  if (data.url) {
-                    setSandboxUrl(data.url);
-                  }
-                })
-                .catch(() => {})
-                .finally(() => setIsLoadingPreview(false));
+          // Start Preview automatically if there are files
+          if (files.length > 0) {
+            setIsLoadingPreview(true);
+            try {
+              const data = await projectsApi.startPreview(projectId);
+              if (data.url) {
+                setSandboxUrl(data.url);
+              }
+            } catch (error) {
+              console.error("Failed to start preview:", error);
+            } finally {
+              setIsLoadingPreview(false);
             }
           }
         } catch (error) {
-          // Failed to load project files
+          console.error("Failed to fetch files:", error);
         }
       };
       fetchFiles();

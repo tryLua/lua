@@ -18,24 +18,19 @@ import {
 import Pricing from "../components/pricing";
 import Manifesto from "../components/manifesto";
 import ExtensionBanner from "../components/extension-banner";
+import Navbar from "../components/navbar";
 import Footer from "../components/footer";
 import { authClient } from "~/utils/auth-client";
 import HomeInput from "../components/home-input";
 import UserProfile from "../components/user-profile";
-import { getApiUrl } from "~/utils/config";
+import { projectsApi } from "~/api/endpoints/projects";
+import type { Project } from "~/api/types";
 
 export function meta({}: Route.MetaArgs) {
   return [
     { title: "Lua" },
     { name: "description", content: "Welcome to React Router!" },
   ];
-}
-
-interface Project {
-  id: string;
-  name: string;
-  description?: string;
-  updatedAt: string;
 }
 
 // Helper to format relative time
@@ -90,17 +85,10 @@ export default function Home() {
     if (!session?.user?.id) return;
     setIsLoadingProjects(true);
     try {
-      const apiUrl = getApiUrl();
-      const response = await fetch(
-        `${apiUrl}/api/projects?user_id=${session.user.id}`,
-        { credentials: "include" }
-      );
-      if (response.ok) {
-        const data = await response.json();
-        setProjects(data);
-      }
+      const data = await projectsApi.list(session.user.id);
+      setProjects(data);
     } catch (error) {
-      // Failed to fetch projects
+      console.error("Failed to fetch projects:", error);
     } finally {
       setIsLoadingProjects(false);
     }
@@ -109,24 +97,16 @@ export default function Home() {
   const createProject = async (name: string, description: string = "") => {
     if (!session?.user?.id) return null;
     try {
-      const apiUrl = getApiUrl();
-      const response = await fetch(`${apiUrl}/api/projects`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          user_id: session.user.id,
-          name,
-          description,
-        }),
+      const newProject = await projectsApi.create({
+        user_id: session.user.id,
+        name,
+        description,
       });
-      if (response.ok) {
-        return await response.json();
-      }
+      return newProject;
     } catch (error) {
-      // Failed to create project
+      console.error("Failed to create project:", error);
+      return null;
     }
-    return null;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -183,40 +163,7 @@ export default function Home() {
 
   return (
     <>
-      <nav className="sticky top-0 flex h-14 w-full items-center justify-between border-b border-neutral-800 bg-white dark:border-neutral-800 dark:bg-black">
-        <div className="mt-px flex w-72 items-center gap-1 border-r border-neutral-800 px-4 py-2.5 dark:border-neutral-800">
-          <img src="/icon.svg" className="h-9 w-9" alt="" />
-          <span className="text-lg text-black uppercase dark:text-white">
-            Lua.
-          </span>
-        </div>
-        <div className="flex h-full items-center divide-x divide-neutral-800 text-black lowercase dark:divide-neutral-800 dark:text-white">
-          <Link
-            className="flex h-full items-center justify-center px-6 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-            to="#create"
-          >
-            <span>Create</span>
-          </Link>
-          <Link
-            className="flex h-full items-center justify-center px-6 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-            to="/pricing"
-          >
-            <span>Pricing</span>
-          </Link>
-          {session?.user ? (
-            <div className="flex h-full items-center justify-center">
-              <UserProfile user={session.user} onLogout={handleLogout} />
-            </div>
-          ) : (
-            <button
-              onClick={() => navigate("/login")}
-              className="h-full cursor-pointer bg-blue-600 px-6 font-medium lowercase hover:bg-blue-700"
-            >
-              Log in
-            </button>
-          )}
-        </div>
-      </nav>
+      <Navbar />
 
       <HomeInput />
 

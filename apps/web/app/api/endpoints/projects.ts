@@ -1,0 +1,28 @@
+import { apiClient } from "../client";
+import type { Project, ProjectFile, CreateProjectRequest } from "../types";
+
+export const projectsApi = {
+  list: (userId: string) => {
+    return apiClient.get<Project[]>("/api/projects", { params: { user_id: userId } });
+  },
+
+  create: (data: CreateProjectRequest) => {
+    return apiClient.post<Project>("/api/projects", data);
+  },
+
+  getFiles: (projectId: string) => {
+    return apiClient.get<ProjectFile[]>(`/api/projects/${projectId}/files`);
+  },
+
+  startPreview: (projectId: string) => {
+    return apiClient.post<{ url: string }>(`/api/projects/${projectId}/preview`);
+  },
+
+  getMessages: (projectId: string) => {
+    return apiClient.get<any[]>(`/api/projects/${projectId}/messages`);
+  },
+  
+  getActiveJob: (projectId: string) => {
+    return apiClient.get<{ active_job: any }>(`/api/projects/${projectId}/active-job`);
+  }
+};
