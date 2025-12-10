@@ -8,6 +8,15 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.output_parsers import JsonOutputParser
 from pydantic import BaseModel, Field
+from pathlib import Path
+
+PROMPT_DIR = Path(__file__).parent / "prompts"
+
+def load_prompt(filename: str) -> str:
+    """Loads a prompt from the prompts directory."""
+    with open(PROMPT_DIR / filename, "r", encoding="utf-8") as f:
+        return f.read()
+
 
 # Initialize LLM
 llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
@@ -80,26 +89,47 @@ async def process_global_scan(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         print(f"Error extracting Design System: {e}")
         raise e
 
-async def process_component_capture(raw_html: str, styles: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Reconstructs a React component from raw HTML and computed styles.
-    """
-    parser = JsonOutputParser(pydantic_object=ComponentSchema)
-    
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", "You are an expert React Developer. Reconstruct the provided HTML/CSS into a clean, reusable React component using Tailwind CSS."),
-        ("user", "HTML Structure: {html}\nComputed Styles: {styles}\n\n{format_instructions}")
-    ])
-    
-    chain = prompt | llm | parser
+        # Prepare multimodal message
+        messages.append(
+            HumanMessage(
+                content=[
+                    {"type": "text", "text": user_content},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{screenshot_base64}"}
+                    }
+                ]
+            )
+        )
+    else:
+        messages.append(("user", user_content))
     
     try:
-        result = await chain.ainvoke({
-            "html": raw_html,
-            "styles": json.dumps(styles),
-            "format_instructions": parser.get_format_instructions()
-        })
-        return result
+        # Invoke LLM (expecting pure code string result)
+        ai_message = await llm.ainvoke(messages)
+        generated_code = ai_message.content.strip()
+        
+        # Cleanup potential markdown code blocks
+        # Cleanup potential markdown code blocks
+        if generated_code.startswith("```"):
+            # This robustly handles ```, ```jsx, ```javascript, etc. by finding the first newline.
+            generated_code = generated_code.split('\n', 1)[1] if '\n' in generated_code else ''
+        if generated_code.endswith("```"):
+            generated_code = generated_code.rsplit("```", 1)[0].rstrip()
+        
+        return {
+            "category": "FEATURE", # Default fallback
+            "layout": "CENTER",    # Default fallback
+            "variant_name": "generated_component",
+            "visual_density": "MEDIUM",
+            "has_image": False,
+            "has_video": False,
+            "has_form": False,
+            "has_background_pattern": False,
+            "react_code": generated_code.strip(),
+            "description": "Auto-generated from screenshot and JSON",
+            "props_definition": []
+        }
     except Exception as e:
         print(f"Error reconstructing Component: {e}")
         raise e

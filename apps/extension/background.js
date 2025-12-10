@@ -87,8 +87,9 @@ function handleLoginSuccess(request, sendResponse) {
             console.log("Session token found:", sessionToken.substring(0, 10) + "...");
         }
 
-        // Sanitize user data - remove ID, keep only necessary fields
+        // Sanitize user data - keep necessary fields including ID
         const userToStore = {
+            id: userData.id,
             name: userData.name,
             email: userData.email,
             image: userData.image
@@ -162,16 +163,13 @@ function handleSaveComponent(request, sender, sendResponse) {
             // API expects: { type: "COMPONENT_CAPTURE", data: { component: { html: ..., structure: { styles: ... } } }, user_id: ..., url: ... }
 
             // The blueprint from ui.js has styles at the root. We need to restructure it.
+            // The blueprint from ui.js has styles at the root. We need to restructure it.
             const blueprint = request.payload.data;
+
+            // Simplified Payload: We prioritize screenshot and formattedSpec text.
             const restructuredComponent = {
-                html: blueprint.html,
-                structure: {
-                    styles: blueprint.styles,
-                    tag: blueprint.tag,
-                    classes: blueprint.classes,
-                    children: blueprint.children
-                },
-                screenshot: blueprint.screenshot
+                screenshot: blueprint.screenshot,
+                formattedSpec: blueprint.formattedSpec
             };
 
             const apiPayload = {
@@ -269,77 +267,22 @@ function handleSaveDesignSystem(request, sender, sendResponse) {
 function handleTakeScreenshot(request, sender, sendResponse) {
     if (!sender.tab?.id) return;
 
-    const tabId = sender.tab.id;
-    const targetId = request.targetId;
-
-    // 1. Inject the html2canvas library
-    chrome.scripting.executeScript({
-        target: { tabId: tabId },
-        files: ['html2canvas.min.js'],
-    }, () => {
-        if (chrome.runtime.lastError) {
-            console.error("html2canvas injection failed:", chrome.runtime.lastError.message);
-            sendResponse({ error: "html2canvas injection failed: " + chrome.runtime.lastError.message });
-            return;
-        }
-
-        // 2. Inject and execute the function that uses html2canvas
-        chrome.scripting.executeScript({
-            target: { tabId: tabId },
-            func: takeScreenshot,
-            args: [targetId],
-        }, (injectionResults) => {
+    // Use native API to capture the visible tab
+    chrome.tabs.captureVisibleTab(
+        sender.tab.windowId,
+        { format: "png" },
+        (dataUrl) => {
             if (chrome.runtime.lastError) {
-                console.error("Screenshot script execution failed:", chrome.runtime.lastError.message);
-                sendResponse({ error: "Screenshot script execution failed: " + chrome.runtime.lastError.message });
-                return;
-            }
-
-            if (injectionResults && injectionResults[0] && injectionResults[0].result) {
-                sendResponse({ dataUrl: injectionResults[0].result });
+                console.error("Capture failed:", chrome.runtime.lastError.message);
+                sendResponse({ error: chrome.runtime.lastError.message });
             } else {
-                // Check if html2canvas itself threw an error inside the page
-                const errorResult = injectionResults[0]?.result?.error;
-                if (errorResult) {
-                    sendResponse({ error: `html2canvas error: ${errorResult}` });
-                } else {
-                    sendResponse({ error: "Failed to get screenshot data. The element might be empty or not renderable." });
-                }
+                sendResponse({ dataUrl: dataUrl });
             }
-        });
-    });
-}
+        }
+    );
 
-// This function is injected into the target page to run html2canvas.
-function takeScreenshot(targetId) {
-    const element = document.getElementById(targetId);
-    if (!element) {
-        return { error: "Target element not found." };
-    }
-
-    // This code runs in the page's context, so we can use a try/catch
-    // to handle errors from html2canvas and return them.
-    try {
-        // DIRECT CAPTURE STRATEGY
-        // We capture the element directly to preserve styles and context.
-        // The overlay and other UI elements should be hidden by the caller before this runs.
-
-        return html2canvas(element, {
-            useCORS: true,
-            backgroundColor: null,
-            scale: window.devicePixelRatio,
-            logging: false,
-            // allowTaint: false, // Default
-            // foreignObjectRendering: false // Default
-        }).then(canvas => {
-            return canvas.toDataURL("image/png");
-        }).catch(err => {
-            console.error("html2canvas error:", err);
-            throw err;
-        });
-    } catch (e) {
-        return { error: e.toString() };
-    }
+    // Asynchronous response
+    return true;
 }
 
 // Helper function to send message with retry logic
