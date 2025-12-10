@@ -55,6 +55,12 @@ enum BillingStatus {
   PARTIAL
 }
 
+// Project Visibility Enum
+enum Visibility {
+  PRIVATE // Only owner can view/edit
+  PUBLIC  // Everyone can view (read-only)
+}
+
 model User {
   id            String   @id @default(cuid())
   name          String?
@@ -189,12 +195,6 @@ model Verification {
   updatedAt  DateTime @updatedAt
 
   @@map("verification")
-}
-
-// Project Visibility Enum
-enum Visibility {
-  PRIVATE // Only owner can view/edit
-  PUBLIC  // Everyone can view (read-only)
 }
 
 // Application Models

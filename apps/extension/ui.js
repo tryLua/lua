@@ -43,19 +43,7 @@ const panelHTML = `
                 
                 <!-- Initial view for capturing a component -->
                 <div id="cc-pre-capture-view">
-                    <div class="cc-form-group">
-                        <label for="cc-folder-select">Folder</label>
-                        <select id="cc-folder-select">
-                            <option value="default">Default Folder</option>
-                        </select>
-                    </div>
-                    <div class="cc-form-group">
-                        <label for="cc-new-folder-name">New Folder</label>
-                        <div class="cc-input-group">
-                            <input type="text" id="cc-new-folder-name" placeholder="Folder name...">
-                            <button id="cc-create-folder-btn" class="cc-btn-secondary">Create</button>
-                        </div>
-                    </div>
+
                     <div class="cc-form-group">
                         <label for="cc-component-name">Component Name</label>
                         <input type="text" id="cc-component-name" placeholder="e.g., 'Primary Button'">
@@ -370,19 +358,17 @@ const panelCSS = `
         text-align: center;
         margin: 16px 0;
         max-height: 200px;
-        overflow: hidden;
+        overflow-y: auto;
+        overflow-x: hidden;
         border: 1px solid rgba(255, 255, 255, 0.1);
         border-radius: 8px;
         background: rgba(255, 255, 255, 0.02);
-        display: flex;
-        justify-content: center;
-        align-items: center;
+        display: block;
     }
     
     #cc-captured-screenshot {
-        max-width: 100%;
-        max-height: 200px;
-        object-fit: contain;
+        width: 100%;
+        height: auto;
         display: block;
     }
     
@@ -459,7 +445,9 @@ export const uiManager = {
         document.getElementById('cc-logout-btn').addEventListener('click', () => this.logout());
 
         // Dummy actions
-        document.getElementById('cc-create-folder-btn').addEventListener('click', () => this.createFolder());
+        // Dummy actions
+        // Dummy actions
+        // document.getElementById('cc-create-folder-btn').addEventListener('click', () => this.createFolder());
         document.getElementById('cc-save-btn').addEventListener('click', () => this.save());
         document.getElementById('cc-reset-btn').addEventListener('click', () => this.reset());
     },
@@ -542,78 +530,72 @@ export const uiManager = {
         }
     },
 
-    startSelection() {
+    async startSelection() {
+        if (!chrome.runtime?.id) {
+            console.error("Extension context invalidated");
+            this.showStatus("Extension updated. Please reload the page.", true);
+            return;
+        }
+
         try {
-            const componentName = document.getElementById('cc-component-name').value;
-            if (!componentName) {
-                this.showStatus("Please enter a component name.", true);
+            const componentNameInput = document.getElementById('cc-component-name');
+            const componentName = componentNameInput ? componentNameInput.value : '';
+
+            this.panel.classList.add('hidden');
+
+            // Dynamic import with error handling
+            let selectorModule;
+            try {
+                const src = chrome.runtime.getURL('selector.js');
+                selectorModule = await import(src);
+            } catch (err) {
+                console.error("Failed to load selector module:", err);
+                this.panel.classList.remove('hidden');
+                this.showStatus("Error loading selector. Please reload page.", true);
                 return;
             }
 
-            this.panel.classList.add('hidden'); // Hide panel during selection
+            selectorModule.startSelectionMode((blueprint) => {
+                this.panel.classList.remove('hidden');
 
-            import(chrome.runtime.getURL('selector.js'))
-                .then(module => {
-                    module.startSelectionMode((blueprint) => {
-                        // This is the callback function executed when capture is complete
-                        this.panel.classList.remove('hidden'); // Show panel again
+                if (!blueprint) {
+                    // Selection was cancelled or failed
+                    return;
+                }
 
-                        if (!blueprint) {
-                            // Selection was cancelled or failed
-                            return;
-                        }
+                // Blueprint is already complete with screenshot
+                this.capturedBlueprint = blueprint;
 
-                        // Blueprint is already complete with screenshot
-                        this.capturedBlueprint = blueprint;
-                        document.getElementById('cc-captured-name').textContent = `Component: "${componentName}"`;
+                // Update UI with captured name/image
+                const nameDisplay = document.getElementById('cc-captured-name');
+                const safeName = componentName || 'GeneratedComponent';
+                if (nameDisplay) nameDisplay.textContent = `Component: "${safeName}"`;
 
-                        const screenshotImg = document.getElementById('cc-captured-screenshot');
-                        if (blueprint.screenshot) {
-                            screenshotImg.src = blueprint.screenshot;
-                            screenshotImg.style.display = 'block';
-                        } else {
-                            screenshotImg.style.display = 'none';
-                        }
+                const screenshotImg = document.getElementById('cc-captured-screenshot');
+                if (blueprint.screenshot) {
+                    screenshotImg.src = blueprint.screenshot;
+                    screenshotImg.style.display = 'block';
+                } else {
+                    screenshotImg.style.display = 'none';
+                }
 
-                        document.getElementById('cc-pre-capture-view').classList.add('hidden');
-                        document.getElementById('cc-post-capture-view').classList.remove('hidden');
-                    });
-                })
-                .catch(err => {
-                    console.error("Failed to load selector module:", err);
-                    this.panel.classList.remove('hidden');
-                    this.showStatus("Error loading selector. Please reload page.", true);
-                });
+                document.getElementById('cc-pre-capture-view').classList.add('hidden');
+                document.getElementById('cc-post-capture-view').classList.remove('hidden');
+            });
+
         } catch (e) {
             console.error("Start selection exception:", e);
             this.showStatus("Error starting selection. Please reload page.", true);
+            this.panel.classList.remove('hidden');
         }
     },
 
 
 
-    createFolder() {
-        try {
-            const newFolderInput = document.getElementById('cc-new-folder-name');
-            const folderSelect = document.getElementById('cc-folder-select');
-            const newFolderName = newFolderInput.value.trim();
-            if (newFolderName) {
-                const option = document.createElement('option');
-                option.value = newFolderName.toLowerCase().replace(/\s+/g, '-');
-                option.textContent = newFolderName;
-                folderSelect.appendChild(option);
-                folderSelect.value = option.value;
-                newFolderInput.value = '';
-                this.showStatus(`Folder "${newFolderName}" created.`, false);
-            }
-        } catch (e) {
-            console.error("Create folder exception:", e);
-        }
-    },
+
 
     save() {
         try {
-            const folder = document.getElementById('cc-folder-select').value;
             const componentName = document.getElementById('cc-component-name').value || 'GeneratedComponent';
 
             if (!this.capturedBlueprint) {
@@ -623,7 +605,6 @@ export const uiManager = {
 
             // Generate code automatically
             const payload = {
-                folder: folder,
                 name: componentName,
                 data: this.capturedBlueprint,
                 timestamp: new Date().toISOString()

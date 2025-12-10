@@ -54,5 +54,7 @@ export function validateConfig(): { valid: boolean; errors: string[] } {
  * @deprecated Use getApiUrl() instead
  */
 export function getEngineUrl(): string {
+  // In production, VITE_API_URL must be set
+  // In development, return empty string to use Vite proxy
   return getApiUrl() || "http://localhost:8000";
 }
