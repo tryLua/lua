@@ -4,6 +4,7 @@ import { Loader2, Square } from "lucide-react";
 
 import { authClient } from "~/utils/auth-client";
 import { usePromptStore } from "../stores/prompt-store";
+import { billingApi } from "~/api/endpoints/billing";
 
 import { ActiveTasks } from "./editor/active-tasks";
 import { ChatBubble } from "./editor/chat-bubble";
@@ -42,7 +43,29 @@ export default function EditorWorkspace({
 
   // --- Auth ---
   const { data: session } = authClient.useSession();
-  const isPro = session?.user?.plan === "PRO";
+  
+  // --- Pro Status (fetched from API, not session) ---
+  const [isPro, setIsPro] = useState(false);
+  
+  useEffect(() => {
+    async function fetchSubscription() {
+      if (!session?.user?.id) {
+        setIsPro(false);
+        return;
+      }
+      
+      try {
+        const subscription = await billingApi.getSubscription(session.user.id);
+        const isProUser = subscription?.plan === "PRO" && subscription?.is_active;
+        setIsPro(isProUser);
+      } catch (error) {
+        console.error('[EditorWorkspace] Failed to fetch subscription:', error);
+        setIsPro(false);
+      }
+    }
+    
+    fetchSubscription();
+  }, [session?.user?.id]);
 
   // --- View State ---
   const [mode, setMode] = useState<ViewMode>("code");

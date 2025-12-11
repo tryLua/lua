@@ -13,7 +13,10 @@ export function ChatBubble({ message, onFileClick, fileTree }: ChatBubbleProps) 
   const isAssistant = message.role === "assistant";
   
   // Get file activities from this message
-  const fileActivities = message.activities?.filter(a => a.type === "tool_call" && a.content?.tool === "createOrUpdateFiles") || [];
+  const fileActivities = message.activities?.filter(a => 
+    a.type === "tool_call" && 
+    (a.content?.tool === "createOrUpdateFiles" || a.content?.tool === "readFiles")
+  ) || [];
 
   return (
     <div className={cn("flex flex-col gap-1.5", !isAssistant && "items-end")}>
@@ -63,12 +66,15 @@ export function ChatBubble({ message, onFileClick, fileTree }: ChatBubbleProps) 
           <div className={cn("mt-3 pt-2 border-t", tokens.colors.border.subtle)}>
             <div className={cn("flex items-center gap-1.5 mb-2 text-[9px] font-bold uppercase tracking-wider", tokens.colors.text.tertiary)}>
               <FileText className="h-2.5 w-2.5" />
-              Files Modified
+              File Operations
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {fileActivities.flatMap(activity => 
-                (activity.content.files || [])
-                  .filter((f: any) => f) // Allow both string and object formats
+              {fileActivities.flatMap(activity => {
+                const isRead = activity.content?.tool === "readFiles";
+                const files = isRead ? activity.content.files : (activity.content.files || []);
+                
+                return files
+                  .filter((f: any) => f)
                   .map((f: any) => {
                     // Handle both formats: string path or { path: string } object
                     const filePath = typeof f === 'string' ? f : f.path;
@@ -94,12 +100,16 @@ export function ChatBubble({ message, onFileClick, fileTree }: ChatBubbleProps) 
                           "hover:bg-neutral-800 hover:text-neutral-200"
                         )}
                       >
-                        <FilePlus className="h-3 w-3 text-green-500" />
+                        {isRead ? (
+                          <FileText className="h-3 w-3 text-blue-500" />
+                        ) : (
+                          <FilePlus className="h-3 w-3 text-green-500" />
+                        )}
                         {filePath.split("/").pop()}
                       </button>
                     );
-                  }).filter(Boolean)
-              )}
+                  }).filter(Boolean);
+              })}
             </div>
           </div>
         )}

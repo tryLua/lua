@@ -10,4 +10,7 @@ export default [
   route("api/generate", "routes/api.generate.ts"),
   route("pricing", "routes/pricing.tsx"),
   route("billing", "routes/billing.tsx"),
+  route("terms", "routes/terms.tsx"),
+  route("privacy", "routes/privacy.tsx"),
+  route("help", "routes/help.tsx"),
 ] satisfies RouteConfig;
