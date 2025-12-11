@@ -134,12 +134,13 @@ SYNTAX_ERRORS=0
 SYNTAX_ERROR_FILES=()
 
 while IFS= read -r file; do
-    if ! python -m py_compile "$file" 2>/dev/null; then
+    output=$(python -m py_compile "$file" 2>&1)
+    if [ $? -ne 0 ]; then
         SYNTAX_ERRORS=$((SYNTAX_ERRORS + 1))
         SYNTAX_ERROR_FILES+=("$file")
         print_error "Syntax error in: $file"
         # Show the actual error
-        python -m py_compile "$file" 2>&1 | head -5
+        echo "$output" | head -5
     fi
 done < <(find src -name "*.py" -type f 2>/dev/null)
 
@@ -369,8 +370,8 @@ TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 # Load .env file using Python (handles special characters better)
 if [ -f .env ]; then
     eval $(python << 'PYEOF'
-import os
 import sys
+import shlex
 
 try:
     with open('.env', 'r') as f:
@@ -389,8 +390,12 @@ try:
                     value = value[1:-1]
                 elif value.startswith("'") and value.endswith("'"):
                     value = value[1:-1]
-                # Export for bash (escape special chars)
-                print(f"export {key}='{value}'")
+                # Strip inline comments (after the value)
+                # Handle both quoted and unquoted values with inline comments
+                if '#' in value:
+                    value = value.split('#')[0].strip()
+                # Use shlex.quote for safe exporting
+                print(f"export {key}={shlex.quote(value)}")
 except Exception as e:
     print(f"# Error loading .env: {e}", file=sys.stderr)
     sys.exit(1)
@@ -432,7 +437,7 @@ print_step "Validating Prisma schema..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
 if command -v npx &> /dev/null; then
-    if npx prisma validate 2>&1 | grep -q "valid"; then
+    if npx prisma validate > /dev/null 2>&1; then
         print_success "Prisma schema is valid"
     else
         print_error "Prisma schema validation failed"
@@ -504,7 +509,7 @@ async def test_redis():
     except Exception as e:
         print(f"\033[0;33m⚠️  Redis connection failed: {e}\033[0m")
         print("\033[0;33m   (Non-critical - app will work without cache)\033[0m")
-        return True  # Non-critical
+        return False  # Return False to indicate failure
 
 result = asyncio.run(test_redis())
 sys.exit(0 if result else 1)
