@@ -1,10 +1,12 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Dict, Any
+import logging
 from src.functions.extraction import process_global_scan, process_component_capture
 from src.database.client import db
 import json
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 class ExtensionCaptureRequest(BaseModel):
