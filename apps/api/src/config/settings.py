@@ -43,7 +43,7 @@ class Config:
     # CORS - comma-separated origins
     CORS_ORIGINS: List[str] = [
         origin.strip() 
-        for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",")
+        for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:8000").split(",")
         if origin.strip()
     ]
     

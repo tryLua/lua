@@ -270,6 +270,8 @@ class DeepAgentWrapper:
         retrieval_toolset = RetrievalToolSet()
         tools.extend(retrieval_toolset.get_tools())
 
+        print("Here are the tools mugilan:", tools)
+
         print("Creating Deep Agent...")
         agent = create_deep_agent(
             model=self.llm,
@@ -332,7 +334,7 @@ class DeepAgentWrapper:
             
         return output
 
-    async def run_streaming(self, messages, sandbox=None, sandbox_url=None):
+    async def run_streaming(self, messages, sandbox=None, sandbox_url=None, user_id=None):
         """
         Run the agent and yield chunks for streaming API
         Yields tuples of (event_type, data)
@@ -341,6 +343,7 @@ class DeepAgentWrapper:
             messages: Either a string (legacy) or list of LangChain messages
             sandbox: Optional existing E2B sandbox to reuse
             sandbox_url: Optional existing sandbox URL (if sandbox provided)
+            user_id: Optional user ID for accessing user's component library
         """
         # Use provided sandbox or create new one
         is_new_sandbox = False
@@ -373,10 +376,18 @@ class DeepAgentWrapper:
         retrieval_toolset = RetrievalToolSet()
         tools.extend(retrieval_toolset.get_tools())
 
+        # Debug: Print available tools
+        print(f"📦 Available tools ({len(tools)}): {[t.name for t in tools]}")
+
+        # Build system prompt with user context
+        system_prompt = SYSTEM_PROMPT
+        if user_id:
+            system_prompt += f"\n\n🔐 USER CONTEXT:\nUser ID: {user_id}\nYou have access to this user's personal component library via the getUserLibrary tool. Use it when the user mentions 'my library', 'my saved components', or wants inspiration from their captured components."
+
         agent = create_deep_agent(
             model=self.llm,
             tools=tools,
-            system_prompt=SYSTEM_PROMPT
+            system_prompt=system_prompt
         )
         
         # Handle both string (legacy) and message list inputs
@@ -396,12 +407,13 @@ class DeepAgentWrapper:
                 config["callbacks"] = [self.langfuse_handler]
             
             # Stream agent execution asynchronously
-            async for chunk in agent.astream(
-                {"messages": message_list},
-                config=config
-            ):
+            try:
+                async for chunk in agent.astream(
+                    {"messages": message_list},
+                    config=config
+                ):
                 # Log the raw chunk for debugging
-                print(f"📦 Agent Chunk: {chunk}")
+                    print(f"📦 Agent Chunk: {chunk}")
                 
                 # Check for malformed function call errors from Gemini
                 if 'model' in chunk:
@@ -410,10 +422,15 @@ class DeepAgentWrapper:
                         if hasattr(msg, 'response_metadata') and msg.response_metadata:
                             finish_reason = msg.response_metadata.get('finish_reason', '')
                             if finish_reason == 'MALFORMED_FUNCTION_CALL':
-                                print(f"⚠️ Gemini returned MALFORMED_FUNCTION_CALL - retrying or handling gracefully")
+                                error_msg = "The AI encountered an issue with tool calling. This usually happens when the request is too complex. Please try:"
+                                error_msg += "\n1. Breaking your request into smaller steps"
+                                error_msg += "\n2. Being more specific about what you want"
+                                error_msg += "\n3. Reducing the number of components or features requested"
+                                print(f"⚠️ Gemini returned MALFORMED_FUNCTION_CALL - stopping generation")
                                 # Yield an error event so frontend knows something went wrong
-                                yield ("error", {"error": "The AI encountered an issue with tool calling. Please try rephrasing your request."})
-                                # Don't break - let the agent try to recover if possible
+                                yield ("error", {"error": error_msg, "type": "MALFORMED_FUNCTION_CALL"})
+                                # Break the loop - don't try to continue with malformed calls
+                                return
                 
                 # Try to extract token usage from chunk
                 # Gemini returns usage_metadata in responses with input_tokens and output_tokens
@@ -514,8 +531,16 @@ class DeepAgentWrapper:
                     yield ("interaction_log", {"tools": chunk.get('tools', {})})
                 # Skip internal LangGraph chunks like PatchToolCallsMiddleware
                 
+            except GeneratorExit:
+                # Generator is being closed - this is normal cleanup
+                print("🔚 Agent stream closed (GeneratorExit)")
+                # Don't yield anything, just clean up
+                pass
+                
         except Exception as e:
             print(f"❌ Agent Error: {e}")
+            import traceback
+            traceback.print_exc()
             yield ("error", {"error": str(e)})
         finally:
             # Yield final token usage

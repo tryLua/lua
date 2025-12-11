@@ -1,11 +1,21 @@
 import { useState, useRef, useEffect } from "react";
-import { Paperclip, ArrowUp, Mic, Globe } from "lucide-react";
+import { Paperclip, ArrowUp, Mic, Globe, X } from "lucide-react";
 import { useNavigate } from "react-router";
+import { authClient } from "../utils/auth-client";
+import { componentsApi } from "../api/endpoints/components";
+import { LibraryPopover } from "./library-popover";
+import type { Component } from "../api/types";
 
 export default function HomeInput() {
   const [prompt, setPrompt] = useState("");
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [libraryComponents, setLibraryComponents] = useState<Component[]>([]);
+  const [selectedComponents, setSelectedComponents] = useState<Component[]>([]);
+  const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const libraryButtonRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
+  const { data: session } = authClient.useSession();
 
   // Auto-resize textarea
   useEffect(() => {
@@ -15,16 +25,93 @@ export default function HomeInput() {
     }
   }, [prompt]);
 
-  const handleSend = () => {
-    if (prompt.trim()) {
-      navigate(`/editor?prompt=${encodeURIComponent(prompt)}`);
-    }
-  };
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
+    }
+  };
+
+  const getCategoryBadgeColor = (category: string) => {
+    const colors: Record<string, string> = {
+      HERO: "bg-purple-500/20 text-purple-300 border-purple-500/30",
+      FEATURE: "bg-blue-500/20 text-blue-300 border-blue-500/30",
+      CTA: "bg-green-500/20 text-green-300 border-green-500/30",
+      NAV: "bg-pink-500/20 text-pink-300 border-pink-500/30",
+    };
+    return colors[category] || "bg-neutral-500/20 text-neutral-300 border-neutral-500/30";
+  };
+
+  const handleLibraryClick = async () => {
+    if (!session?.user?.id) {
+      console.log("❌ No user session found. Please log in.");
+      return;
+    }
+
+    if (showLibrary) {
+      setShowLibrary(false);
+      return;
+    }
+
+    setIsLoadingLibrary(true);
+    try {
+      console.log("📚 Fetching library components for user:", session.user.id);
+      const response = await componentsApi.getUserComponents(session.user.id, {
+        limit: 20,
+      });
+      setLibraryComponents(response.components);
+      setShowLibrary(true);
+      console.log("✅ Library components:", response);
+      console.log(`Found ${response.total} components in library`);
+      response.components.forEach((comp, idx) => {
+        console.log(`  ${idx + 1}. ${comp.category} - ${comp.variantName} (${comp.style}, ${comp.theme})`);
+      });
+    } catch (error) {
+      console.error("❌ Failed to fetch library components:", error);
+    } finally {
+      setIsLoadingLibrary(false);
+    }
+  };
+
+  const handleSelectComponent = (component: Component) => {
+    // Add component to selected list (avoid duplicates)
+    if (!selectedComponents.find(c => c.id === component.id)) {
+      setSelectedComponents([...selectedComponents, component]);
+    }
+  };
+
+  const handleSelectAll = () => {
+    setSelectedComponents(libraryComponents);
+    setShowLibrary(false);
+  };
+
+  const removeComponent = (componentId: string) => {
+    setSelectedComponents(selectedComponents.filter(c => c.id !== componentId));
+  };
+
+  const handleSend = () => {
+    if (!prompt.trim() && selectedComponents.length === 0) return;
+
+    // Build the final prompt with selected components
+    let finalPrompt = prompt;
+    
+    if (selectedComponents.length > 0) {
+      const componentContext = selectedComponents.map(c => ({
+        id: c.id,
+        category: c.category,
+        style: c.style,
+        theme: c.theme,
+        variantName: c.variantName,
+        reactCode: c.reactCode,
+        description: c.description
+      }));
+      
+      // Pass components via navigation state to avoid URL encoding issues
+      navigate(`/editor?prompt=${encodeURIComponent(finalPrompt)}`, {
+        state: { selectedComponents: componentContext }
+      });
+    } else {
+      navigate(`/editor?prompt=${encodeURIComponent(finalPrompt)}`);
     }
   };
 
@@ -47,6 +134,26 @@ export default function HomeInput() {
 
         {/* Input Container - Sharp corners, industrial look */}
         <div className="group relative flex w-full flex-col gap-2 border border-neutral-800 bg-neutral-900/50 p-3 shadow-2xl transition-all duration-200 focus-within:border-blue-600/50 hover:border-neutral-700">
+          {/* Selected Components Tags */}
+          {selectedComponents.length > 0 && (
+            <div className="flex flex-wrap gap-2 pb-2 border-b border-neutral-800">
+              {selectedComponents.map((component) => (
+                <div
+                  key={component.id}
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs border ${getCategoryBadgeColor(component.category)}`}
+                >
+                  <span>@{component.variantName.replace(/_/g, "-")}</span>
+                  <button
+                    onClick={() => removeComponent(component.id)}
+                    className="hover:text-white transition-colors"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          
           {/* Textarea Area */}
           <div className="relative flex flex-1 items-center">
             <textarea
@@ -65,11 +172,16 @@ export default function HomeInput() {
             {/* Left Actions */}
             <div className="flex items-center gap-2">
               <button
+                ref={libraryButtonRef}
                 type="button"
-                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
+                onClick={handleLibraryClick}
+                disabled={isLoadingLibrary}
+                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Globe className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Library</span>
+                <span className="hidden sm:inline">
+                  {isLoadingLibrary ? "Loading..." : "Library"}
+                </span>
               </button>
             </div>
 
@@ -87,6 +199,16 @@ export default function HomeInput() {
           </div>
         </div>
       </div>
+
+      {/* Library Popover */}
+      <LibraryPopover
+        isOpen={showLibrary}
+        onClose={() => setShowLibrary(false)}
+        components={libraryComponents}
+        onSelectComponent={handleSelectComponent}
+        onSelectAll={handleSelectAll}
+        anchorRef={libraryButtonRef}
+      />
     </section>
   );
 }

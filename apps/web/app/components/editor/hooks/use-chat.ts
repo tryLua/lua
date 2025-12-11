@@ -325,7 +325,7 @@ export function useChat({ projectId, userId, onFileCreate, onSandboxUrlChange }:
     };
   };
 
-  const handleSend = async (textOverride?: string) => {
+  const handleSend = async (textOverride?: string, selectedComponents?: any[]) => {
     const textToSend = textOverride || chatInput;
     if (!textToSend.trim() || isLoading) return;
 
@@ -376,7 +376,8 @@ export function useChat({ projectId, userId, onFileCreate, onSandboxUrlChange }:
       const job = await jobsApi.create({
         prompt: textToSend,
         project_id: projectIdToUse!,
-        conversation_history: conversationHistory
+        conversation_history: conversationHistory,
+        selected_components: selectedComponents
       });
 
       setCurrentJobId(job.job_id);

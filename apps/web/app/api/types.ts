@@ -50,6 +50,7 @@ export interface CreateJobRequest {
   prompt: string;
   project_id: string;
   conversation_history?: { role: string; content: string }[];
+  selected_components?: Component[];
 }
 
 export interface Job {
@@ -57,4 +58,31 @@ export interface Job {
   status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
   created_at: string;
   current_step?: string;
+}
+
+export interface Component {
+  id: string;
+  category: "HERO" | "FEATURE" | "CTA" | "SOCIAL_PROOF" | "NAV" | "FOOTER" | "PRICING" | "FAQ";
+  layout: "CENTER" | "SPLIT_LEFT" | "SPLIT_RIGHT" | "GRID_2" | "GRID_3" | "GRID_4" | "BENTO" | "LIST" | "MASONRY";
+  style: "MINIMAL" | "CORPORATE" | "NEOBRUTALISM" | "GLASSMORPHIC" | "WEB3_FUTURISTIC" | "CLASSIC";
+  theme: "LIGHT" | "DARK";
+  variantName: string;
+  visualDensity: "LOW" | "MEDIUM" | "HIGH";
+  hasImage: boolean;
+  hasVideo: boolean;
+  hasForm: boolean;
+  hasBackgroundPattern: boolean;
+  reactCode: string;
+  description?: string;
+  tags: string[];
+  savedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ComponentsResponse {
+  components: Component[];
+  total: number;
+  limit: number;
+  offset: number;
 }

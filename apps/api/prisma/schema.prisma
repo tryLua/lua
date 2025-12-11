@@ -94,7 +94,7 @@ model User {
 
   // Relations
   projects          Project[]
-  components        Component[] // Extension: User's captured components
+  components        UserComponent[] // Many-to-many: User's captured/saved components
   pointTransactions PointTransaction[] // All credit movements
   payments          Payment[] // Payment history
   jobs              Job[] // Generation jobs
@@ -295,6 +295,7 @@ model Job {
   // Input
   prompt              String    @db.Text
   conversationHistory Json?     // Previous messages array: [{ role: "user"|"assistant", content: string }, ...]
+  selectedComponents  Json?     // User's selected library components for inspiration
 
   // Progress tracking
   progress    Int     @default(0) // 0-100 percentage (validated: 0 <= progress <= 100)
@@ -375,6 +376,25 @@ enum VisualDensity {
   HIGH
 }
 
+enum ComponentTheme {
+  LIGHT
+  DARK
+}
+
+enum ComponentStyle {
+  // 1. The Standard (60% of cases)
+  MINIMAL       // Linear, Vercel, clean lines, lots of whitespace
+  CORPORATE     // Salesforce, Microsoft, Bootstrap, trustworthy, structured
+
+  // 2. The Trendy (20% of cases)
+  NEOBRUTALISM  // Gumroad, Figma, bold borders, high contrast, popping colors
+  GLASSMORPHIC  // Apple Vision Pro, blurred backgrounds, translucent cards
+  WEB3_FUTURISTIC // AI, Crypto, dark gradients, glows, technical fonts
+
+  // 3. The Classic (Remaining major bucket)
+  CLASSIC       // Serif fonts, editorial feel, traditional print layout
+}
+
 model Website {
   id            String         @id @default(cuid())
   domain        String         @unique
@@ -416,12 +436,14 @@ model Component {
   designSystemId String?
   designSystem   DesignSystem? @relation(fields: [designSystemId], references: [id], onDelete: SetNull) // Component survives if DesignSystem is deleted
 
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Many-to-many relationship with Users through UserComponent join table
+  users UserComponent[] // Users who have saved/captured this component
 
   // Granular Classification
   category      ComponentCategory
   layout        ComponentLayout
+  style  ComponentStyle  // The 80/20 Pareto List
+  theme  ComponentTheme  // LIGHT or DARK
   variantName   String // e.g., "hero_saas_dashboard_mockup"
   visualDensity VisualDensity     @default(MEDIUM)
 
@@ -438,6 +460,7 @@ model Component {
 
   // Semantic description for embedding
   description String? @db.Text
+  tags           String[]
 
   embedding Unsupported("vector(768)")? // Gemini embeddings (768-dimensional vector)
 
@@ -445,8 +468,24 @@ model Component {
   updatedAt DateTime @updatedAt // Track component modifications
 
   // Comprehensive indexes for component search and filtering
-  @@index([userId, category]) // User's components by category
   @@index([designSystemId, layout]) // Design system components by layout
-  @@index([userId, createdAt]) // Recent user components
+  @@index([createdAt]) // Recent components
   @@map("components")
+}
+
+// Join table for many-to-many relationship between User and Component
+model UserComponent {
+  id          String   @id @default(cuid())
+  userId      String
+  componentId String
+  savedAt     DateTime @default(now()) // When user captured/saved this component
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  component Component @relation(fields: [componentId], references: [id], onDelete: Cascade)
+
+  // Prevent duplicate saves
+  @@unique([userId, componentId])
+  @@index([userId, savedAt]) // User's components sorted by when they saved them
+  @@index([componentId]) // All users who saved a specific component
+  @@map("user_components")
 }

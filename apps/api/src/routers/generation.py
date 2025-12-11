@@ -30,6 +30,7 @@ class CreateJobRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     project_id: str
     conversation_history: Optional[List[Dict[str, Any]]] = None
+    selected_components: Optional[List[Dict[str, Any]]] = None
 
 @router.post("/api/generate")
 async def generate(
@@ -117,6 +118,7 @@ async def generate(
                     user_id=user_id,
                     conversation_history=request.conversation_history,
                     model_id=model_config.id,
+                    selected_components=request.selected_components,
                 ):
                     ai_was_called = True
                     
@@ -266,7 +268,8 @@ async def create_job(
             user_id=user_id,
             project_id=request.project_id,
             prompt=request.prompt,
-            conversation_history=request.conversation_history
+            conversation_history=request.conversation_history,
+            selected_components=request.selected_components
         )
         
         # Start job execution in background

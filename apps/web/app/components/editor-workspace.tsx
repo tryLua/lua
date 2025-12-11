@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useSearchParams, useLocation } from "react-router";
 import { Loader2, Square } from "lucide-react";
 
 import { authClient } from "~/utils/auth-client";
@@ -39,6 +39,7 @@ export default function EditorWorkspace({
 }: EditorWorkspaceProps) {
   // --- Navigation & Search Params ---
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const { prompt, setPrompt } = usePromptStore();
 
   // --- Auth ---
@@ -136,14 +137,17 @@ export default function EditorWorkspace({
   // --- Auto-start if prompt exists ---
   useEffect(() => {
     const urlPrompt = searchParams.get("prompt");
+    const componentsFromState = (location.state as any)?.selectedComponents;
     const promptToUse = urlPrompt || prompt;
     
     if (promptToUse && !hasStartedRef.current && session?.user?.id) {
       hasStartedRef.current = true;
-      handleSend(promptToUse);
+      
+      // Pass components from navigation state
+      handleSend(promptToUse, componentsFromState || null);
       if (prompt) setPrompt("");
     }
-  }, [prompt, searchParams, session, setPrompt, handleSend]);
+  }, [prompt, searchParams, location.state, session, setPrompt, handleSend]);
 
   // --- Render ---
   return (

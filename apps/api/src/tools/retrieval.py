@@ -24,6 +24,10 @@ class SearchComponentInput(BaseModel):
     has_form: Optional[bool] = Field(default=None, description="Filter components with forms")
     limit: int = Field(default=3, description="Number of results to return.")
 
+class GetUserLibraryInput(BaseModel):
+    user_id: str = Field(description="The user's ID to fetch library components from.")
+    limit: int = Field(default=10, description="Number of components to return.")
+
 # --- Tool Functions ---
 
 async def search_design_systems(query: str, limit: int = 3) -> str:
@@ -32,14 +36,17 @@ async def search_design_systems(query: str, limit: int = 3) -> str:
     """
     try:
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
+        from google.ai.generativelanguage_v1beta import types
         
         # Debug: Print API key status
         api_key = Config.GEMINI_API_KEY
         print(f"🔑 Using API key: {api_key[:20] if api_key else 'MISSING'}...")
         
+        # Use text-embedding-004 which outputs 768 dimensions (matches DB)
         embeddings = GoogleGenerativeAIEmbeddings(
             model="models/gemini-embedding-001",
-            google_api_key=api_key
+            google_api_key=api_key,
+            config=types.EmbedContentConfig(output_dimensionality=768)
         )
         
         # Generate embedding for the query
@@ -101,13 +108,16 @@ async def search_components(
     """
     try:
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
+        from google.ai.generativelanguage_v1beta import types
         
         # Debug: Print API key status
         api_key = Config.GEMINI_API_KEY
         print(f"🔑 [searchComponents] Using API key: {api_key[:20] if api_key else 'MISSING'}...")
         
+        # Use text-embedding-004 which outputs 768 dimensions (matches DB)
         embeddings = GoogleGenerativeAIEmbeddings(
             model="models/gemini-embedding-001",
+            config=types.EmbedContentConfig(output_dimensionality=768),
             google_api_key=api_key
         )
         
@@ -209,6 +219,56 @@ async def search_components(
     except Exception as e:
         return f"Error searching components: {str(e)}"
 
+async def get_user_library(user_id: str, limit: int = 10) -> str:
+    """
+    Fetch components from a user's personal library (saved components).
+    Use this when the user mentions "my library", "my saved components", or wants
+    to use components they've captured before.
+    """
+    try:
+        print(f"📚 Fetching library for user: {user_id}")
+        
+        # Query user's saved components with full component details
+        user_components = await db.usercomponent.find_many(
+            where={"userId": user_id},
+            include={"component": True},
+            order={"savedAt": "desc"},
+            take=limit
+        )
+        
+        if not user_components:
+            return f"User has no saved components in their library. Suggest using searchComponents to find components from the global database instead."
+        
+        formatted_results = []
+        for uc in user_components:
+            comp = uc.component
+            if comp:
+                # Include FULL react code for replication
+                formatted_results.append({
+                    "category": comp.category,
+                    "layout": comp.layout,
+                    "style": comp.style,
+                    "theme": comp.theme,
+                    "variant_name": comp.variantName,
+                    "visual_density": comp.visualDensity,
+                    "description": comp.description,
+                    "tags": comp.tags,
+                    "has_image": comp.hasImage,
+                    "has_video": comp.hasVideo,
+                    "has_form": comp.hasForm,
+                    "react_code": comp.reactCode,  # Full code for AI to replicate
+                    "saved_at": uc.savedAt.isoformat() if uc.savedAt else None
+                })
+        
+        print(f"✅ Returning {len(formatted_results)} components from user's library")
+        return json.dumps(formatted_results, indent=2)
+        
+    except Exception as e:
+        print(f"❌ Error in get_user_library: {e}")
+        import traceback
+        traceback.print_exc()
+        return f"Error fetching user library: {str(e)}"
+
 # --- Tool Set Class ---
 
 class RetrievalToolSet:
@@ -223,7 +283,13 @@ class RetrievalToolSet:
             StructuredTool.from_function(
                 coroutine=search_components,
                 name="searchComponents",
-                description="Search for specific React components (hero, nav, cards) from the database.",
+                description="Search for specific React components (hero, nav, cards) from the global database.",
                 args_schema=SearchComponentInput
+            ),
+            StructuredTool.from_function(
+                coroutine=get_user_library,
+                name="getUserLibrary",
+                description="Fetch components from the user's personal library with FULL React code. Use this when the user mentions 'my library', 'my saved components', or wants to replicate components they captured. The returned components include complete code that can be adapted and integrated.",
+                args_schema=GetUserLibraryInput
             )
         ]

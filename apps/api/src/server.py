@@ -8,7 +8,7 @@ import os
 import logging
 from src.database.client import connect_db, disconnect_db
 from src.middleware import SecurityHeadersMiddleware
-from src.routers import health, projects, users, payments, generation, extension
+from src.routers import health, projects, users, payments, generation, extension, components
 
 # Setup logging
 logging.basicConfig(
@@ -30,7 +30,7 @@ app = FastAPI(title="Lua AI Builder API", version="1.0.0")
 # CORS middleware - use environment variable for allowed origins
 ALLOWED_ORIGINS = os.environ.get(
     "CORS_ORIGINS", 
-    "http://localhost:5173,http://localhost:3000"
+    "http://localhost:5173,http://localhost:8000"
 ).split(",")
 
 # Security headers middleware (add first)
@@ -60,6 +60,7 @@ app.include_router(users.router)
 app.include_router(payments.router)
 app.include_router(generation.router)
 app.include_router(extension.router)
+app.include_router(components.router)
 
 def start_server(host: str = "0.0.0.0", port: int = 8000):
     """Start the FastAPI server"""

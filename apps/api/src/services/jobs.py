@@ -47,7 +47,8 @@ class JobService:
         user_id: str,
         project_id: str,
         prompt: str,
-        conversation_history: Optional[List[Dict[str, Any]]] = None
+        conversation_history: Optional[List[Dict[str, Any]]] = None,
+        selected_components: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
         """
         Create a new job and return job info.
@@ -60,6 +61,7 @@ class JobService:
             project_id: Project to run job for
             prompt: User's prompt
             conversation_history: Optional previous messages
+            selected_components: Optional user's selected library components
             
         Returns:
             Job info dict with job_id
@@ -122,6 +124,10 @@ class JobService:
         # Only add conversationHistory if it has data
         if conversation_history:
             job_data["conversationHistory"] = Json(conversation_history)
+        
+        # Only add selectedComponents if it has data
+        if selected_components:
+            job_data["selectedComponents"] = Json(selected_components)
         
         job = await self.db.job.create(data=job_data)
         
@@ -225,7 +231,8 @@ class JobService:
                 project_id=job.projectId,
                 user_id=job.userId,
                 conversation_history=job.conversationHistory,
-                model_id=model_config.id
+                model_id=model_config.id,
+                selected_components=job.selectedComponents
             ):
                 # Check if job was cancelled (fetch full job, Prisma Python doesn't support select)
                 cancelled_job = await self.db.job.find_unique(

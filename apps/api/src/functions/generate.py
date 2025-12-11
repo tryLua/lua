@@ -16,6 +16,7 @@ async def generate_code(
     user_id: Optional[str] = None,
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,  # NEW: Model to use based on user's plan
+    selected_components: Optional[List[Dict[str, Any]]] = None,  # NEW: User's selected library components
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Generates code using the DeepAgent, handles persistence, and yields events.
@@ -25,6 +26,7 @@ async def generate_code(
         project_id: Optional project ID to associate with.
         user_id: Optional user ID (not fully used yet but good for future).
         conversation_history: Optional history (not fully used yet).
+        selected_components: Optional list of user's selected library components.
         
     Yields:
         Dict: Event data {"type": str, "data": Any}
@@ -104,9 +106,23 @@ async def generate_code(
                 )
                 
                 if project_files:
+                    # Limit files context to prevent MALFORMED_FUNCTION_CALL
+                    # Only include recent files or most important ones
+                    MAX_FILES_IN_CONTEXT = 10
+                    limited_files = project_files[:MAX_FILES_IN_CONTEXT]
+                    
                     existing_files_context = "Here are the existing files in the project:\n\n"
-                    for f in project_files:
-                        existing_files_context += f"--- {f.path} ---\n{f.content}\n\n"
+                    for f in limited_files:
+                        # Also limit file content length
+                        content = f.content
+                        if len(content) > 2000:  # Limit to 2000 chars per file
+                            content = content[:2000] + "\n... (truncated)"
+                        existing_files_context += f"--- {f.path} ---\n{content}\n\n"
+                    
+                    if len(project_files) > MAX_FILES_IN_CONTEXT:
+                        existing_files_context += f"\n(... and {len(project_files) - MAX_FILES_IN_CONTEXT} more files not shown)\n\n"
+                    
+                    print(f"📁 Loaded {len(limited_files)} of {len(project_files)} project files")
                     pass 
 
                 if existing_conversation:
@@ -159,10 +175,21 @@ async def generate_code(
     # Build message list with conversation history
     messages_list = []
     
+    # IMPORTANT: Limit conversation history to prevent MALFORMED_FUNCTION_CALL
+    # Gemini has token limits, and large history can cause tool calling errors
+    MAX_HISTORY_MESSAGES = 10  # Keep last 10 messages (5 exchanges)
+    
     # Add conversation history if provided, or load from DB as fallback
     if conversation_history and len(conversation_history) > 0:
-        print(f"📜 Loading {len(conversation_history)} previous messages from frontend")
-        for msg in conversation_history:
+        # Limit history to recent messages
+        limited_history = conversation_history[-MAX_HISTORY_MESSAGES:] if len(conversation_history) > MAX_HISTORY_MESSAGES else conversation_history
+        
+        if len(conversation_history) > MAX_HISTORY_MESSAGES:
+            print(f"📜 Limited history from {len(conversation_history)} to {len(limited_history)} messages to prevent context overflow")
+        else:
+            print(f"📜 Loading {len(limited_history)} previous messages from frontend")
+        
+        for msg in limited_history:
             if msg.get('role') == 'user':
                 messages_list.append(HumanMessage(content=msg.get('content', '')))
             elif msg.get('role') == 'assistant':
@@ -179,10 +206,11 @@ async def generate_code(
                         'projectId': project_id
                     }
                 },
-                order={'createdAt': 'asc'}
+                order={'createdAt': 'asc'},
+                take=MAX_HISTORY_MESSAGES  # Limit query results
             )
             if db_messages:
-                print(f"📜 Loading {len(db_messages)} previous messages from database")
+                print(f"📜 Loading {len(db_messages)} previous messages from database (limited to {MAX_HISTORY_MESSAGES})")
                 for m in db_messages:
                     if m.role == 'user':
                         messages_list.append(HumanMessage(content=m.content))
@@ -191,10 +219,146 @@ async def generate_code(
         except Exception as e:
             print(f"⚠️ Error loading history from DB: {e}")
     
-    # Build the current prompt with file context
+    # Build the current prompt with file context and selected components
     final_prompt = prompt
+    
+    # Add selected components context if provided - SMART CODE INJECTION
+    # Extract key patterns without overwhelming the context
+    if selected_components:
+        # Limit to max 3 components to avoid context overflow
+        limited_components = selected_components[:3]
+        component_context = "\n\n=== REFERENCE COMPONENTS FROM YOUR LIBRARY ===\n"
+        
+        for i, comp in enumerate(limited_components, 1):
+            category = comp.get('category', 'Component')
+            variant_name = comp.get('variantName', comp.get('variant_name', 'Unknown'))
+            description = comp.get('description', 'No description')
+            layout = comp.get('layout', 'Unknown')
+            visual_density = comp.get('visualDensity', comp.get('visual_density', 'MEDIUM'))
+            style = comp.get('style', '')
+            theme = comp.get('theme', '')
+            react_code = comp.get('reactCode', comp.get('react_code', ''))
+            
+            component_context += f"\n{i}. {category}: {variant_name}\n"
+            component_context += f"   • Layout: {layout}\n"
+            component_context += f"   • Style: {style} / {theme} theme / {visual_density} density\n"
+            component_context += f"   • Design: {description}\n"
+            
+            # Extract ONLY key patterns from code (no full implementation)
+            if react_code:
+                # Extract key structural patterns
+                patterns = []
+                if 'useState' in react_code:
+                    patterns.append("interactive state management")
+                if 'grid' in react_code.lower() or 'grid-cols' in react_code:
+                    patterns.append("responsive grid layout")
+                if 'flex' in react_code.lower():
+                    patterns.append("flexbox layouts")
+                if 'rounded' in react_code or 'border-radius' in react_code:
+                    patterns.append("rounded corners")
+                if 'shadow' in react_code or 'drop-shadow' in react_code:
+                    patterns.append("shadow effects")
+                if 'gradient' in react_code:
+                    patterns.append("gradient backgrounds")
+                if 'animate' in react_code or 'transition' in react_code:
+                    patterns.append("animations/transitions")
+                if 'hover:' in react_code:
+                    patterns.append("hover interactions")
+                if 'lucide-react' in react_code:
+                    patterns.append("lucide icons")
+                
+                if patterns:
+                    component_context += f"   • Key patterns: {', '.join(patterns)}\n"
+                
+                # Get color palette (extract Tailwind color classes)
+                import re
+                colors = set()
+                color_matches = re.findall(r'(bg|text|border)-(\w+)-(\d+)', react_code)
+                for match in color_matches[:5]:  # Limit to 5 colors
+                    colors.add(f"{match[1]}-{match[2]}")
+                if colors:
+                    component_context += f"   • Colors: {', '.join(sorted(colors))}\n"
+
+        component_context += f"   • Code Snippet: {react_code}\n"
+        
+        if len(selected_components) > 3:
+            component_context += f"\n(... and {len(selected_components) - 3} more components not shown)\n"
+        
+        component_context += "\n=== END REFERENCE COMPONENTS ===\n\n"
+        component_context += "Instructions: Create a similar component using these design patterns. "
+        component_context += "Match the layout style, color scheme, and visual density. "
+        component_context += "Use searchComponents tool if you need to see actual code examples.\n\n"
+        
+        final_prompt = component_context + "User Request: " + prompt
+        print(f"📚 Injected {len(limited_components)} component patterns (smart extraction)")
+    else:
+        # SMART FALLBACK: If no components selected, use semantic search
+        # Extract component types from prompt (hero, nav, footer, feature, etc.)
+        print("🔍 No components selected - initiating smart semantic search fallback")
+        
+        # Parse prompt to detect component types
+        prompt_lower = prompt.lower()
+        detected_components = []
+        
+        # Component type keywords mapping
+        component_keywords = {
+            "HERO": ["hero", "landing", "header section", "main banner"],
+            "NAV": ["navigation", "navbar", "nav bar", "menu", "header"],
+            "FEATURE": ["feature", "benefits", "services", "capabilities"],
+            "CTA": ["cta", "call to action", "sign up", "get started"],
+            "FOOTER": ["footer", "bottom"],
+            "PRICING": ["pricing", "plans", "subscription"],
+            "FAQ": ["faq", "questions", "q&a"],
+            "SOCIAL_PROOF": ["testimonial", "review", "social proof", "customer"]
+        }
+        
+        # Detect which component types are mentioned
+        for category, keywords in component_keywords.items():
+            if any(kw in prompt_lower for kw in keywords):
+                detected_components.append(category)
+        
+        # If components detected, fetch from database using semantic search
+        if detected_components:
+            try:
+                from src.tools.retrieval import search_components
+                
+                print(f"🎯 Detected component types: {detected_components}")
+                fallback_context = "\n\n=== AUTO-FETCHED COMPONENTS (FROM SEMANTIC SEARCH) ===\n"
+                
+                # Limit to first 3 component types to avoid context overflow
+                for category in detected_components[:3]:
+                    # Use semantic search with category filter
+                    print(f"🔎 Searching for {category} components...")
+                    results_json = await search_components(
+                        query=prompt,  # Use full prompt for semantic matching
+                        category=category,
+                        limit=1  # Get only top 1 match per category to reduce context
+                    )
+                    
+                    # Parse results
+                    try:
+                        import json
+                        results = json.loads(results_json)
+                        if isinstance(results, list) and results:
+                            for comp in results:
+                                fallback_context += f"\n{comp.get('category')} - {comp.get('variant_name')}\n"
+                                fallback_context += f"Layout: {comp.get('layout')}, Density: {comp.get('visual_density')}\n"
+                                fallback_context += f"React Code Snippet: {comp.get('react_code')}\n"
+                                # DON'T include react_code to avoid MALFORMED_FUNCTION_CALL
+                                # The agent will search for components itself if needed
+                    except:
+                        print(f"⚠️ Failed to parse search results for {category}")
+                
+                fallback_context += "\n=== END AUTO-FETCHED COMPONENTS ===\n"
+                final_prompt = fallback_context + "\n" + prompt
+                print("✅ Added fallback components to prompt")
+            except Exception as e:
+                print(f"⚠️ Semantic search fallback failed: {e}")
+                # Continue without fallback components
+    
     if existing_files_context:
-        final_prompt = f"{existing_files_context}\n\nUser Request: {prompt}"
+        final_prompt = f"{existing_files_context}\n\nUser Request: {final_prompt}"
+
     
     # Add current user message
     messages_list.append(HumanMessage(content=final_prompt))
@@ -247,7 +411,8 @@ async def generate_code(
         async for event_type, data in agent.run_streaming(
             messages_list,
             sandbox=existing_sandbox,
-            sandbox_url=existing_sandbox_url
+            sandbox_url=existing_sandbox_url,
+            user_id=user_id  # Pass user_id to agent
         ):
             # Save sandbox info to project when we get it
             if event_type == "sandbox_url" and project_id:
@@ -274,10 +439,32 @@ async def generate_code(
             if event_type == "error":
                 # Handle error data properly - it may already be a dict with "error" key
                 error_data = data if isinstance(data, dict) else {"error": str(data)}
+                error_msg = str(error_data)
+                
+                # Log the error but don't break for recoverable errors
+                print(f"⚠️ Error event received: {error_msg[:200]}")
                 yield {"type": "error", "data": error_data}
-                # Don't break on recoverable errors - let the stream continue
-                if "MALFORMED_FUNCTION_CALL" not in str(data):
+                
+                # Fatal errors that should stop generation
+                fatal_errors = [
+                    "Insufficient credits", 
+                    "Project not found", 
+                    "User not found", 
+                    "Not your project",
+                    "MALFORMED_FUNCTION_CALL",  # Stop on malformed tool calls
+                    "tool calling",  # Generic tool calling errors
+                ]
+                is_fatal = any(fe.lower() in error_msg.lower() for fe in fatal_errors)
+                
+                if is_fatal:
+                    print(f"❌ Fatal error, stopping generation: {error_msg[:100]}")
+                    # Add a user-friendly message to content
+                    full_content += "\n\n⚠️ Generation stopped due to an error. Please try again with a simpler request."
                     break
+                else:
+                    # Non-fatal error - continue to let agent recover
+                    print(f"⚠️ Non-fatal error, continuing generation...")
+                    continue
             
             # Capture content for persistence
             if event_type == "interaction_log" and data:
@@ -319,8 +506,10 @@ async def generate_code(
                     if text_chunk:
                         print(f"📝 Captured text chunk: {text_chunk[:100]}...")
                         full_content += text_chunk
-                    else:
-                        print(f"⚠️ No text content in message, only tool calls")
+                    elif not full_content:
+                        # If no text yet, check if this is a tool-only response
+                        # We'll generate summary later from activities
+                        print(f"⚠️ No text content in message, only tool calls (will generate summary)")
                 
                 # Check for tool calls to persist files
                 # We look for 'tool_calls' in the message
@@ -444,10 +633,11 @@ async def generate_code(
     except asyncio.CancelledError:
         # Client disconnected - save partial content
         print("🛑 Generation cancelled by client")
-        if assistant_message_id and full_content:
+        if assistant_message_id:
             try:
-                # Add stopped indicator and save
-                stopped_content = full_content + "\n\n*[Generation stopped by user]*"
+                # Add stopped indicator and save whatever content we have
+                stopped_content = full_content if full_content else "Generation stopped by user"
+                stopped_content += "\n\n*[Generation stopped by user]*"
                 await db.message.update(
                     where={'id': assistant_message_id},
                     data={'content': stopped_content}
@@ -468,9 +658,29 @@ async def generate_code(
                 )
             except Exception as e:
                 print(f"⚠️ Error saving partial content on cancel: {e}")
-        raise  # Re-raise to propagate cancellation
+        # Don't re-raise - let it finish gracefully
+        return
+    
+    except GeneratorExit:
+        # Async generator is being closed - this is normal cleanup
+        print("🔚 Async generator closed (GeneratorExit)")
+        if assistant_message_id:
+            try:
+                # Save whatever content we have
+                final_content = full_content if full_content else "Generation completed"
+                await db.message.update(
+                    where={'id': assistant_message_id},
+                    data={'content': final_content}
+                )
+                print(f"💾 Saved content on generator exit: {len(final_content)} chars")
+            except Exception as e:
+                print(f"⚠️ Error saving on generator exit: {e}")
+        return
                     
     except Exception as e:
+        print(f"❌ Unexpected error in generate_code: {e}")
+        import traceback
+        traceback.print_exc()
         yield {"type": "error", "data": {"error": str(e)}}
     
     finally:
