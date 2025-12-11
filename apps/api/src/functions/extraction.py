@@ -89,6 +89,26 @@ async def process_global_scan(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         print(f"Error extracting Design System: {e}")
         raise e
 
+
+async def process_component_capture(
+    screenshot_base64: Optional[str] = None, 
+    formatted_spec: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Reconstructs a React component from a screenshot and/or formatted JSON spec.
+    Uses vision-capable LLM if screenshot is provided.
+    """
+    from langchain_core.messages import HumanMessage
+    
+    # Build user prompt
+    user_content = load_prompt("component_reconstruction.txt")
+    if formatted_spec:
+        user_content += f"\n\nStructured Component Data:\n{json.dumps(formatted_spec, indent=2)}"
+    
+    messages = []
+    
+    # If screenshot provided, use multimodal input
+    if screenshot_base64:
         # Prepare multimodal message
         messages.append(
             HumanMessage(
