@@ -603,6 +603,11 @@ export const uiManager = {
                 return;
             }
 
+            const saveBtn = document.getElementById('cc-save-btn');
+            const originalText = saveBtn.textContent;
+            saveBtn.textContent = 'Saving...';
+            saveBtn.disabled = true;
+
             // Generate code automatically
             const payload = {
                 name: componentName,
@@ -616,6 +621,10 @@ export const uiManager = {
                 action: "saveComponent",
                 payload: payload
             }, (response) => {
+                // Reset button
+                saveBtn.textContent = originalText;
+                saveBtn.disabled = false;
+
                 if (chrome.runtime.lastError) {
                     console.error("Save error:", chrome.runtime.lastError.message);
                     this.showStatus("Error saving component. Please reload page.", true);
@@ -627,7 +636,7 @@ export const uiManager = {
                     this.showStatus("Component saved!", false);
                     setTimeout(() => this.reset(), 2000);
                 } else {
-                    this.showStatus("Failed to save component.", true);
+                    this.showStatus(response.error || "Failed to save component.", true);
                 }
             });
 

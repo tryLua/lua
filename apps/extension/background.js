@@ -199,7 +199,14 @@ function handleSaveComponent(request, sender, sendResponse) {
 
             if (!response.ok) {
                 const errorText = await response.text();
-                throw new Error(`API Error ${response.status}: ${errorText}`);
+                let errorMessage = errorText;
+                try {
+                    const errorJson = JSON.parse(errorText);
+                    if (errorJson.detail) errorMessage = errorJson.detail;
+                } catch (e) {
+                    // Not JSON, keep original text
+                }
+                throw new Error(errorMessage);
             }
 
             const responseData = await response.json();
@@ -208,7 +215,17 @@ function handleSaveComponent(request, sender, sendResponse) {
 
         } catch (error) {
             console.error("❌ Save failed:", error);
-            sendResponse({ success: false, error: error.message });
+            console.error("Error name:", error.name);
+            console.error("Error message:", error.message);
+            console.error("API URL:", config.API_URL);
+
+            // Provide more helpful error message
+            let userMessage = error.message;
+            if (error.name === "TypeError" && error.message.includes("fetch")) {
+                userMessage = `Cannot connect to API server at ${config.API_URL}. Please ensure the API is running.`;
+            }
+
+            sendResponse({ success: false, error: userMessage });
         }
     });
 }
