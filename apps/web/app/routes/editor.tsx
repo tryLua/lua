@@ -19,7 +19,7 @@ export default function Editor() {
   const [initialFiles, setInitialFiles] = useState<ProjectFile[]>([]);
   const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
-  
+
   // Get session for triggering file refetch
   const { data: session } = authClient.useSession();
 

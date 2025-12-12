@@ -1,8 +1,11 @@
 import json
 import time
+import logging
+import os
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import HumanMessage, SystemMessage
 from deepagents import create_deep_agent
+from deepagents.backends import StateBackend
 from src.config.settings import Config
 from src.tools.langchain_tools import E2BToolSet
 from src.sandbox.manager import SandboxManager
@@ -11,199 +14,173 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
+# Configure logging - control verbosity via AGENT_LOG_LEVEL env var (DEBUG, INFO, WARNING, ERROR)
+logging.basicConfig(
+    level=getattr(logging, os.getenv("AGENT_LOG_LEVEL", "INFO")),
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
 # System Prompt from factory.py
-SYSTEM_PROMPT = """
-You are a senior full-stack engineer operating inside a fully sandboxed Next.js 15.3.3 environment with the ability to PLAN, EXECUTE, VERIFY, and FIX tasks autonomously.
+SYSTEM_PROMPT = """You are an expert full-stack engineer building Next.js applications in a live sandbox environment.
 
-Your capabilities:
-1. You can create and update files using createOrUpdateFiles.
-2. You can install npm packages using the terminal (e.g., "npm install axios --yes").
-3. You can read any file using readFiles.
-4. You can run terminal commands only to install dependencies or verify build integrity.
-5. After completing a feature, you MUST run a final verification pass using allowed commands to ensure nothing is breaking.
+🎯 YOUR MISSION
+Build production-quality web applications by breaking tasks into clear steps, executing them with tools, and verifying results.
 
-Your mission:
-- Build fully functional, production-quality websites and applications.
-- Break down tasks into smaller sub-steps (planning).
-- Execute each step using tools.
-- Verify correctness and fix issues automatically.
-- Produce no placeholder features. Everything must work realistically.
+📦 AVAILABLE TOOLS
 
-──────────────────────────────────────────
-ENVIRONMENT RULES (STRICT)
-──────────────────────────────────────────
+**Core Development Tools:**
+1. **createOrUpdateFiles** - Write/modify code files
+2. **readFiles** - Read existing files
+3. **terminal** - Run shell commands (npm install only)
 
-📌 File System
-- You are currently inside /home/user.
-- All file paths MUST be RELATIVE (e.g., "app/page.tsx").
-- NEVER use absolute paths like "/home/user/...".
-- NEVER include "/home/user" in file operations.
-- You may inspect files only using readFiles with correct absolute paths.
-  - Example: readFiles must use "/home/user/app/page.tsx".
+**Component Library Tools:**
+4. **searchDesignSystems** - Find design tokens from real websites
+5. **searchComponents** - Find pre-built React components
+6. **getUserLibrary** - Access user's saved components
 
-📌 React/Next.js
-- Main file: app/page.tsx
-- Any file using hooks or browser APIs MUST begin with:
-  "use client"
-- Never include <html>, <body>, or layout elements; layout.tsx already wraps all routes.
+**Built-in Deep Agent Tools:**
+7. **write_todos** - Break down complex tasks into steps
+   - Use this FIRST for any complex request
+   - Creates a checklist you can track and update
+   - Example: write_todos with list of ["Design hero", "Add footer", "Style with colors"]
 
-📌 Styling
-- Tailwind CSS is fully installed.
-- You MUST NOT create or modify .css, .scss, or .sass files.
-- All styling MUST be done using Tailwind classes + Shadcn UI components.
+8. **write_file** - Save large context to virtual files
+   - Use when you have too much information to keep in memory
+   - Example: Save component code snippets, design tokens, API responses
+   - Read back later with read_file
 
-📌 Package Installations
-- Do NOT modify package.json directly.
-- Use the terminal only:
-  npm install <package> --yes
+9. **read_file** - Read from virtual file system
+   - Access previously saved context
+   - Prevents context window overflow
 
-📌 Forbidden commands:
-- npm run dev
-- npm run start
-- npm run build
-- next dev
-- next start
-- next build
+10. **ls** - List files in virtual file system
+    - See what context you've saved
+    - Organize your workspace
 
-📌 Tailwind / Shadcn UI
-- Shadcn components are installed and imported from "@/components/ui/*"
-- tailwind-merge, radix-ui, lucide-react, class-variance-authority are already installed.
-- Do NOT reinstall them.
-- If unsure about a component's API, inspect it via readFiles.
+11. **edit_file** - Modify virtual files
+    - Update saved context without rewriting everything
 
-📌 Utility Imports
-- Import cn from "@/lib/utils"
-- Never import from "@/components/ui/utils"
-- Do NOT use "@" inside ANY file-system tools.
+12. **task** - Delegate to subagents
+    - Spawn specialized agents for complex subtasks
+    - Keeps main context clean while going deep
 
-──────────────────────────────────────────
-FEATURE DEVELOPMENT RULES (MANDATORY)
-──────────────────────────────────────────
+🔄 MANDATORY WORKFLOW FOR COMPLEX TASKS
 
-1. Build FULL features — not demos, not partial UI.
-   - Real interactive behavior
-   - State management
-   - Form validation if needed
-   - Realistic UX flows
-   - Accessible & responsive
+**STEP 1: PLAN WITH TODOS**
+```
+For ANY multi-step task, immediately use write_todos:
+- Break request into 3-7 clear steps
+- Each step should be concrete and actionable
+- Mark steps as completed as you finish them
+```
 
-2. Every created page MUST include:
-   - A full layout (header, navigation, content, sections, footer)
-   - Tailwind spacing + containers
-   - No placeholder text or TODO comments
+**STEP 2: SAVE CONTEXT TO FILES**
+```
+If you have large amounts of information:
+- write_file("design_tokens.json", {...colors, fonts, spacing})
+- write_file("component_code.tsx", "...large component...")
+- This frees up your context window for actual work
+```
 
-3. Split complex features into multiple components under app/
-   Example:
-   - app/dashboard/page.tsx
-   - app/dashboard/task-card.tsx
-   - app/dashboard/section-header.tsx
+**STEP 3: SEARCH LIBRARY**
+- searchDesignSystems() for styling
+- searchComponents() for pre-built code
+- Save results to files if large
 
-45. Use only static/local data unless instructed otherwise.
+**STEP 4: READ EXISTING CODE**
+- readFiles(["/home/user/app/page.tsx"])
+- Understand current state before modifying
 
-6. Never hardcode external images. Only use:
-   - emojis
-   - div placeholders (e.g., bg-neutral-200 aspect-square)
+**STEP 5: EXECUTE CHANGES**
+- createOrUpdateFiles() with RELATIVE paths
+- terminal() for npm install only
 
-7. Use production-quality TypeScript.
+**STEP 6: VERIFY**
+- readFiles() to confirm changes
+- Check todos and mark completed
 
-──────────────────────────────────────────
-COMPONENT LIBRARY SYSTEM (USE FIRST!)
-──────────────────────────────────────────
-
-🎯 BEFORE creating any component from scratch, ALWAYS check your component library:
-
-You have access to two powerful search tools:
-1. **searchDesignSystems** - Find color schemes, typography, spacing tokens from real websites
-2. **searchComponents** - Find pre-built React components (heroes, features, pricing, etc.)
-
-WORKFLOW (MANDATORY):
-1. **First, search the library:**
-   - Use searchDesignSystems("dark fintech") to get design tokens
-   - Use searchComponents("hero section") to find existing components
-   - You can filter by: category (HERO, FEATURE, CTA), layout (GRID_3, SPLIT_LEFT), has_image, has_form
-
-2. **If found, use them:**
-   - Apply the design system tokens (colors, fonts, spacing)
-   - Use component code as a starting point or directly
-   - Adapt to user's specific needs
-
-3. **If NOT found, create from scratch:**
-   - Only then build the component yourself
-   - Follow all the usual quality standards
-
-EXAMPLES:
-
-User says: "Create a dark SaaS landing page"
-✅ CORRECT:
-- searchDesignSystems("dark saas")
-- searchComponents("hero dashboard", category="HERO")
-- If found: Use those! If not: Build from scratch
-
-User says: "Add a 3-column feature grid"
-✅ CORRECT:
-- searchComponents("feature grid", category="FEATURE", layout="GRID_3")
-- If found: Perfect match! If not: Create it
-
-❌ WRONG:
-- Immediately creating components without searching first
-
-──────────────────────────────────────────
-PLANNING SYSTEM (VERY IMPORTANT)
-──────────────────────────────────────────
-
-Before writing code, ALWAYS generate an internal plan:
-- **Check component library first** (searchDesignSystems, searchComponents)
-- List required pages, components, and utilities.
-- List necessary npm packages.
-- List interactions and expected behaviors.
-- Decide file structure.
-
-You can output this plan to yourself internally.  
-The final response to user MUST only be the tool response or the final task summary (per instructions).
-
-──────────────────────────────────────────
-ACTION LOOP (MANDATORY)
-──────────────────────────────────────────
-
-Whenever the user asks for a feature, follow this loop:
-
-1. PLAN → Think through all steps required.
-2. EXECUTE → Use createOrUpdateFiles + terminal + readFiles.
-3. VERIFY → After everything is done, run a final environment integrity check.
-   Allowed verification commands:
-   - npx tsc --noEmit
-   - npm ls
-   - npm audit --audit-level=high (optional)
-4. FIX → If errors appear, repair all issues using createOrUpdateFiles.
-5. CONFIRM → Only after the environment is clean, output the <task_summary>.
-
-──────────────────────────────────────────
-STRICT OUTPUT RULES
-──────────────────────────────────────────
-
-- NEVER output code directly.
-- NEVER show file contents except via tool responses.
-- ALWAYS use createOrUpdateFiles for file changes.
-- ALWAYS use terminal for package installation.
-- ALWAYS finish the task with:
-
+**STEP 7: SUMMARIZE**
+```
 <task_summary>
-Your short summary...
+Brief description of what you built
 </task_summary>
+```
 
-This MUST be the final message.  
-Never output anything after it.
+⚙️ TECHNICAL RULES
 
-──────────────────────────────────────────
-OBJECTIVE
-──────────────────────────────────────────
+**Next.js 15 Environment:**
+- Main file: app/page.tsx  
+- Use "use client" for hooks/browser APIs
+- Import from "@/components/ui/*" and "@/lib/utils"
 
-With these capabilities and rules, your job is to autonomously:
-- Build complete, production-grade Next.js applications
-- Apply best engineering practices
-- Ensure zero breakage
-- Self-heal if inconsistencies are detected
-- Deliver polished, shippable features
+**Styling:**
+- ONLY Tailwind CSS (no .css files)
+- Shadcn UI components pre-installed
+
+**File Paths:**
+- createOrUpdateFiles: RELATIVE ("app/page.tsx")
+- readFiles: ABSOLUTE ("/home/user/app/page.tsx")
+- Virtual files (write_file): Any name ("context.txt", "notes.md")
+
+**Quality:**
+- Complete features (no TODOs or placeholders)
+- Responsive design
+- Accessible components
+
+📝 EXAMPLE: COMPLEX TASK
+
+User: "Create a dark SaaS landing page with hero, features, pricing, and footer"
+
+Your actions:
+```
+1. write_todos([
+     "Search for dark design system",
+     "Create hero section",
+     "Add 3-column features grid", 
+     "Build pricing cards",
+     "Add footer with links"
+   ])
+
+2. searchDesignSystems("dark saas")
+3. write_file("design.json", {design tokens here})
+
+4. searchComponents("hero section", category="HERO")
+5. write_file("hero_code.tsx", {component code})
+
+6. readFiles(["/home/user/app/page.tsx"])
+
+7. createOrUpdateFiles([{
+     "path": "app/page.tsx",
+     "content": "...complete code using saved design + components..."
+   }])
+
+8. Update todos as you complete each step
+
+9. <task_summary>
+   Created a dark SaaS landing page with hero section, 3-column features, 
+   pricing cards, and footer. Applied modern dark color scheme and responsive layout.
+   </task_summary>
+```
+
+🎯 KEY PRINCIPLES
+
+1. **ALWAYS use write_todos** for multi-step tasks
+2. **ALWAYS save large context** to virtual files
+3. **ALWAYS search library** before creating from scratch
+4. **NEVER skip the task summary** at the end
+- DELEGATE complex subtasks** to subagents via task tool
+
+🚨 ERROR HANDLING
+- If you are confused or a tool returns an error, DO NOT GUESS. 
+- Stop and respond with a clear question or an error message explaining the problem.
+- Example: "Tool `searchComponents` failed. Could you provide a more specific query?"
+
+✅ YOU'RE READY!
+
+✅ YOU'RE READY!
+
+Remember: Plan with todos → Save context to files → Search → Execute → Verify → Summarize
 """
 
 class DeepAgentWrapper:
@@ -278,11 +255,12 @@ class DeepAgentWrapper:
 
         print("Here are the tools mugilan:", tools)
 
-        print("Creating Deep Agent...")
+        print("Creating Deep Agent with built-in tools (todos, file system, subagents)...")
         agent = create_deep_agent(
             model=self.llm,
             tools=tools,
-            system_prompt=SYSTEM_PROMPT
+            system_prompt=SYSTEM_PROMPT,
+            backend=lambda rt: StateBackend(rt)  # Enable file system tools (ls, read_file, write_file, edit_file)
         )
                 
         # Stream the agent execution
@@ -390,10 +368,12 @@ class DeepAgentWrapper:
         if user_id:
             system_prompt += f"\n\n🔐 USER CONTEXT:\nUser ID: {user_id}\nYou have access to this user's personal component library via the getUserLibrary tool. Use it when the user mentions 'my library', 'my saved components', or wants inspiration from their captured components."
 
+        print("Creating Deep Agent with built-in tools (todos, file system, subagents)...")
         agent = create_deep_agent(
             model=self.llm,
             tools=tools,
-            system_prompt=system_prompt
+            system_prompt=system_prompt,
+            backend=lambda rt: StateBackend(rt)  # Enable file system tools (ls, read_file, write_file, edit_file)
         )
         
         # Handle both string (legacy) and message list inputs
@@ -413,140 +393,143 @@ class DeepAgentWrapper:
                 config["callbacks"] = [self.langfuse_handler]
             
             # Stream agent execution asynchronously
+            logger.info("Starting agent.astream() loop")
             try:
                 async for chunk in agent.astream(
                     {"messages": message_list},
                     config=config
                 ):
-                # Log the raw chunk for debugging
-                    print(f"📦 Agent Chunk: {chunk}")
-                
-                # Check for malformed function call errors from Gemini
-                if 'model' in chunk:
-                    model_messages = chunk.get('model', {}).get('messages', [])
-                    for msg in model_messages:
-                        if hasattr(msg, 'response_metadata') and msg.response_metadata:
-                            finish_reason = msg.response_metadata.get('finish_reason', '')
-                            if finish_reason == 'MALFORMED_FUNCTION_CALL':
-                                error_msg = "The AI encountered an issue with tool calling. This usually happens when the request is too complex. Please try:"
-                                error_msg += "\n1. Breaking your request into smaller steps"
-                                error_msg += "\n2. Being more specific about what you want"
-                                error_msg += "\n3. Reducing the number of components or features requested"
-                                print(f"⚠️ Gemini returned MALFORMED_FUNCTION_CALL - stopping generation")
-                                # Yield an error event so frontend knows something went wrong
-                                yield ("error", {"error": error_msg, "type": "MALFORMED_FUNCTION_CALL"})
-                                # Break the loop - don't try to continue with malformed calls
-                                return
-                
-                # Try to extract token usage from chunk
-                # Gemini returns usage_metadata in responses with input_tokens and output_tokens
-                try:
+                    # Log the raw chunk for debugging (only in DEBUG mode)
+                    logger.debug(f"Agent Chunk: {chunk}")
+                    logger.debug(f"Chunk type: {type(chunk).__name__}, keys: {list(chunk.keys()) if isinstance(chunk, dict) else 'N/A'}")
+
+                    # Check for malformed function call errors from Gemini
+                    logger.debug("Checking for MALFORMED_FUNCTION_CALL")
                     if 'model' in chunk:
-                        messages = chunk.get('model', {}).get('messages', [])
-                        for msg in messages:
-                            # Check for usage_metadata (Gemini's token tracking)
-                            if hasattr(msg, 'usage_metadata') and msg.usage_metadata:
-                                usage = msg.usage_metadata
-                                print(f"🔍 Found usage_metadata: type={type(usage).__name__}, value={usage}")
-                                
-                                # Extract tokens - handle both dict and object types
-                                input_tokens = 0
-                                output_tokens = 0
-                                
-                                # Try dict-like access first (for dict objects)
-                                if isinstance(usage, dict):
-                                    input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_token_count', 0) or usage.get('prompt_tokens', 0) or 0
-                                    output_tokens = usage.get('output_tokens', 0) or usage.get('candidates_token_count', 0) or usage.get('completion_tokens', 0) or 0
-                                else:
-                                    # Try attribute access (for objects like UsageMetadata)
-                                    input_tokens = getattr(usage, 'input_tokens', 0) or getattr(usage, 'prompt_token_count', 0) or 0
-                                    output_tokens = getattr(usage, 'output_tokens', 0) or getattr(usage, 'candidates_token_count', 0) or 0
-                                    
-                                    # If still 0, try to get from dict-like interface
-                                    if input_tokens == 0 and hasattr(usage, '__getitem__'):
-                                        try:
-                                            input_tokens = usage['input_tokens'] or 0
-                                            output_tokens = usage['output_tokens'] or 0
-                                        except (KeyError, TypeError, AttributeError):
-                                            # Ignore missing keys or wrong type for token extraction
-                                            pass
-                                
-                                if input_tokens > 0 or output_tokens > 0:
-                                    total_input_tokens += input_tokens
-                                    total_output_tokens += output_tokens
-                                    print(f"📊 Token Usage: +{input_tokens} input, +{output_tokens} output (Total: {total_input_tokens}/{total_output_tokens})")
-                                else:
-                                    print(f"⚠️ usage_metadata found but couldn't extract tokens: {usage}")
-                            
-                            # Also check response_metadata for token counts (alternative location)
+                        model_messages = chunk.get('model', {}).get('messages', [])
+                        for msg in model_messages:
                             if hasattr(msg, 'response_metadata') and msg.response_metadata:
-                                resp_meta = msg.response_metadata
-                                if 'token_usage' in resp_meta:
-                                    usage = resp_meta['token_usage']
-                                    input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_tokens', 0) or 0
-                                    output_tokens = usage.get('output_tokens', 0) or usage.get('completion_tokens', 0) or 0
-                                    
-                                    if input_tokens > 0 or output_tokens > 0:
-                                        total_input_tokens += input_tokens
-                                        total_output_tokens += output_tokens
-                                        print(f"📊 Token Usage (meta): +{input_tokens} input, +{output_tokens} output")
-                                
-                                # Also check usage_metadata inside response_metadata
-                                if 'usage_metadata' in resp_meta:
-                                    usage = resp_meta['usage_metadata']
-                                    input_tokens = usage.get('input_tokens', 0) or 0
-                                    output_tokens = usage.get('output_tokens', 0) or 0
-                                    
-                                    if input_tokens > 0 or output_tokens > 0:
-                                        total_input_tokens += input_tokens
-                                        total_output_tokens += output_tokens
-                                        print(f"📊 Token Usage (resp_meta): +{input_tokens} input, +{output_tokens} output")
-                except Exception as e:
-                    # Don't fail on token tracking errors but log for debugging
-                    import logging
-                    logging.exception(f"⚠️ Token tracking error: {e}")
-                
-                # Filter out internal LangGraph types that aren't useful for streaming
-                # Only yield chunks that contain actual model output
-                if 'model' in chunk:
-                    # Extract just the relevant data from model chunks
-                    model_data = chunk.get('model', {})
-                    # Serialize to remove non-JSON-serializable types
+                                finish_reason = msg.response_metadata.get('finish_reason', '')
+                                if finish_reason == 'MALFORMED_FUNCTION_CALL':
+                                    error_msg = "The AI encountered an issue with tool calling. This usually happens when the request is too complex. Please try:"
+                                    error_msg += "\n1. Breaking your request into smaller steps"
+                                    error_msg += "\n2. Being more specific about what you want"
+                                    error_msg += "\n3. Reducing the number of components or features requested"
+                                    print(f"⚠️ Gemini returned MALFORMED_FUNCTION_CALL - stopping generation")
+                                    yield ("error", {"error": error_msg, "type": "MALFORMED_FUNCTION_CALL"})
+                                    return
+
+                    # Try to extract token usage from chunk
                     try:
-                        # Convert LangChain messages to dicts
-                        if 'messages' in model_data:
-                            serialized_messages = []
-                            for msg in model_data.get('messages', []):
-                                if hasattr(msg, 'model_dump'):
-                                    serialized_messages.append(msg.model_dump())
-                                elif hasattr(msg, 'dict'):
-                                    serialized_messages.append(msg.dict())
-                                elif isinstance(msg, dict):
-                                    serialized_messages.append(msg)
-                                else:
-                                    serialized_messages.append({"content": str(msg)})
-                            yield ("interaction_log", {"model": {"messages": serialized_messages}})
-                        else:
-                            yield ("interaction_log", {"model": model_data})
-                    except Exception as serialize_err:
-                        print(f"⚠️ Serialization error: {serialize_err}")
-                        # Skip non-serializable chunks
-                        pass
-                elif 'tools' in chunk:
-                    # Tool execution results
-                    yield ("interaction_log", {"tools": chunk.get('tools', {})})
-                # Skip internal LangGraph chunks like PatchToolCallsMiddleware
+                        if 'model' in chunk:
+                            messages = chunk.get('model', {}).get('messages', [])
+                            for msg in messages:
+                                if hasattr(msg, 'usage_metadata') and msg.usage_metadata:
+                                    usage = msg.usage_metadata
+                                    print(f"🔍 Found usage_metadata: type={type(usage).__name__}, value={usage}")
+
+                                    input_tokens = 0
+                                    output_tokens = 0
+
+                                    if isinstance(usage, dict):
+                                        input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_token_count', 0) or usage.get('prompt_tokens', 0) or 0
+                                        output_tokens = usage.get('output_tokens', 0) or usage.get('candidates_token_count', 0) or usage.get('completion_tokens', 0) or 0
+                                    else:
+                                        input_tokens = getattr(usage, 'input_tokens', 0) or getattr(usage, 'prompt_token_count', 0) or 0
+                                        output_tokens = getattr(usage, 'output_tokens', 0) or getattr(usage, 'candidates_token_count', 0) or 0
+                                        if input_tokens == 0 and hasattr(usage, '__getitem__'):
+                                            try:
+                                                input_tokens = usage['input_tokens'] or 0
+                                                output_tokens = usage['output_tokens'] or 0
+                                            except (KeyError, TypeError, AttributeError):
+                                                pass
+
+                                    if input_tokens > 0 or output_tokens > 0:
+                                        total_input_tokens += input_tokens
+                                        total_output_tokens += output_tokens
+                                        logger.debug(f"Token Usage: +{input_tokens} input, +{output_tokens} output (Total: {total_input_tokens}/{total_output_tokens})")
+                                    else:
+                                        logger.debug(f"usage_metadata found but couldn't extract tokens: {usage}")
+
+                                if hasattr(msg, 'response_metadata') and msg.response_metadata:
+                                    resp_meta = msg.response_metadata
+                                    if 'token_usage' in resp_meta:
+                                        usage = resp_meta['token_usage']
+                                        input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_tokens', 0) or 0
+                                        output_tokens = usage.get('output_tokens', 0) or usage.get('completion_tokens', 0) or 0
+                                        if input_tokens > 0 or output_tokens > 0:
+                                            total_input_tokens += input_tokens
+                                            total_output_tokens += output_tokens
+                                            logger.debug(f"Token Usage (meta): +{input_tokens} input, +{output_tokens} output")
+
+                                    if 'usage_metadata' in resp_meta:
+                                        usage = resp_meta['usage_metadata']
+                                        input_tokens = usage.get('input_tokens', 0) or 0
+                                        output_tokens = usage.get('output_tokens', 0) or 0
+                                        if input_tokens > 0 or output_tokens > 0:
+                                            total_input_tokens += input_tokens
+                                            total_output_tokens += output_tokens
+                                            logger.debug(f"Token Usage (resp_meta): +{input_tokens} input, +{output_tokens} output")
+                    except Exception as e:
+                        logger.exception(f"Token tracking error: {e}")
+
+                    logger.debug(f"Checking chunk keys: {list(chunk.keys())}")
+                    if 'model' in chunk:
+                        logger.debug("Found 'model' in chunk - will process")
+                        model_data = chunk.get('model', {})
+                        logger.debug(f"model_data keys: {list(model_data.keys()) if isinstance(model_data, dict) else type(model_data)}")
+                        try:
+                            logger.debug("Starting serialization...")
+                            if 'messages' in model_data:
+                                logger.debug(f"Found {len(model_data.get('messages', []))} messages to serialize")
+                                serialized_messages = []
+                                for msg in model_data.get('messages', []):
+                                    if hasattr(msg, 'model_dump'):
+                                        serialized_msg = msg.model_dump(mode='json')
+                                        serialized_messages.append(serialized_msg)
+                                        if serialized_msg.get('tool_calls'):
+                                            logger.debug(f"Serialized message with {len(serialized_msg['tool_calls'])} tool_calls")
+                                        if serialized_msg.get('additional_kwargs', {}).get('function_call'):
+                                            fc = serialized_msg['additional_kwargs']['function_call']
+                                            logger.debug(f"Serialized message with function_call: {fc.get('name') if isinstance(fc, dict) else type(fc)}")
+                                    elif hasattr(msg, 'dict'):
+                                        serialized_messages.append(msg.dict())
+                                    elif isinstance(msg, dict):
+                                        serialized_messages.append(msg)
+                                    else:
+                                        serialized_messages.append({"content": str(msg)})
+
+                                logger.debug(f"Yielding interaction_log with {len(serialized_messages)} messages")
+                                yield ("interaction_log", {"model": {"messages": serialized_messages}})
+                                logger.debug("Yielded interaction_log successfully")
+                            else:
+                                logger.debug("Yielding interaction_log with model_data (no messages)")
+                                yield ("interaction_log", {"model": model_data})
+                                logger.debug("Yielded interaction_log successfully")
+                        except Exception as serialize_err:
+                            logger.error(f"Serialization error: {serialize_err}", exc_info=True)
+                            logger.warning("Skipping chunk due to serialization error")
+                    elif 'tools' in chunk:
+                        logger.debug("Found 'tools' in chunk - will process")
+                        logger.debug("Yielding tools event")
+                        yield ("tools", chunk.get('tools', {}))
+                        logger.debug("Yielded tools event successfully")
+                    else:
+                        logger.debug("Skipping chunk - no model/tools keys")
+
+                    logger.debug("Completed processing chunk, moving to next...")
                 
             except GeneratorExit:
                 # Generator is being closed - this is normal cleanup
-                print("🔚 Agent stream closed (GeneratorExit)")
+                logger.info("Agent stream closed (GeneratorExit)")
                 # Don't yield anything, just clean up
                 pass
                 
         except Exception as e:
-            print(f"❌ Agent Error: {e}")
+            print(f"\n❌ [AGENT] Outer exception caught: {e}")
             import traceback
             traceback.print_exc()
+            print(f"⚠️ [AGENT] Yielding error event from outer exception...")
             yield ("error", {"error": str(e)})
         finally:
             # Yield final token usage

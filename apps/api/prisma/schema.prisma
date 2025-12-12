@@ -10,6 +10,57 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+// =====================================================
+// BILLING & POINTS SYSTEM
+// =====================================================
+
+enum Plan {
+  FREE
+  PRO
+}
+
+enum ResetPeriod {
+  DAILY
+  WEEKLY
+  MONTHLY
+  LIFETIME // One-time, never resets
+}
+
+enum TransactionType {
+  USAGE // Points spent on AI generation
+  SUBSCRIPTION // Points from Pro plan
+  TOP_UP // Points from one-time purchase
+  REFUND // Points refunded (failed generation)
+  FREE_GRANT // Initial free points or reset
+  ADMIN_ADJUSTMENT // Manual adjustment by admin
+}
+
+// =====================================================
+// JOB QUEUE SYSTEM
+// =====================================================
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum BillingStatus {
+  PENDING
+  RESERVED
+  FINALIZED
+  REFUNDED
+  PARTIAL
+}
+
+// Project Visibility Enum
+enum Visibility {
+  PRIVATE // Only owner can view/edit
+  PUBLIC // Everyone can view (read-only)
+}
+
 model User {
   id                 String             @id @default(cuid())
   name               String?
@@ -170,13 +221,18 @@ model Message {
 model Activity {
   id        String   @id @default(cuid())
   messageId String
-  type      String
-  content   Json
-  createdAt DateTime @default(now())
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  type      String // "todo", "tool_call", "internal_tool" (activity type marker)
+  key       String? // Uniqueness key (e.g., "latest" for todo, hash for tool events)
+  // Activity content schema: { status: "pending"|"completed"|"failed", text: string, timestamp?: DateTime, details?: object }
+  content   Json // Flexible object containing status, text, and optional metadata
+  createdAt DateTime @default(now())
 
+  @@unique([messageId, type, key]) // Allows many activities per message; use key="latest" to upsert todo state
+  @@index([messageId, createdAt])
   @@map("activity")
 }
+
 
 model ProjectFile {
   id        String   @id @default(cuid())
@@ -192,29 +248,43 @@ model ProjectFile {
 }
 
 model Job {
-  id                  String        @id @default(cuid())
-  projectId           String
-  userId              String
-  status              JobStatus     @default(PENDING)
-  prompt              String
-  conversationHistory Json?
-  selectedComponents  Json?
-  progress            Int           @default(0)
-  currentStep         String?
-  inputTokens         Int           @default(0)
-  outputTokens        Int           @default(0)
-  creditsUsed         Float         @default(0)
-  billingStatus       BillingStatus @default(PENDING)
-  sandboxId           String?
-  sandboxExpiresAt    DateTime?
-  createdAt           DateTime      @default(now())
-  startedAt           DateTime?
-  completedAt         DateTime?
-  error               String?
-  messageId           String?
-  project             Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  events              JobEvent[]
+  id        String    @id @default(cuid())
+  projectId String
+  userId    String
+  status    JobStatus @default(PENDING)
+
+  // Input
+  prompt              String @db.Text
+  conversationHistory Json? // Previous messages array: [{ role: "user"|"assistant", content: string }, ...]
+  selectedComponents  Json? // User's selected library components for inspiration
+
+  // Progress tracking
+  progress    Int     @default(0) // 0-100 percentage (validated: 0 <= progress <= 100)
+  currentStep String? // Current step label: "Analyzing...", "Writing code...", etc.
+
+  // Token & Billing
+  inputTokens   Int           @default(0)
+  outputTokens  Int           @default(0)
+  creditsUsed   Float         @default(0)
+  billingStatus BillingStatus @default(PENDING)
+
+  // Sandbox info (persisted for reconnection)
+  sandboxId        String?
+  sandboxExpiresAt DateTime?
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  // Result
+  error     String? @db.Text // Error message if failed
+  messageId String? // Link to created assistant message
+
+  // Relations
+  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events  JobEvent[]
 
   @@index([userId, status])
   @@index([projectId, status])
@@ -225,8 +295,8 @@ model Job {
 model JobEvent {
   id        String   @id @default(cuid())
   jobId     String
-  type      String
-  data      Json
+  type      String // "text", "todo", "tool_call", "file", "error", "progress"
+  data      Json // Event payload
   createdAt DateTime @default(now())
   job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
 
@@ -304,48 +374,6 @@ model user_components {
   @@unique([userId, componentId])
   @@index([componentId])
   @@index([userId, savedAt])
-}
-
-enum Plan {
-  FREE
-  PRO
-}
-
-enum ResetPeriod {
-  DAILY
-  WEEKLY
-  MONTHLY
-  LIFETIME
-}
-
-enum TransactionType {
-  USAGE
-  SUBSCRIPTION
-  TOP_UP
-  REFUND
-  FREE_GRANT
-  ADMIN_ADJUSTMENT
-}
-
-enum JobStatus {
-  PENDING
-  RUNNING
-  COMPLETED
-  FAILED
-  CANCELLED
-}
-
-enum BillingStatus {
-  PENDING
-  RESERVED
-  FINALIZED
-  REFUNDED
-  PARTIAL
-}
-
-enum Visibility {
-  PRIVATE
-  PUBLIC
 }
 
 enum ComponentCategory {

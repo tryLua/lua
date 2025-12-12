@@ -40,8 +40,8 @@ MODELS: dict[str, ModelConfig] = {
     "gemini-flash-lite": ModelConfig(
         id="gemini-flash-lite",
         provider="google",
-        model_name="gemini-2.5-pro",  # Actual API model name
-        display_name="Gemini Flash Lite",
+        model_name="gemini-flash-latest",  # Actual API model name
+        display_name="gemini-flash-latest",
         tier="free",
         cost_per_1m_input=0.10,
         cost_per_1m_output=0.40,
@@ -52,11 +52,11 @@ MODELS: dict[str, ModelConfig] = {
     ),
     
     # Pro tier model - powerful, better code generation
-    "gemini-2.5-pro": ModelConfig(
-        id="gemini-2.5-pro",
+    "gemini-flash-latest": ModelConfig(
+        id="gemini-flash-latest",
         provider="google",
-        model_name="gemini-2.5-pro",  # Update when stable
-        display_name="Gemini 2.5 Pro",
+        model_name="gemini-flash-latest",  # Update when stable
+        display_name="gemini-flash-latest",
         tier="pro",
         cost_per_1m_input=2.00,
         cost_per_1m_output=12.00,
@@ -69,8 +69,8 @@ MODELS: dict[str, ModelConfig] = {
 
 # Default models for each tier
 DEFAULT_MODELS = {
-    "free": "gemini-flash-lite",
-    "pro": "gemini-2.5-pro",
+    "free": "gemini-flash-latest",
+    "pro": "gemini-2.5-flash",  # Pro users get the more powerful 2.5 model
 }
 
 

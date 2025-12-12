@@ -39,7 +39,10 @@ export default function HomeInput() {
       CTA: "bg-green-500/20 text-green-300 border-green-500/30",
       NAV: "bg-pink-500/20 text-pink-300 border-pink-500/30",
     };
-    return colors[category] || "bg-neutral-500/20 text-neutral-300 border-neutral-500/30";
+    return (
+      colors[category] ||
+      "bg-neutral-500/20 text-neutral-300 border-neutral-500/30"
+    );
   };
 
   const handleLibraryClick = async () => {
@@ -64,7 +67,9 @@ export default function HomeInput() {
       console.log("✅ Library components:", response);
       console.log(`Found ${response.total} components in library`);
       response.components.forEach((comp, idx) => {
-        console.log(`  ${idx + 1}. ${comp.category} - ${comp.variantName} (${comp.style}, ${comp.theme})`);
+        console.log(
+          `  ${idx + 1}. ${comp.category} - ${comp.variantName} (${comp.style}, ${comp.theme})`,
+        );
       });
     } catch (error) {
       console.error("❌ Failed to fetch library components:", error);
@@ -75,7 +80,7 @@ export default function HomeInput() {
 
   const handleSelectComponent = (component: Component) => {
     // Add component to selected list (avoid duplicates)
-    if (!selectedComponents.find(c => c.id === component.id)) {
+    if (!selectedComponents.find((c) => c.id === component.id)) {
       setSelectedComponents([...selectedComponents, component]);
     }
   };
@@ -86,7 +91,9 @@ export default function HomeInput() {
   };
 
   const removeComponent = (componentId: string) => {
-    setSelectedComponents(selectedComponents.filter(c => c.id !== componentId));
+    setSelectedComponents(
+      selectedComponents.filter((c) => c.id !== componentId),
+    );
   };
 
   const handleSend = () => {
@@ -94,21 +101,21 @@ export default function HomeInput() {
 
     // Build the final prompt with selected components
     let finalPrompt = prompt;
-    
+
     if (selectedComponents.length > 0) {
-      const componentContext = selectedComponents.map(c => ({
+      const componentContext = selectedComponents.map((c) => ({
         id: c.id,
         category: c.category,
         style: c.style,
         theme: c.theme,
         variantName: c.variantName,
         reactCode: c.reactCode,
-        description: c.description
+        description: c.description,
       }));
-      
+
       // Pass components via navigation state to avoid URL encoding issues
       navigate(`/editor?prompt=${encodeURIComponent(finalPrompt)}`, {
-        state: { selectedComponents: componentContext }
+        state: { selectedComponents: componentContext },
       });
     } else {
       navigate(`/editor?prompt=${encodeURIComponent(finalPrompt)}`);
@@ -136,16 +143,16 @@ export default function HomeInput() {
         <div className="group relative flex w-full flex-col gap-2 border border-neutral-800 bg-neutral-900/50 p-3 shadow-2xl transition-all duration-200 focus-within:border-blue-600/50 hover:border-neutral-700">
           {/* Selected Components Tags */}
           {selectedComponents.length > 0 && (
-            <div className="flex flex-wrap gap-2 pb-2 border-b border-neutral-800">
+            <div className="flex flex-wrap gap-2 border-b border-neutral-800 pb-2">
               {selectedComponents.map((component) => (
                 <div
                   key={component.id}
-                  className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs border ${getCategoryBadgeColor(component.category)}`}
+                  className={`inline-flex items-center gap-1.5 border px-2 py-1 text-xs ${getCategoryBadgeColor(component.category)}`}
                 >
                   <span>@{component.variantName.replace(/_/g, "-")}</span>
                   <button
                     onClick={() => removeComponent(component.id)}
-                    className="hover:text-white transition-colors"
+                    className="transition-colors hover:text-white"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -153,7 +160,7 @@ export default function HomeInput() {
               ))}
             </div>
           )}
-          
+
           {/* Textarea Area */}
           <div className="relative flex flex-1 items-center">
             <textarea
@@ -176,7 +183,7 @@ export default function HomeInput() {
                 type="button"
                 onClick={handleLibraryClick}
                 disabled={isLoadingLibrary}
-                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Globe className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">

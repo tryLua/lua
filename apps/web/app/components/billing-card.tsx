@@ -1,7 +1,5 @@
 import { useBilling } from "../hooks/use-billing";
 import { useState } from "react";
-import { cn } from "~/lib/utils";
-import { tokens } from "~/styles/tokens";
 
 interface BillingCardProps {
   userId: string;
@@ -18,14 +16,15 @@ function formatCredits(credits: number): string {
  * Shows current plan with upgrade/manage options
  */
 export function BillingCard({ userId }: BillingCardProps) {
-  const { billing, upgradeToPro, buyAddon, cancelSubscription, loading } = useBilling(userId);
+  const { billing, upgradeToPro, buyAddon, cancelSubscription, loading } =
+    useBilling(userId);
   const [cancelling, setCancelling] = useState(false);
 
   if (loading) {
     return (
-      <div className={cn("animate-pulse rounded-xl border p-6", tokens.colors.border.subtle, tokens.colors.background.surface)}>
-        <div className={cn("mb-4 h-6 w-32 rounded", tokens.colors.background.input)} />
-        <div className={cn("h-4 w-48 rounded", tokens.colors.background.input)} />
+      <div className="animate-pulse border border-neutral-800 bg-neutral-900/50 p-6">
+        <div className="mb-4 h-6 w-32 bg-neutral-800" />
+        <div className="h-4 w-48 bg-neutral-800" />
       </div>
     );
   }
@@ -48,98 +47,98 @@ export function BillingCard({ userId }: BillingCardProps) {
   };
 
   return (
-    <div className={cn("rounded-xl border p-6", tokens.colors.border.subtle, tokens.colors.background.surface)}>
-      <h3 className={cn("mb-4 text-lg font-medium", tokens.colors.text.primary)}>Subscription</h3>
+    <div className="space-y-6">
+      {/* Current Subscription */}
+      <div className="border border-neutral-800 bg-neutral-900/50 p-8">
+        <h3 className="mb-6 text-lg font-light tracking-wide text-white uppercase">
+          Current Plan
+        </h3>
 
-      {isPro ? (
-        // Pro user view
-        <div>
-          <div className="mb-4 flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-yellow-500 to-orange-500">
-              <span className="text-2xl">⚡</span>
+        {isPro ? (
+          <div>
+            <div className="mb-6 flex items-center justify-between">
+              <div className="flex items-center gap-4">
+                <div className="flex h-14 w-14 items-center justify-center border border-yellow-500/30 bg-gradient-to-br from-yellow-500 to-orange-500">
+                  <span className="text-2xl">⚡</span>
+                </div>
+                <div>
+                  <div className="text-xl font-medium text-white">Pro Plan</div>
+                  <div className="text-sm font-light text-neutral-500">
+                    ${billing.plan_price} per month
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={handleCancel}
+                disabled={cancelling}
+                className="border border-neutral-800 bg-neutral-900 px-4 py-2 text-sm font-light text-neutral-400 transition hover:border-red-500/30 hover:text-red-400 disabled:opacity-50"
+              >
+                {cancelling ? "Cancelling..." : "Cancel Plan"}
+              </button>
             </div>
-            <div>
-              <div className={cn("font-medium", tokens.colors.text.primary)}>Pro Plan</div>
-              <div className={cn("text-sm", tokens.colors.text.tertiary)}>
-                ${billing.plan_price}/month
+
+            <div className="grid grid-cols-2 gap-4 border-t border-neutral-800 pt-6 text-sm font-light text-neutral-400">
+              <div>✓ {formatCredits(billing.plan_credits)} credits/month</div>
+              <div>✓ Premium AI model</div>
+              <div>✓ Unlimited projects</div>
+              <div>✓ Priority support</div>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="mb-6 flex items-center gap-4">
+              <div className="flex h-14 w-14 items-center justify-center border border-neutral-800 bg-neutral-900">
+                <span className="text-2xl">🆓</span>
+              </div>
+              <div>
+                <div className="text-xl font-medium text-white">Free Plan</div>
+                <div className="text-sm font-light text-neutral-500">
+                  {formatCredits(billing.plan_credits)} credits per week
+                </div>
               </div>
             </div>
-          </div>
 
-          <ul className={cn("mb-6 space-y-2 text-sm", tokens.colors.text.secondary)}>
-            <li className="flex items-center gap-2">
-              <span className="text-green-400">✓</span>
-              {formatCredits(billing.plan_credits)} credits/month
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-green-400">✓</span>
-              Premium AI model
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-green-400">✓</span>
-              Unlimited projects
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-green-400">✓</span>
-              Priority support
-            </li>
-          </ul>
-
-          <div className="flex gap-3">
-            <button
-              onClick={() => buyAddon("addon")}
-              className={cn(
-                "flex-1 rounded-lg px-4 py-2 text-sm font-medium transition",
-                tokens.colors.background.input,
-                tokens.colors.text.primary,
-                "hover:bg-white/20"
-              )}
-            >
-              Buy 10 credits ($10)
-            </button>
-            <button
-              onClick={handleCancel}
-              disabled={cancelling}
-              className={cn(
-                "rounded-lg px-4 py-2 text-sm transition disabled:opacity-50",
-                tokens.colors.text.tertiary,
-                "hover:text-red-400"
-              )}
-            >
-              {cancelling ? "Cancelling..." : "Cancel"}
-            </button>
-          </div>
-        </div>
-      ) : (
-        // Free user view
-        <div>
-          <div className="mb-4 flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/10">
-              <span className="text-2xl">🆓</span>
+            <div className="border-t border-neutral-800 pt-6">
+              <p className="mb-4 text-sm font-light text-neutral-400">
+                Upgrade to Pro for {formatCredits(50)} credits per month,
+                premium AI model, and unlimited projects.
+              </p>
+              <button
+                onClick={upgradeToPro}
+                className="w-full bg-gradient-to-r from-yellow-500 to-orange-500 px-6 py-3 font-medium tracking-wide text-black uppercase transition hover:opacity-90"
+              >
+                Upgrade to Pro — $40/month
+              </button>
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* Buy Additional Credits - Only for Pro users */}
+      {isPro && (
+        <div className="border border-neutral-800 bg-neutral-900/50 p-8">
+          <h3 className="mb-6 text-lg font-light tracking-wide text-white uppercase">
+            Buy Additional Credits
+          </h3>
+
+          <div className="flex items-center justify-between">
             <div>
-              <div className="font-medium text-white">Free Plan</div>
-              <div className="text-sm text-white/50">{formatCredits(billing.plan_credits)} credits/week</div>
+              <div className="mb-1 text-base font-light text-white">
+                10 Credits
+              </div>
+              <div className="text-sm font-light text-neutral-500">
+                One-time purchase
+              </div>
             </div>
-          </div>
-
-          <div className="mb-6 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-4">
-            <div className="mb-2 font-medium text-yellow-400">
-              Upgrade to Pro
+            <div className="flex items-center gap-4">
+              <div className="text-2xl font-light text-white">$10</div>
+              <button
+                onClick={() => buyAddon("addon")}
+                className="border border-neutral-800 bg-neutral-900 px-6 py-2 text-sm font-medium text-white uppercase transition hover:border-neutral-700 hover:bg-neutral-800"
+              >
+                Purchase
+              </button>
             </div>
-            <ul className="mb-4 space-y-1 text-sm text-white/70">
-              <li>• 50 credits/month (vs 2/week)</li>
-              <li>• Premium AI model for better results</li>
-              <li>• Unlimited projects</li>
-              <li>• Priority support</li>
-              <li>• Buy extra credits when you need them</li>
-            </ul>
-            <button
-              onClick={upgradeToPro}
-              className="w-full rounded-lg bg-gradient-to-r from-yellow-500 to-orange-500 px-4 py-2 font-medium text-black transition hover:opacity-90"
-            >
-              Upgrade for $40/month
-            </button>
           </div>
         </div>
       )}

@@ -44,9 +44,8 @@ async def search_design_systems(query: str, limit: int = 3) -> str:
         
         # Use text-embedding-004 which outputs 768 dimensions (matches DB)
         embeddings = GoogleGenerativeAIEmbeddings(
-            model="models/gemini-embedding-001",
-            google_api_key=api_key,
-            config=types.EmbedContentConfig(output_dimensionality=768)
+            model="models/text-embedding-004",
+            google_api_key=api_key
         )
         
         # Generate embedding for the query
@@ -116,8 +115,7 @@ async def search_components(
         
         # Use text-embedding-004 which outputs 768 dimensions (matches DB)
         embeddings = GoogleGenerativeAIEmbeddings(
-            model="models/gemini-mbedding-001",
-            config=types.EmbedContentConfig(output_dimensionality=768),
+            model="models/text-embedding-004",
             google_api_key=api_key
         )
         
@@ -217,7 +215,9 @@ async def search_components(
         return json.dumps(formatted_results, indent=2)
         
     except Exception as e:
-        return f"Error searching components: {str(e)}"
+        print(f"❌ Error in search_components: {e}")
+        # Return an empty JSON array string on error for graceful failure
+        return "[]"
 
 async def get_user_library(user_id: str, limit: int = 10) -> str:
     """

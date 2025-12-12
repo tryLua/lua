@@ -14,5 +14,5 @@ export const jobsApi = {
   getStreamUrl: (jobId: string) => {
     const apiUrl = getApiUrl();
     return `${apiUrl}/api/jobs/${jobId}/stream`;
-  }
+  },
 };

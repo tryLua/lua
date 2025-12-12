@@ -1,7 +1,11 @@
-import { CheckCircle2, ChevronDown, ChevronRight, Circle, ListTodo } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  ListTodo,
+} from "lucide-react";
 import { useState } from "react";
-import { cn } from "~/lib/utils";
-import { tokens } from "~/styles/tokens";
 import type { TodoItem } from "./types";
 
 interface ActiveTasksProps {
@@ -14,15 +18,12 @@ export function ActiveTasks({ tasks }: ActiveTasksProps) {
   if (tasks.length === 0) return null;
 
   return (
-    <div className={cn("border-b", tokens.colors.border.subtle)}>
+    <div className="border-b border-neutral-800">
       <button
         onClick={() => setIsTodoOpen(!isTodoOpen)}
-        className={cn(
-          "flex w-full items-center justify-between px-4 py-2 text-[10px] font-bold tracking-wider transition-colors uppercase cursor-pointer",
-          tokens.colors.text.tertiary,
-          "hover:bg-neutral-900",
-          isTodoOpen && cn("border-b", tokens.colors.border.subtle)
-        )}
+        className={`flex w-full items-center justify-between px-4 py-2 text-[10px] font-bold tracking-wider text-neutral-600 uppercase transition-colors hover:bg-neutral-900 ${
+          isTodoOpen && "border-b border-neutral-800"
+        }`}
       >
         <div className="flex items-center gap-2">
           <ListTodo className="h-3.5 w-3.5" />
@@ -41,22 +42,23 @@ export function ActiveTasks({ tasks }: ActiveTasksProps) {
             {tasks.map((todo) => (
               <li
                 key={todo.id}
-                className="group flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-neutral-900 transition-colors cursor-pointer"
+                className="group flex items-center gap-3 px-2 py-1.5 transition-colors hover:bg-neutral-900"
               >
                 {todo.status === "done" ? (
                   <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
                 ) : (
-                  <Circle className={cn("h-3.5 w-3.5 animate-pulse group-hover:text-neutral-300", tokens.colors.text.tertiary)} />
+                  <Circle className="h-3.5 w-3.5 animate-pulse text-neutral-600 group-hover:text-neutral-300" />
                 )}
                 <span
-                  className={cn(
-                    "text-xs",
+                  className={`text-xs font-light ${
                     todo.status === "done"
-                      ? cn("line-through", tokens.colors.text.tertiary)
-                      : cn("group-hover:text-neutral-300", tokens.colors.text.secondary)
-                  )}
+                      ? "text-neutral-600 line-through"
+                      : "text-neutral-400 group-hover:text-neutral-300"
+                  }`}
                 >
-                  {todo.label}
+                  {typeof todo.label === "string"
+                    ? todo.label
+                    : String(todo.label)}
                 </span>
               </li>
             ))}

@@ -47,78 +47,90 @@ export default function Settings() {
 
   if (loading) {
     return (
-      <div className={cn("flex min-h-screen items-center justify-center", tokens.colors.background.root)}>
+      <div
+        className={cn(
+          "flex min-h-screen items-center justify-center",
+          tokens.colors.background.root,
+        )}
+      >
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
       </div>
     );
   }
 
   return (
-    <div className={cn("min-h-screen flex flex-col", tokens.colors.background.root)}>
+    <div className="flex min-h-screen flex-col bg-black">
       <Navbar />
 
-      <main className="flex-1 w-full max-w-3xl mx-auto px-6 py-12">
-        <div className="mb-10">
-          <h1 className={cn("font-serif text-4xl font-light mb-2", tokens.colors.text.primary)}>
-            Settings
+      <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-16">
+        <div className="mb-12">
+          <h1 className="mb-2 text-4xl font-light text-white">
+            Account Settings
           </h1>
-          <p className={cn("font-light", tokens.colors.text.tertiary)}>
-            Manage your profile and account preferences.
+          <p className="font-light text-neutral-500">
+            Manage your profile and preferences.
           </p>
         </div>
 
-        <div className="space-y-6">
+        <div className="space-y-8">
           {/* Profile Section */}
-          <section className={cn(
-            "rounded-xl border p-6",
-            tokens.colors.border.subtle,
-            tokens.colors.background.surface
-          )}>
-            <h2 className={cn("text-lg font-medium mb-6", tokens.colors.text.primary)}>Profile</h2>
-            
+          <div className="border border-neutral-800 bg-neutral-900/50 p-8">
+            <h2 className="mb-6 text-lg font-light tracking-wide text-white uppercase">
+              Profile
+            </h2>
+
             <div className="flex items-center gap-6">
               <div className="relative">
                 {user.image ? (
                   <img
                     src={user.image}
                     alt={user.name || "User"}
-                    className="h-20 w-20 rounded-full object-cover border-2 border-neutral-800"
+                    className="h-20 w-20 border-2 border-neutral-800 bg-neutral-900 object-cover"
                   />
                 ) : (
-                  <div className="flex h-20 w-20 items-center justify-center rounded-full bg-neutral-800 border-2 border-neutral-700">
-                    <User className="h-8 w-8 text-neutral-400" />
+                  <div className="flex h-20 w-20 items-center justify-center border-2 border-neutral-800 bg-neutral-900">
+                    <User className="h-8 w-8 text-neutral-500" />
                   </div>
                 )}
               </div>
-              
+
               <div className="space-y-1">
-                <h3 className={cn("text-xl font-medium", tokens.colors.text.primary)}>
+                <h3 className="text-xl font-medium text-white">
                   {user.name || "User"}
                 </h3>
-                <p className={cn("text-sm", tokens.colors.text.tertiary)}>
+                <p className="text-sm font-light text-neutral-500">
                   {user.email}
                 </p>
               </div>
             </div>
-          </section>
+          </div>
 
-          {/* Danger Zone */}
-          <section className={cn(
-            "rounded-xl border border-red-900/30 bg-red-950/10 p-6"
-          )}>
-            <h2 className="text-lg font-medium text-red-400 mb-2">Danger Zone</h2>
-            <p className="text-sm text-red-400/60 mb-6">
-              Sign out of your account on this device.
-            </p>
-            
-            <button
-              onClick={handleLogout}
-              className="inline-flex items-center gap-2 rounded-lg border border-red-900/50 bg-red-950/20 px-4 py-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-950/40 hover:text-red-300"
-            >
-              <LogOut className="h-4 w-4" />
-              Sign Out
-            </button>
-          </section>
+          {/* Account Actions */}
+          <div className="border border-neutral-800 bg-neutral-900/50 p-8">
+            <h2 className="mb-6 text-lg font-light tracking-wide text-white uppercase">
+              Account
+            </h2>
+
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-800 py-3">
+                <div>
+                  <div className="text-sm font-light text-white">
+                    Sign out of this device
+                  </div>
+                  <div className="mt-1 text-xs font-light text-neutral-500">
+                    You can sign back in anytime
+                  </div>
+                </div>
+                <button
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-2 border border-neutral-800 bg-neutral-900 px-4 py-2 text-sm font-light text-neutral-400 transition hover:border-red-500/30 hover:text-red-400"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </main>
 

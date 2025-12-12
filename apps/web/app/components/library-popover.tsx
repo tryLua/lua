@@ -10,7 +10,7 @@ interface LibraryPopoverProps {
   components: Component[];
   onSelectComponent?: (component: Component) => void;
   onSelectAll?: () => void;
-  anchorRef?: React.RefObject<HTMLElement>;
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 export function LibraryPopover({
@@ -62,7 +62,8 @@ export function LibraryPopover({
     };
     if (isOpen) {
       document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
+      return () =>
+        document.removeEventListener("mousedown", handleClickOutside);
     }
   }, [isOpen, onClose, anchorRef]);
 
@@ -82,15 +83,15 @@ export function LibraryPopover({
           left: `${position.left}px`,
         }}
         className={cn(
-          "z-50 w-[500px] max-h-[500px] overflow-hidden",
+          "z-50 max-h-[500px] w-[500px] overflow-hidden",
           "border shadow-2xl backdrop-blur-sm",
-          tokens.colors.background.elevated,
+          tokens.colors.background.surface,
           tokens.colors.border.subtle,
-          "animate-in fade-in-0 zoom-in-95 duration-200"
+          "animate-in fade-in-0 zoom-in-95 duration-200",
         )}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-800">
+        <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-blue-400" />
             <h3 className="text-sm font-semibold text-neutral-100">
@@ -104,14 +105,14 @@ export function LibraryPopover({
             {components.length > 0 && onSelectAll && (
               <button
                 onClick={onSelectAll}
-                className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                className="text-xs text-blue-400 transition-colors hover:text-blue-300"
               >
                 Select All
               </button>
             )}
             <button
               onClick={onClose}
-              className="text-neutral-400 hover:text-neutral-200 transition-colors"
+              className="text-neutral-400 transition-colors hover:text-neutral-200"
             >
               <X className="h-4 w-4" />
             </button>
@@ -119,13 +120,13 @@ export function LibraryPopover({
         </div>
 
         {/* Content */}
-        <div className="overflow-y-auto max-h-[420px] custom-scrollbar">
+        <div className="custom-scrollbar max-h-[420px] overflow-y-auto">
           {components.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
-              <div className="h-16 w-16 rounded-full bg-neutral-800/50 flex items-center justify-center mb-4">
+            <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
+              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-neutral-800/50">
                 <Sparkles className="h-8 w-8 text-neutral-600" />
               </div>
-              <p className="text-sm text-neutral-400 mb-1">
+              <p className="mb-1 text-sm text-neutral-400">
                 No components saved yet
               </p>
               <p className="text-xs text-neutral-600">
@@ -169,7 +170,10 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
       PRICING: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
       FAQ: "text-orange-400 bg-orange-500/10 border-orange-500/20",
     };
-    return colors[category] || "text-neutral-400 bg-neutral-500/10 border-neutral-500/20";
+    return (
+      colors[category] ||
+      "text-neutral-400 bg-neutral-500/10 border-neutral-500/20"
+    );
   };
 
   const getStyleBadge = (style: string) => {
@@ -195,17 +199,17 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
       className={cn(
         "group relative flex items-start gap-3 p-3 text-left transition-all",
         "border border-neutral-800 bg-neutral-900/30",
-        "hover:border-neutral-700 hover:bg-neutral-800/50 cursor-pointer"
+        "cursor-pointer hover:border-neutral-700 hover:bg-neutral-800/50",
       )}
     >
       {/* Component Preview */}
       <div
         className={cn(
-          "flex-shrink-0 w-20 h-16 border overflow-hidden",
+          "flex h-16 w-20 flex-shrink-0 items-center justify-center border font-mono text-xs",
           "bg-gradient-to-br from-neutral-900 to-neutral-800",
           component.theme === "DARK"
-            ? "border-neutral-700"
-            : "border-neutral-600"
+            ? "border-neutral-700 text-neutral-500"
+            : "border-neutral-600 text-neutral-400",
         )}
       >
         {component.screenshot ? (
@@ -223,12 +227,12 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
       </div>
 
       {/* Component Info */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 mb-1.5">
+      <div className="min-w-0 flex-1">
+        <div className="mb-1.5 flex items-center gap-2">
           <span
             className={cn(
-              "inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium border",
-              getCategoryColor(component.category)
+              "inline-flex items-center border px-1.5 py-0.5 text-[10px] font-medium",
+              getCategoryColor(component.category),
             )}
           >
             {component.category}
@@ -239,23 +243,23 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
           </span>
         </div>
 
-        <h4 className="text-xs font-medium text-neutral-200 mb-1 truncate group-hover:text-white">
+        <h4 className="mb-1 truncate text-xs font-medium text-neutral-200 group-hover:text-white">
           {component.variantName.replace(/_/g, " ")}
         </h4>
 
         {component.description && (
-          <p className="text-[10px] text-neutral-500 line-clamp-2 leading-relaxed">
+          <p className="line-clamp-2 text-[10px] leading-relaxed text-neutral-500">
             {component.description}
           </p>
         )}
 
         {/* Tags */}
         {component.tags && component.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1 mt-2">
+          <div className="mt-2 flex flex-wrap gap-1">
             {component.tags.slice(0, 3).map((tag, idx) => (
               <span
                 key={idx}
-                className="px-1.5 py-0.5 text-[9px] bg-neutral-800/50 text-neutral-500 border border-neutral-700/50"
+                className="border border-neutral-700/50 bg-neutral-800/50 px-1.5 py-0.5 text-[9px] text-neutral-500"
               >
                 {tag}
               </span>
@@ -269,7 +273,7 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
         )}
 
         {/* Feature Flags */}
-        <div className="flex gap-2 mt-2 text-[9px] text-neutral-600">
+        <div className="mt-2 flex gap-2 text-[9px] text-neutral-600">
           {component.hasImage && <span>🖼️ Image</span>}
           {component.hasVideo && <span>🎬 Video</span>}
           {component.hasForm && <span>📝 Form</span>}
@@ -277,7 +281,7 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
       </div>
 
       {/* Hover indicator */}
-      <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity">
+      <div className="absolute top-1/2 right-2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100">
         <div className="text-neutral-400">→</div>
       </div>
     </button>

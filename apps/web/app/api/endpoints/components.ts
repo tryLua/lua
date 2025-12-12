@@ -11,7 +11,7 @@ export const componentsApi = {
       limit?: number;
       offset?: number;
       category?: string;
-    }
+    },
   ) => {
     return apiClient.get<ComponentsResponse>(`/api/components/${userId}`, {
       params: params as Record<string, string | number | boolean | undefined>,

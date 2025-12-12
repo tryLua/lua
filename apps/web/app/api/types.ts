@@ -16,6 +16,8 @@ export interface Project {
   sandboxId?: string;
   sandboxUrl?: string;
   sandboxExpiresAt?: string;
+  visibility: "PUBLIC" | "PRIVATE";
+  isPaid: boolean;
 }
 
 export interface ProjectFile {
@@ -35,6 +37,7 @@ export interface BillingInfo {
   plan_price: number;
   plan_credits: number;
   can_buy_addon: boolean;
+  total_credits_used?: number;
 }
 
 export interface Transaction {
@@ -44,6 +47,7 @@ export interface Transaction {
   description: string;
   createdAt: string;
   balance: number;
+  modelUsed?: string;
 }
 
 export interface CreateJobRequest {

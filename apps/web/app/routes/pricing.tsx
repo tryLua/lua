@@ -8,7 +8,10 @@ import Footer from "../components/footer";
 export function meta() {
   return [
     { title: "Pricing - Lua" },
-    { name: "description", content: "Simple, transparent pricing for everyone." },
+    {
+      name: "description",
+      content: "Simple, transparent pricing for everyone.",
+    },
   ];
 }
 
@@ -27,31 +30,45 @@ export default function PricingPage() {
   };
 
   return (
-    <div className={cn("min-h-screen flex flex-col", tokens.colors.background.root)}>
+    <div
+      className={cn(
+        "flex min-h-screen flex-col",
+        tokens.colors.background.root,
+      )}
+    >
       {/* Navbar */}
-      <nav className={cn(
-        "sticky top-0 flex h-14 w-full items-center justify-between border-b z-50",
-        tokens.colors.background.surface,
-        tokens.colors.border.subtle
-      )}>
-        <div className={cn(
-          "mt-px flex w-72 items-center gap-1 border-r px-4 py-2.5",
-          tokens.colors.border.subtle
-        )}>
+      <nav
+        className={cn(
+          "sticky top-0 z-50 flex h-14 w-full items-center justify-between border-b",
+          tokens.colors.background.surface,
+          tokens.colors.border.subtle,
+        )}
+      >
+        <div
+          className={cn(
+            "mt-px flex w-72 items-center gap-1 border-r px-4 py-2.5",
+            tokens.colors.border.subtle,
+          )}
+        >
           <img src="/icon.svg" className="h-9 w-9" alt="" />
-          <Link to="/" className={cn("text-lg uppercase", tokens.colors.text.primary)}>
+          <Link
+            to="/"
+            className={cn("text-lg uppercase", tokens.colors.text.primary)}
+          >
             Lua.
           </Link>
         </div>
-        <div className={cn(
-          "flex h-full items-center divide-x lowercase",
-          tokens.colors.border.subtle,
-          tokens.colors.text.primary
-        )}>
+        <div
+          className={cn(
+            "flex h-full items-center divide-x lowercase",
+            tokens.colors.border.subtle,
+            tokens.colors.text.primary,
+          )}
+        >
           <Link
             className={cn(
-              "flex h-full items-center justify-center px-6 hover:bg-neutral-800 transition-colors",
-              tokens.colors.text.primary
+              "flex h-full items-center justify-center px-6 transition-colors hover:bg-neutral-800",
+              tokens.colors.text.primary,
             )}
             to="/"
           >
@@ -61,8 +78,8 @@ export default function PricingPage() {
             <button
               onClick={handleLogout}
               className={cn(
-                "flex h-full items-center justify-center px-6 hover:bg-neutral-800 transition-colors cursor-pointer",
-                tokens.colors.text.primary
+                "flex h-full cursor-pointer items-center justify-center px-6 transition-colors hover:bg-neutral-800",
+                tokens.colors.text.primary,
               )}
             >
               Log out
@@ -70,7 +87,7 @@ export default function PricingPage() {
           ) : (
             <Link
               to="/login"
-              className="flex h-full items-center justify-center bg-blue-600 px-6 font-medium lowercase hover:bg-blue-700 text-white"
+              className="flex h-full items-center justify-center bg-blue-600 px-6 font-medium text-white lowercase hover:bg-blue-700"
             >
               Log in
             </Link>
