@@ -269,6 +269,7 @@ model Component {
   layout               ComponentLayout
   style                ComponentStyle
   theme                ComponentTheme
+  screenshot           String?
   variantName          String
   visualDensity        VisualDensity          @default(MEDIUM)
   hasImage             Boolean                @default(false)
@@ -293,7 +294,7 @@ model Component {
 }
 
 model user_components {
-  id          String    @id
+  id          String    @id @default(cuid())
   userId      String
   componentId String
   savedAt     DateTime  @default(now())
@@ -388,4 +389,5 @@ enum ComponentStyle {
 enum ComponentTheme {
   LIGHT
   DARK
+  BOTH
 }

@@ -66,6 +66,8 @@ Return ONLY valid JSON with this exact structure:
 {
   "category": "HERO|FEATURE|CTA|SOCIAL_PROOF|NAV|FOOTER|PRICING|FAQ",
   "layout": "CENTER|SPLIT_LEFT|SPLIT_RIGHT|GRID_2|GRID_3|GRID_4|BENTO|LIST|MASONRY",
+  "style": "MINIMAL|CORPORATE|NEOBRUTALISM|GLASSMORPHIC|WEB3_FUTURISTIC|CLASSIC",
+  "theme": "LIGHT|DARK|BOTH",
   "variant_name": "snake_case_descriptive_name",
   "visual_density": "LOW|MEDIUM|HIGH",
   "has_image": true|false,

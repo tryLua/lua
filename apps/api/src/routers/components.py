@@ -38,10 +38,10 @@ async def get_user_components(
         where_clause = {"userId": user_id}
         
         # Find user with their saved components
-        user_components = await db.usercomponent.find_many(
+        user_components = await db.user_components.find_many(
             where=where_clause,
             include={
-                "component": True  # Include full component details
+                "components": True  # Include full component details
             },
             order={"savedAt": "desc"},
             skip=offset,
@@ -51,7 +51,7 @@ async def get_user_components(
         # Filter by category if provided
         components = []
         for uc in user_components:
-            component = uc.component
+            component = uc.components
             if component:
                 # Apply category filter if specified
                 if category and component.category != category:
@@ -63,6 +63,7 @@ async def get_user_components(
                     "layout": component.layout,
                     "style": component.style,
                     "theme": component.theme,
+                    "screenshot": component.screenshot,  # Add screenshot URL
                     "variantName": component.variantName,
                     "visualDensity": component.visualDensity,
                     "hasImage": component.hasImage,
@@ -78,7 +79,7 @@ async def get_user_components(
                 })
         
         # Get total count for pagination
-        total = await db.usercomponent.count(where=where_clause)
+        total = await db.user_components.count(where=where_clause)
         
         return {
             "components": components,

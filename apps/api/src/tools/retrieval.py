@@ -229,7 +229,7 @@ async def get_user_library(user_id: str, limit: int = 10) -> str:
         print(f"📚 Fetching library for user: {user_id}")
         
         # Query user's saved components with full component details
-        user_components = await db.usercomponent.find_many(
+        user_components = await db.user_components.find_many(
             where={"userId": user_id},
             include={"component": True},
             order={"savedAt": "desc"},

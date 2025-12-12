@@ -46,11 +46,11 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             # Global Scan logic temporarily disabled/removed as per request
             pass
             
-            return {"status": "success", "id": None "type": "design_system"}
+            return {"status": "success", "id": None, "type": "design_system"}
             
         elif request.type == "COMPONENT_CAPTURE":
             # --- LIMIT CHECK ---
-            user = await db.usercomponent.find_unique(where={"id": request.user_id})
+            user = await db.user.find_unique(where={"id": request.user_id})
             if not user:
                 raise HTTPException(status_code=404, detail="User not found")
                 
@@ -62,7 +62,7 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 from src.config.pricing import FREE_COMPONENT_CAPTURE_LIMIT
                 limit = FREE_COMPONENT_CAPTURE_LIMIT
                 
-                current_count = await db.component.count(where={"userId": request.user_id})
+                current_count = await db.user_components.count(where={"userId": request.user_id})
                 logger.info(f"📊 Capture Count: {current_count}/{limit}")
                 
                 if current_count >= limit:
@@ -98,6 +98,8 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 screenshot_base64=screenshot_base64_clean,
                 formatted_spec=formatted_spec
             )
+
+            print(extracted_component)
             
             # Generate embedding from description
             logger.info("embeddings generation...")
@@ -120,8 +122,9 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 # Granular classification
                 "category": extracted_component.get("category", "FEATURE"),
                 "layout": extracted_component.get("layout", "CENTER"),
-                "style": extracted_component.get("style", "MINIMALIST"),  # Default style
+                "style": extracted_component.get("style", "MINIMAL"),  # Default style
                 "theme": extracted_component.get("theme", "LIGHT"),    # Default theme
+                "screenshot": component_data.get("screenshot"),
                 "variantName": extracted_component.get("variant_name", "generated_component"),
                 "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
                 
@@ -150,7 +153,7 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 )
             
             # Link component to user via UserComponent join table
-            await db.usercomponent.create(data={
+            await db.user_components.create(data={
                 "userId": request.user_id,
                 "componentId": component.id
             })
