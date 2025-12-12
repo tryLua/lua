@@ -111,7 +111,7 @@ async def cancel_subscription(
         logger.error(f"Subscription cancel error: {e}")
         raise HTTPException(status_code=500, detail="Failed to cancel subscription")
 
-@router.get("/library")
+@router.get("/{user_id}/library")
 async def get_user_library(
     user_id: str,
     current_user: dict = Depends(get_current_user),
@@ -127,4 +127,5 @@ async def get_user_library(
         )
         return components
     except Exception as e:
+        logger.error(f"Error getting user library: {e}")
         raise HTTPException(status_code=500, detail=str(e))

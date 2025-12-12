@@ -86,6 +86,14 @@ class Config:
     LANGFUSE_BASE_URL: str = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com")
     
     # =========================================================================
+    # GOOGLE CLOUD STORAGE
+    # =========================================================================
+    # Path to service account JSON or its content
+    GCP_CREDENTIALS_JSON: str = os.getenv("GCP_CREDENTIALS_JSON", "")
+    # Bucket name
+    GCP_STORAGE_BUCKET: str = os.getenv("GCP_STORAGE_BUCKET", "")
+    
+    # =========================================================================
     # PRICING (Credits System)
     # See pricing.py for full configuration
     # =========================================================================

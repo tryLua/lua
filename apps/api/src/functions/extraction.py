@@ -7,6 +7,7 @@ from typing import Dict, Any, Optional, Literal
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.output_parsers import JsonOutputParser
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 from pathlib import Path
 
@@ -89,25 +90,25 @@ async def process_global_scan(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         print(f"Error extracting Design System: {e}")
         raise e
 
+async def process_component_capture(raw_html: Optional[str] = None, styles: Optional[Dict[str, Any]] = None, screenshot_base64: Optional[str] = None, formatted_spec: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Reconstructs a React component from screenshot and parsed data.
+    """
+    
+    # System Instruction from User
+    system_instruction = load_prompt("component_capture_v2.xml")
 
-async def process_component_capture(
-    screenshot_base64: Optional[str] = None, 
-    formatted_spec: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
-    """
-    Reconstructs a React component from a screenshot and/or formatted JSON spec.
-    Uses vision-capable LLM if screenshot is provided.
-    """
-    from langchain_core.messages import HumanMessage
-    
-    # Build user prompt
-    user_content = load_prompt("component_reconstruction.txt")
     if formatted_spec:
-        user_content += f"\n\nStructured Component Data:\n{json.dumps(formatted_spec, indent=2)}"
+        user_content = f"Component Specification (Text Format):\n{formatted_spec}"
+    elif raw_html and styles:
+        user_content = f"HTML Structure: {raw_html}\nComputed Styles: {json.dumps(styles)}"
+    else:
+        user_content = "Please analyze the attached screenshot and regenerate the component."
     
-    messages = []
-    
-    # If screenshot provided, use multimodal input
+    messages = [
+        ("system", system_instruction)
+    ]
+
     if screenshot_base64:
         # Prepare multimodal message
         messages.append(
@@ -129,7 +130,6 @@ async def process_component_capture(
         ai_message = await llm.ainvoke(messages)
         generated_code = ai_message.content.strip()
         
-        # Cleanup potential markdown code blocks
         # Cleanup potential markdown code blocks
         if generated_code.startswith("```"):
             # This robustly handles ```, ```jsx, ```javascript, etc. by finding the first newline.

@@ -272,6 +272,10 @@ DODO_PRODUCT_IDS = {
 }
 
 
+# Load at module level
+FREE_COMPONENT_CAPTURE_LIMIT = _get_int("FREE_COMPONENT_CAPTURE_LIMIT", 4)
+
+
 # =====================================================
 # SUMMARY: Environment Variables Reference
 # =====================================================
@@ -282,6 +286,7 @@ CREDITS CONFIG (all optional, has defaults):
 FREE_CREDITS=2.00           # Credits for free users per period (float)
 FREE_RESET_PERIOD=WEEKLY    # DAILY, WEEKLY, MONTHLY, or LIFETIME
 FREE_FEATURES=...           # Comma-separated feature list
+FREE_COMPONENT_CAPTURE_LIMIT=4 # Max components a free user can capture
 
 PRO_CREDITS=50.00           # Credits for pro users per period (float)
 PRO_PRICE_CENTS=4000        # $40.00

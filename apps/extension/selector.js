@@ -285,7 +285,7 @@ export function startSelectionMode(onCaptureComplete) {
         };
 
         // Initialize identification
-        findFixedElements();
+        // findFixedElements(); // Moved to loop
 
         // Calculate viewport height (or element visible height)
         // If element scroll, step size is clientHeight. If window scroll, step is innerHeight.
@@ -294,12 +294,7 @@ export function startSelectionMode(onCaptureComplete) {
         try {
             while (currentY < totalHeight) {
 
-                // Smart Hiding: Show fixed headers at the top (Y=0), hide them as we scroll down
-                if (currentY === 0) {
-                    showFixed();
-                } else {
-                    hideFixed();
-                }
+
 
                 if (isElementScrollable) {
                     // Scroll the ELEMENT
@@ -314,6 +309,13 @@ export function startSelectionMode(onCaptureComplete) {
 
                 // Wait for scroll/render (Double RAF ensures we wait for the next paint)
                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+                // Re-evaluate properties for every chunk to handle sticky headers/elements correctly
+                showFixed();
+                findFixedElements();
+                if (currentY > 0) {
+                    hideFixed();
+                }
 
                 // Capture visible tab
                 const chunkDataUrl = await new Promise((resolve) => {
@@ -418,33 +420,7 @@ export function startSelectionMode(onCaptureComplete) {
         return canvas.toDataURL('image/webp', 0.8);
     }
 
-    function cropScreenshot(dataUrl, rect) {
-        return new Promise((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                // Optimization: Force 1x output scale
-                const deviceRatio = window.devicePixelRatio;
-                const outputRatio = 1;
 
-                canvas.width = rect.width * outputRatio;
-                canvas.height = rect.height * outputRatio;
-
-                const ctx = canvas.getContext('2d');
-
-                // Draw: scale down from device pixels to 1x pixels
-                ctx.drawImage(
-                    img,
-                    rect.left * deviceRatio, rect.top * deviceRatio, rect.width * deviceRatio, rect.height * deviceRatio,
-                    0, 0, rect.width * outputRatio, rect.height * outputRatio
-                );
-
-                // Optimization: WebP 0.8
-                resolve(canvas.toDataURL('image/webp', 0.8));
-            };
-            img.src = dataUrl;
-        });
-    }
 
     const keydownHandler = (e) => {
         if (e.key === "Escape") {
