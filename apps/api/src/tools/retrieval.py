@@ -12,11 +12,11 @@ import json
 # --- Input Schemas ---
 
 class SearchDesignSystemInput(BaseModel):
-    query: str = Field(description="Semantic query for the design system (e.g., 'Dark mode fintech', 'Playful e-commerce').")
+    query: str = Field(..., description="Semantic query for the design system (e.g., 'Dark mode fintech', 'Playful e-commerce').")
     limit: int = Field(default=3, description="Number of results to return.")
 
 class SearchComponentInput(BaseModel):
-    query: str = Field(description="Semantic query for the component (e.g., 'Bento grid hero', '3-column feature grid').")
+    query: str = Field(..., description="Semantic query for the component (e.g., 'Bento grid hero', '3-column feature grid').")
     category: Optional[str] = Field(default=None, description="Filter by category (HERO, FEATURE, CTA, etc.)")
     layout: Optional[str] = Field(default=None, description="Filter by layout (GRID_3, SPLIT_LEFT, etc.)")
     visual_density: Optional[str] = Field(default=None, description="Filter by density (LOW, MEDIUM, HIGH)")
@@ -25,7 +25,7 @@ class SearchComponentInput(BaseModel):
     limit: int = Field(default=3, description="Number of results to return.")
 
 class GetUserLibraryInput(BaseModel):
-    user_id: str = Field(description="The user's ID to fetch library components from.")
+    user_id: str = Field(..., description="The user's ID to fetch library components from.")
     limit: int = Field(default=10, description="Number of components to return.")
 
 # --- Tool Functions ---
@@ -116,7 +116,7 @@ async def search_components(
         
         # Use text-embedding-004 which outputs 768 dimensions (matches DB)
         embeddings = GoogleGenerativeAIEmbeddings(
-            model="models/gemini-embedding-001",
+            model="models/gemini-mbedding-001",
             config=types.EmbedContentConfig(output_dimensionality=768),
             google_api_key=api_key
         )

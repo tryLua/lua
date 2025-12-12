@@ -8,6 +8,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 from pathlib import Path
 
@@ -64,6 +65,43 @@ class ComponentSchema(BaseModel):
     props_definition: list[Dict[str, str]] = Field(
         description="List of props this component accepts (name, type, description)"
     )
+    
+    # Tags for filtering
+    tags: list[str] = Field(
+        description="List of Title Case keywords for filtering and discovery",
+        default=[]
+    )
+
+
+class ComponentMetadataSchema(BaseModel):
+    """Schema for structured metadata extraction from screenshot + code."""
+    category: Literal["HERO", "FEATURE", "CTA", "SOCIAL_PROOF", "NAV", "FOOTER", "PRICING", "FAQ"] = Field(
+        description="Primary function category of the component"
+    )
+    layout: Literal["CENTER", "SPLIT_LEFT", "SPLIT_RIGHT", "GRID_2", "GRID_3", "GRID_4", "BENTO", "LIST", "MASONRY"] = Field(
+        description="Layout structure of the component"
+    )
+    variant_name: str = Field(
+        description="Descriptive snake_case technical name"
+    )
+    visual_density: Literal["LOW", "MEDIUM", "HIGH"] = Field(
+        description="Content density level"
+    )
+    has_image: bool = Field(description="Contains image elements")
+    has_video: bool = Field(description="Contains video elements")
+    has_form: bool = Field(description="Contains form/input elements")
+    has_background_pattern: bool = Field(description="Has decorative background pattern")
+    description: str = Field(
+        description="Detailed semantic + visual description for RAG search"
+    )
+    props_definition: list[Dict[str, str]] = Field(
+        description="List of props (name, type, description)",
+        default=[]
+    )
+    tags: list[str] = Field(
+        description="Title Case keywords for filtering",
+        default=[]
+    )
 
 # --- Extraction Functions ---
 
@@ -90,12 +128,69 @@ async def process_global_scan(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         print(f"Error extracting Design System: {e}")
         raise e
 
+async def extract_component_metadata(screenshot_base64: str, generated_code: str) -> Dict[str, Any]:
+    """
+    Extracts structured metadata from screenshot + generated code.
+    This is the second AI call that analyzes the visual and code to produce
+    database-ready structured output.
+    """
+    parser = JsonOutputParser(pydantic_object=ComponentMetadataSchema)
+    
+    system_instruction = load_prompt("design_capture_to_embed.txt")
+    
+    user_content = f"""Analyze this component and extract structured metadata.
+
+## Generated React Code:
+```jsx
+{generated_code}
+```
+
+{parser.get_format_instructions()}"""
+    
+    messages = [
+        ("system", system_instruction),
+        HumanMessage(
+            content=[
+                {"type": "text", "text": user_content},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{screenshot_base64}"}
+                }
+            ]
+        )
+    ]
+    
+    try:
+        result = await (llm | parser).ainvoke(messages)
+        return result
+    except Exception as e:
+        print(f"Error extracting component metadata: {e}")
+        # Return defaults if metadata extraction fails
+        return {
+            "category": "FEATURE",
+            "layout": "CENTER",
+            "variant_name": "generated_component",
+            "visual_density": "MEDIUM",
+            "has_image": False,
+            "has_video": False,
+            "has_form": False,
+            "has_background_pattern": False,
+            "description": "Auto-generated from screenshot and code",
+            "props_definition": [],
+            "tags": []
+        }
+
+
 async def process_component_capture(raw_html: Optional[str] = None, styles: Optional[Dict[str, Any]] = None, screenshot_base64: Optional[str] = None, formatted_spec: Optional[str] = None) -> Dict[str, Any]:
     """
     Reconstructs a React component from screenshot and parsed data.
+    
+    Two-step process:
+    1. Generate React code from screenshot + spec
+    2. Extract structured metadata from screenshot + generated code
     """
     
-    # System Instruction from User
+    # Step 1: Generate React Code
     system_instruction = load_prompt("component_capture_v2.xml")
 
     if formatted_spec:
@@ -130,25 +225,29 @@ async def process_component_capture(raw_html: Optional[str] = None, styles: Opti
         ai_message = await llm.ainvoke(messages)
         generated_code = ai_message.content.strip()
         
-        # Cleanup potential markdown code blocks
-        if generated_code.startswith("```"):
-            # This robustly handles ```, ```jsx, ```javascript, etc. by finding the first newline.
-            generated_code = generated_code.split('\n', 1)[1] if '\n' in generated_code else ''
-        if generated_code.endswith("```"):
-            generated_code = generated_code.rsplit("```", 1)[0].rstrip()
+        # Step 2: Extract structured metadata from screenshot + code
+        if screenshot_base64:
+            metadata = await extract_component_metadata(screenshot_base64, generated_code)
+        else:
+            # Fallback if no screenshot available
+            metadata = {
+                "category": "FEATURE",
+                "layout": "CENTER",
+                "variant_name": "generated_component",
+                "visual_density": "MEDIUM",
+                "has_image": False,
+                "has_video": False,
+                "has_form": False,
+                "has_background_pattern": False,
+                "description": "Auto-generated from specification",
+                "props_definition": [],
+                "tags": []
+            }
         
+        # Combine code with extracted metadata
         return {
-            "category": "FEATURE", # Default fallback
-            "layout": "CENTER",    # Default fallback
-            "variant_name": "generated_component",
-            "visual_density": "MEDIUM",
-            "has_image": False,
-            "has_video": False,
-            "has_form": False,
-            "has_background_pattern": False,
-            "react_code": generated_code.strip(),
-            "description": "Auto-generated from screenshot and JSON",
-            "props_definition": []
+            **metadata,
+            "react_code": generated_code.strip()
         }
     except Exception as e:
         print(f"Error reconstructing Component: {e}")
