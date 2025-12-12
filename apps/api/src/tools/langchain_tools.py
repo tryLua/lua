@@ -5,13 +5,13 @@ from e2b_code_interpreter import Sandbox
 from src.tools.actions import save_content, read_content, run_command
 
 class CreateOrUpdateFilesInput(BaseModel):
-    files: List[dict] = Field(description="List of files to create or update. Each item must have 'path' (relative) and 'content'.")
+    files: List[dict] = Field(..., description="List of files to create or update. Each item must have 'path' (relative) and 'content'.")
 
 class ReadFilesInput(BaseModel):
-    paths: List[str] = Field(description="List of relative paths to read.")
+    paths: List[str] = Field(..., description="List of relative paths to read.")
 
 class TerminalInput(BaseModel):
-    command: str = Field(description="Shell command to execute.")
+    command: str = Field(..., description="Shell command to execute.")
 
 class E2BToolSet:
     def __init__(self, sandbox: Sandbox):

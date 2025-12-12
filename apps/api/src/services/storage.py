@@ -84,9 +84,23 @@ class StorageService:
             return None
 
         try:
+            # Validate input
+            if not base64_image or not base64_image.strip():
+                logger.warning("Empty base64 image provided, skipping upload")
+                return None
+            
             # Clean base64 string
             if "base64," in base64_image:
-                base64_image = base64_image.split("base64,")[1]
+                parts = base64_image.split("base64,")
+                if len(parts) < 2 or not parts[1].strip():
+                    logger.warning("Malformed base64 image (empty after prefix), skipping upload")
+                    return None
+                base64_image = parts[1]
+            
+            # Validate we have actual content
+            if not base64_image.strip():
+                logger.warning("Empty base64 content after cleaning, skipping upload")
+                return None
             
             image_data = base64.b64decode(base64_image)
             

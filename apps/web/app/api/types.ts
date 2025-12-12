@@ -65,7 +65,8 @@ export interface Component {
   category: "HERO" | "FEATURE" | "CTA" | "SOCIAL_PROOF" | "NAV" | "FOOTER" | "PRICING" | "FAQ";
   layout: "CENTER" | "SPLIT_LEFT" | "SPLIT_RIGHT" | "GRID_2" | "GRID_3" | "GRID_4" | "BENTO" | "LIST" | "MASONRY";
   style: "MINIMAL" | "CORPORATE" | "NEOBRUTALISM" | "GLASSMORPHIC" | "WEB3_FUTURISTIC" | "CLASSIC";
-  theme: "LIGHT" | "DARK";
+  theme: "LIGHT" | "DARK" | "BOTH";
+  screenshot?: string;  // Screenshot URL from GCP
   variantName: string;
   visualDensity: "LOW" | "MEDIUM" | "HIGH";
   hasImage: boolean;

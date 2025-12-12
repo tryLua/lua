@@ -29,7 +29,7 @@ export function LibraryPopover({
     if (isOpen && anchorRef?.current && popoverRef.current) {
       const anchorRect = anchorRef.current.getBoundingClientRect();
       const popoverRect = popoverRef.current.getBoundingClientRect();
-      
+
       setPosition({
         top: anchorRect.top - popoverRect.height - 10,
         left: anchorRect.left,
@@ -198,17 +198,28 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
         "hover:border-neutral-700 hover:bg-neutral-800/50 cursor-pointer"
       )}
     >
-      {/* Component Preview Placeholder */}
+      {/* Component Preview */}
       <div
         className={cn(
-          "flex-shrink-0 w-20 h-16 border flex items-center justify-center text-xs font-mono",
+          "flex-shrink-0 w-20 h-16 border overflow-hidden",
           "bg-gradient-to-br from-neutral-900 to-neutral-800",
           component.theme === "DARK"
-            ? "border-neutral-700 text-neutral-500"
-            : "border-neutral-600 text-neutral-400"
+            ? "border-neutral-700"
+            : "border-neutral-600"
         )}
       >
-        {component.theme === "DARK" ? "🌙" : "☀️"}
+        {component.screenshot ? (
+          <img
+            src={component.screenshot}
+            alt={component.variantName}
+            className="w-full h-full object-cover object-top"
+            loading="lazy"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-xs font-mono text-neutral-500">
+            {component.theme === "DARK" ? "🌙" : "☀️"}
+          </div>
+        )}
       </div>
 
       {/* Component Info */}

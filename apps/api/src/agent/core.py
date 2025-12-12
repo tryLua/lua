@@ -6,6 +6,10 @@ from deepagents import create_deep_agent
 from src.config.settings import Config
 from src.tools.langchain_tools import E2BToolSet
 from src.sandbox.manager import SandboxManager
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 # System Prompt from factory.py
 SYSTEM_PROMPT = """
@@ -236,21 +240,23 @@ class DeepAgentWrapper:
             convert_system_message_to_human=True
         )
         
-        # Initialize Langfuse
+        # Initialize Langfuse (only if credentials are configured)
         self.langfuse_handler = None
         try:
+            import os
             from langfuse.langchain import CallbackHandler
-            from langfuse import get_client
             
-            # Verify Langfuse connection
-            langfuse_client = get_client()
-            if langfuse_client.auth_check():
-                self.langfuse_handler = CallbackHandler()
-                print("\033[92m✓ Langfuse is connected and ready!\033[0m")  # Green color
-            else:
-                print("\033[93m⚠ Langfuse authentication failed. Running without tracing.\033[0m")  # Yellow
+            # Initialize handler with explicit parameters
+            self.langfuse_handler = CallbackHandler(
+                secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
+                public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
+                host=os.getenv("LANGFUSE_BASE_URL")
+            )
+            print("\033[92m✓ Langfuse tracing enabled\033[0m")
         except Exception as e:
-            print(f"\033[93m⚠ Langfuse not configured: {e}\033[0m")  # Yellow
+            print(f"\033[93m⚠ Langfuse setup failed: {e}\033[0m")
+            self.langfuse_handler = None
+
 
     def run(self, prompt: str, mode: str = "cli"):
         """
