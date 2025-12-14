@@ -97,7 +97,7 @@ class PointsService:
         user_id: str,
         estimated_input_tokens: int = 50000,
         estimated_output_tokens: int = 10000,
-        model_id: str = "gemini-2.5-pro",
+        model_id: str = "gemini-2.5-flash",
         project_id: Optional[str] = None,
     ) -> dict:
         """
@@ -509,7 +509,7 @@ class PointsService:
 
 async def estimate_credits_for_prompt(
     prompt: str,
-    model_id: str = "gemini-2.5-pro",
+    model_id: str = "gemini-2.5-flash",
     context_tokens: int = 0
 ) -> float:
     """

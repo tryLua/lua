@@ -36,12 +36,27 @@ class ModelConfig:
 # =====================================================
 
 MODELS: dict[str, ModelConfig] = {
-    # Free tier model - cost-effective, good for simple tasks
-    "gemini-flash-lite": ModelConfig(
-        id="gemini-flash-lite",
+    # Fast model - good balance of speed and quality
+    "gemini-2.0-flash": ModelConfig(
+        id="gemini-2.0-flash",
         provider="google",
-        model_name="gemini-flash-latest",  # Actual API model name
-        display_name="gemini-flash-latest",
+        model_name="gemini-2.0-flash",  # Actual API model name
+        display_name="Gemini 2.0 Flash",
+        tier="free",
+        cost_per_1m_input=0.10,
+        cost_per_1m_output=0.40,
+        max_tokens=8192,
+        supports_streaming=True,
+        supports_vision=True,
+        rpm_limit=60,
+    ),
+    
+    # Free tier model - cost-effective, good for simple tasks
+    "gemini-2.5-flash": ModelConfig(
+        id="gemini-2.5-flash",
+        provider="google",
+        model_name="gemini-2.5-flash",  # Actual API model name (corrected)
+        display_name="Gemini 2.5 Flash",
         tier="free",
         cost_per_1m_input=0.10,
         cost_per_1m_output=0.40,
@@ -52,11 +67,11 @@ MODELS: dict[str, ModelConfig] = {
     ),
     
     # Pro tier model - powerful, better code generation
-    "gemini-flash-latest": ModelConfig(
-        id="gemini-flash-latest",
+    "gemini-2.5-pro": ModelConfig(
+        id="gemini-2.5-pro",
         provider="google",
-        model_name="gemini-flash-latest",  # Update when stable
-        display_name="gemini-flash-latest",
+        model_name="gemini-2.5-pro",  # Actual API model name
+        display_name="Gemini 2.5 Pro",
         tier="pro",
         cost_per_1m_input=2.00,
         cost_per_1m_output=12.00,
@@ -69,8 +84,8 @@ MODELS: dict[str, ModelConfig] = {
 
 # Default models for each tier
 DEFAULT_MODELS = {
-    "free": "gemini-flash-latest",
-    "pro": "gemini-2.5-flash",  # Pro users get the more powerful 2.5 model
+    "free": "gemini-2.5-flash",
+    "pro": "gemini-2.5-pro",
 }
 
 

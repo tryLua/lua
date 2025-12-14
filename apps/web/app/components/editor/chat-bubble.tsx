@@ -1,5 +1,7 @@
 import { Brain, FilePlus, FileText, Loader2 } from "lucide-react";
 import type { FileNode, Message } from "./types";
+import { ThinkingBlock } from "./thinking-block";
+import { FEATURES } from "../../config/features";
 
 interface ChatBubbleProps {
   message: Message;
@@ -29,18 +31,33 @@ export function ChatBubble({
         <span className="text-[10px] font-bold tracking-wider text-neutral-600 uppercase">
           {isAssistant ? "Lua" : "You"}
         </span>
-        {message.status === "generating" && (
-          <Loader2 className="h-3 w-3 animate-spin text-neutral-600" />
+        {message.status === "stopped" && (
+          <span className="text-[9px] text-orange-500">Stopped</span>
+        )}
+        {message.status === "error" && (
+          <span className="text-[9px] text-red-500">Failed</span>
         )}
       </div>
 
       <div
         className={`max-w-[95%] border p-3 text-xs leading-relaxed font-light ${
           isAssistant
-            ? "border-neutral-800 bg-neutral-900/50 text-neutral-400"
+            ? message.status === "error"
+              ? "border-red-800/50 bg-red-900/20 text-red-400"
+              : "border-neutral-800 bg-neutral-900/50 text-neutral-400"
             : "border-neutral-800 bg-neutral-800 text-white"
         }`}
       >
+        {/* Thinking blocks - only show for assistant when feature is enabled */}
+        {isAssistant &&
+          FEATURES.showThinkingBlocks &&
+          message.thinkingBlocks &&
+          message.thinkingBlocks.length > 0 && (
+            <div className="mb-3">
+              <ThinkingBlock blocks={message.thinkingBlocks} />
+            </div>
+          )}
+
         {/* Thinking/Reasoning block - only show for assistant */}
         {isAssistant &&
           message.activities?.some((a) => a.type === "task_summary") && (
@@ -59,10 +76,22 @@ export function ChatBubble({
           )}
 
         {/* Message content */}
-        <div className="whitespace-pre-wrap">{message.content}</div>
+        {message.status === "generating" && !message.content ? (
+          <div className="flex items-center gap-2 text-neutral-500">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            <span className="text-[10px]">Thinking...</span>
+          </div>
+        ) : (
+          <div className="whitespace-pre-wrap">{message.content}</div>
+        )}
+        
+        {/* Show stopped message */}
+        {message.status === "stopped" && !message.content && (
+          <div className="text-[10px] text-orange-400">Generation stopped by user</div>
+        )}
 
         {/* File changes badges */}
-        {fileActivities.length > 0 && (
+        {FEATURES.showFileOperations && fileActivities.length > 0 && (
           <div className="mt-3 border-t border-neutral-800 pt-2">
             <div className="mb-2 flex items-center gap-1.5 text-[9px] font-bold tracking-wider text-neutral-600 uppercase">
               <FileText className="h-2.5 w-2.5" />
@@ -71,9 +100,10 @@ export function ChatBubble({
             <div className="flex flex-wrap gap-1.5">
               {fileActivities.flatMap((activity, activityIndex) => {
                 const isRead = activity.content?.tool === "readFiles";
-                const files = isRead
-                  ? activity.content.files
-                  : activity.content.files || [];
+                const filesRaw = isRead
+                  ? activity.content?.files || []
+                  : activity.content?.files || [];
+                const files = Array.isArray(filesRaw) ? filesRaw : [filesRaw];
 
                 return files
                   .filter((f: any) => f)

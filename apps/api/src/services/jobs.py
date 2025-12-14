@@ -19,7 +19,7 @@ from prisma import Json
 from src.database.client import db
 from src.services.pubsub import PostgresPubSub, publish_job_event
 from src.services.points import PointsService, InsufficientCreditsError
-from src.functions.generate import generate_code
+from src.functions.generate_v2 import generate_code
 from src.config.models import get_model_for_user
 from src.config.pricing import calculate_credits
 

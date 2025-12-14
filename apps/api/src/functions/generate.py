@@ -194,6 +194,7 @@ async def generate_code(
     # --- Agent Execution ---
     # Build message list with conversation history
     messages_list = []
+    history_context = ""
     
     # IMPORTANT: Limit conversation history to prevent MALFORMED_FUNCTION_CALL
     # Gemini has token limits, and large history can cause tool calling errors
@@ -209,14 +210,21 @@ async def generate_code(
         else:
             print(f"📜 Loading {len(limited_history)} previous messages from frontend")
         
-        for msg in limited_history:
-            if msg.get('role') == 'user':
-                messages_list.append(HumanMessage(content=msg.get('content', '')))
-            elif msg.get('role') == 'assistant':
-                # Only add non-empty assistant messages
-                content = msg.get('content', '')
-                if content.strip():
-                    messages_list.append(AIMessage(content=content))
+        # Build XML-wrapped history for better context separation
+        history_context = "<previous_messages>\n"
+        history_context += "The following messages represent the conversation history up to this point.\n"
+        history_context += "Use this context to understand what has been discussed and built so far.\n\n"
+        
+        for i, msg in enumerate(limited_history, 1):
+            role = msg.get('role', 'unknown')
+            content = msg.get('content', '')
+            if role == 'user':
+                history_context += f"<user_message_{i}>\n{content}\n</user_message_{i}>\n\n"
+            elif role == 'assistant' and content.strip():
+                history_context += f"<assistant_message_{i}>\n{content}\n</assistant_message_{i}>\n\n"
+        
+        history_context += "</previous_messages>\n\n"
+        
     elif project_id:
         # Fallback: Load conversation history from database
         try:
@@ -231,11 +239,19 @@ async def generate_code(
             )
             if db_messages:
                 print(f"📜 Loading {len(db_messages)} previous messages from database (limited to {MAX_HISTORY_MESSAGES})")
-                for m in db_messages:
+                
+                # Build XML-wrapped history for better context separation
+                history_context = "<previous_messages>\n"
+                history_context += "The following messages represent the conversation history from the database.\n"
+                history_context += "Use this context to understand what has been discussed and built so far.\n\n"
+                
+                for i, m in enumerate(db_messages, 1):
                     if m.role == 'user':
-                        messages_list.append(HumanMessage(content=m.content))
+                        history_context += f"<user_message_{i}>\n{m.content}\n</user_message_{i}>\n\n"
                     elif m.role == 'assistant' and m.content.strip():
-                        messages_list.append(AIMessage(content=m.content))
+                        history_context += f"<assistant_message_{i}>\n{m.content}\n</assistant_message_{i}>\n\n"
+                
+                history_context += "</previous_messages>\n\n"
         except Exception as e:
             print(f"⚠️ Error loading history from DB: {e}")
     
@@ -383,6 +399,10 @@ async def generate_code(
     if existing_files_context:
         final_prompt = f"{existing_files_context}\n\nUser Request: {final_prompt}"
 
+    # Inject conversation history context into the prompt
+    if history_context:
+        final_prompt = f"{history_context}\n{final_prompt}"
+        print(f"📜 Injected conversation history into prompt with XML tags")
     
     # Add current user message
     messages_list.append(HumanMessage(content=final_prompt))

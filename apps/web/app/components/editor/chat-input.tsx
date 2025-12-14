@@ -10,6 +10,7 @@ interface ChatInputProps {
   setChatInput: (value: string) => void;
   isLoading: boolean;
   onSend: (text?: string, selectedComponents?: any[]) => void;
+  onStop?: () => void;
 }
 
 export function ChatInput({
@@ -17,6 +18,7 @@ export function ChatInput({
   setChatInput,
   isLoading,
   onSend,
+  onStop,
 }: ChatInputProps) {
   const { data: session } = authClient.useSession();
   const [showLibrary, setShowLibrary] = useState(false);
@@ -134,17 +136,27 @@ export function ChatInput({
             <Library className="h-3 w-3" />
             {isLoadingLibrary ? "Loading..." : "Library"}
           </button>
-          <button
-            onClick={() => onSend(undefined, selectedComponents)}
-            disabled={!chatInput || isLoading}
-            className={`flex h-6 w-6 items-center justify-center transition-all ${
-              chatInput && !isLoading
-                ? "bg-neutral-200 text-black hover:bg-white"
-                : "cursor-not-allowed bg-neutral-800 text-neutral-500"
-            }`}
-          >
-            <CornerDownLeft className="h-3.5 w-3.5" />
-          </button>
+          {isLoading ? (
+            <button
+              onClick={onStop}
+              className="flex h-6 w-6 items-center justify-center bg-red-500/20 text-red-400 transition-all hover:bg-red-500/30 hover:text-red-300"
+              title="Stop generation"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              onClick={() => onSend(undefined, selectedComponents)}
+              disabled={!chatInput}
+              className={`flex h-6 w-6 items-center justify-center transition-all ${
+                chatInput
+                  ? "bg-neutral-200 text-black hover:bg-white"
+                  : "cursor-not-allowed bg-neutral-800 text-neutral-500"
+              }`}
+            >
+              <CornerDownLeft className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

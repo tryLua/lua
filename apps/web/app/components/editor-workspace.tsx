@@ -205,17 +205,10 @@ export default function EditorWorkspace({
                   fileTree={fileTree}
                 />
               ))}
-              {isLoading && (
-                <div className="flex items-center gap-2 text-xs font-light text-neutral-500">
+              {isLoading && messages[messages.length - 1]?.role === "user" && (
+                <div className="flex items-center gap-2 text-xs font-light text-neutral-500 px-1">
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>Generating...</span>
-                  <button
-                    onClick={handleStop}
-                    className="ml-auto flex items-center gap-1 text-red-400 transition-colors hover:text-red-300"
-                  >
-                    <Square className="h-3 w-3" />
-                    Stop
-                  </button>
+                  <span className="animate-pulse">Thinking...</span>
                 </div>
               )}
             </div>
@@ -229,6 +222,7 @@ export default function EditorWorkspace({
               setChatInput={setChatInput}
               isLoading={isLoading}
               onSend={() => handleSend()}
+              onStop={handleStop}
             />
           </div>
         </aside>

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { projectsApi } from "~/api/endpoints/projects";
 import { jobsApi } from "~/api/endpoints/jobs";
-import type { Message, TodoItem, Activity } from "../types";
+import type { Message, TodoItem, Activity, ThinkingBlock } from "../types";
 import {
   extractFirstModelText,
   parseTodosFromToolsEvent,
@@ -55,7 +55,8 @@ export function useChat({
         ),
       );
     } else if (toolName === "readFiles" && args.paths) {
-      const fileNames = args.paths
+      const paths = Array.isArray(args.paths) ? args.paths : [args.paths];
+      const fileNames = paths
         .map((p: string) => p.split("/").pop())
         .join(", ");
       setMessages((prev) =>
@@ -84,20 +85,22 @@ export function useChat({
       const fetchMessages = async () => {
         try {
           const history = await projectsApi.getMessages(projectId);
+          
           if (Array.isArray(history) && history.length > 0) {
             const loadedMessages: Message[] = history.map((msg: any) => ({
-              id: msg.id || crypto.randomUUID(),
-              role: msg.role,
-              content: msg.content,
-              timestamp: new Date(
-                msg.createdAt || msg.created_at || Date.now(),
-              ),
-              activities: (msg.activities || []).map((act: any) => ({
-                type: act.type,
-                content: act.content,
-              })),
-              status: "completed" as const,
-            }));
+                id: msg.id || crypto.randomUUID(),
+                role: msg.role,
+                content: msg.content,
+                timestamp: new Date(
+                  msg.createdAt || msg.created_at || Date.now(),
+                ),
+                activities: (msg.activities || []).map((act: any) => ({
+                  type: act.type,
+                  content: act.content,
+                })),
+                thinkingBlocks: msg.thinkingBlocks || [],
+                status: "completed" as const,
+              }));
             setMessages(loadedMessages);
           }
         } catch (error) {
@@ -201,10 +204,6 @@ export function useChat({
             } else if (toolCall.name === "createOrUpdateFiles") {
               // PRODUCTION: Validate and create files with error handling
               if (args.files && Array.isArray(args.files)) {
-                console.log(
-                  `[useChat] Processing ${args.files.length} file creations`,
-                );
-
                 args.files.forEach((f: any, idx: number) => {
                   try {
                     // Validate file data before processing
@@ -233,7 +232,6 @@ export function useChat({
 
                     // Create file in tree
                     onFileCreate({ path: f.path, content: f.content });
-                    console.log(`[useChat] ✓ Created file: ${f.path}`);
                   } catch (fileError) {
                     console.error(
                       `[useChat] Error processing file ${f?.path}:`,
@@ -281,10 +279,6 @@ export function useChat({
             } else if (functionCall.name === "createOrUpdateFiles") {
               // PRODUCTION: Validate and create files with error handling
               if (args.files && Array.isArray(args.files)) {
-                console.log(
-                  `[useChat] Processing ${args.files.length} file creations (legacy format)`,
-                );
-
                 args.files.forEach((f: any, idx: number) => {
                   try {
                     // Validate file data
@@ -297,7 +291,6 @@ export function useChat({
                     }
 
                     onFileCreate({ path: f.path, content: f.content });
-                    console.log(`[useChat] ✓ Created file: ${f.path}`);
                   } catch (fileError) {
                     console.error(
                       `[useChat] Error processing file ${f?.path}:`,
@@ -358,10 +351,6 @@ export function useChat({
       eventSourceRef.current.close();
     }
 
-    console.log(
-      `[useChat] Subscribing to job ${jobId} (attempt ${retryCount + 1})`,
-    );
-
     const streamUrl = jobsApi.getStreamUrl(jobId);
     const eventSource = new EventSource(streamUrl, {
       withCredentials: true,
@@ -392,14 +381,29 @@ export function useChat({
           return;
         }
 
-        console.log(
-          "[useChat] SSE event:",
-          data.type,
-          data?.data ? Object.keys(data.data) : null,
-        );
-
         if (data.type === "sandbox_url") {
           onSandboxUrlChange(String(payload?.url ?? ""));
+        } else if (data.type === "thinking") {
+          // Handle thinking blocks
+          const thinkingBlock: ThinkingBlock = {
+            content: payload?.content || "",
+            timestamp: payload?.timestamp || new Date().toISOString(),
+            signature: payload?.signature,
+          };
+          
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMessageId
+                ? {
+                    ...msg,
+                    thinkingBlocks: [
+                      ...(msg.thinkingBlocks || []),
+                      thinkingBlock,
+                    ],
+                  }
+                : msg,
+            ),
+          );
         } else if (data.type === "tools") {
           processToolsEvent(payload, assistantMessageId);
         } else if (data.type === "interaction_log") {
@@ -451,7 +455,6 @@ export function useChat({
           setIsLoading(false);
           setCurrentJobId(null);
         } else if (data.type === "completed") {
-          console.log("[useChat] ✓ Generation completed successfully");
           clearInterval(connectionHealthCheck); // Stop health monitoring
 
           setMessages((prev) =>
@@ -487,7 +490,6 @@ export function useChat({
           setIsLoading(false);
           setCurrentJobId(null);
         } else if (data.type === "cancelled") {
-          console.log("[useChat] Generation cancelled by user");
           clearInterval(connectionHealthCheck);
 
           setMessages((prev) =>
@@ -525,9 +527,6 @@ export function useChat({
       if (isLoading && currentJobId && retryCount < MAX_RETRIES) {
         // Exponential backoff: 2s, 4s, 8s, 16s, 32s
         const backoffDelay = Math.min(2000 * Math.pow(2, retryCount), 32000);
-        console.log(
-          `[useChat] Reconnecting in ${backoffDelay}ms (retry ${retryCount + 1}/${MAX_RETRIES})...`,
-        );
 
         setTimeout(() => {
           if (currentJobId && isLoading) {
@@ -669,6 +668,15 @@ export function useChat({
       eventSourceRef.current.close();
       eventSourceRef.current = null;
     }
+
+    // Mark the last assistant message as stopped
+    setMessages((prev) =>
+      prev.map((msg, idx) =>
+        idx === prev.length - 1 && msg.role === "assistant"
+          ? { ...msg, status: "stopped" as const }
+          : msg
+      )
+    );
 
     setIsLoading(false);
     setCurrentJobId(null);

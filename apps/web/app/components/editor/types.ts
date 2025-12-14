@@ -1,9 +1,25 @@
 export type ViewMode = "code" | "preview";
 
+export type ActivityType = 
+  | "todo" 
+  | "tool_call" 
+  | "task_summary" 
+  | "thinking"
+  | "file_create"
+  | "file_read"
+  | "text";
+
 export type Activity = {
-  type: "todo" | "tool_call" | "task_summary";
+  type: ActivityType;
   content: any;
+  timestamp?: string;
 };
+
+export interface ThinkingBlock {
+  content: string;
+  timestamp: string;
+  signature?: string;
+}
 
 export interface Message {
   id: string;
@@ -11,6 +27,7 @@ export interface Message {
   content: string;
   timestamp: Date;
   activities?: Activity[];
+  thinkingBlocks?: ThinkingBlock[];
   status?: "generating" | "completed" | "stopped" | "error";
 }
 

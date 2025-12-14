@@ -25,7 +25,7 @@ class Config:
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     E2B_API_KEY: str = os.getenv("E2B_API_KEY", "")
     TEMPLATE_NAME: str = os.getenv("E2B_TEMPLATE_NAME", "vibe-next3")
-    MODEL_NAME: str = os.getenv("AI_MODEL_NAME", "gemini-2.5-pro")
+    MODEL_NAME: str = os.getenv("AI_MODEL_NAME", "gemini-2.0-flash")
     
     # =========================================================================
     # DATABASE & CACHE

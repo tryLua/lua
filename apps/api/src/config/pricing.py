@@ -184,7 +184,7 @@ def calculate_credits(model_id: str, input_tokens: int, output_tokens: int) -> f
     model = MODELS.get(model_id)
     if not model:
         # Fallback: use Pro model costs
-        model = MODELS.get("gemini-2.5-pro")
+        model = MODELS.get("gemini-2.5-flash")
     
     # Calculate actual cost in dollars
     input_cost = (input_tokens / 1_000_000) * model.cost_per_1m_input
@@ -197,7 +197,7 @@ def calculate_credits(model_id: str, input_tokens: int, output_tokens: int) -> f
 # Legacy alias for backwards compatibility
 def calculate_points(input_tokens: int, output_tokens: int) -> float:
     """Legacy alias - uses Pro model for calculation."""
-    return calculate_credits("gemini-2.5-pro", input_tokens, output_tokens)
+    return calculate_credits("gemini-2.5-flash", input_tokens, output_tokens)
 
 
 def estimate_credits(model_id: str, estimated_input: int, estimated_output: int) -> float:
@@ -207,7 +207,7 @@ def estimate_credits(model_id: str, estimated_input: int, estimated_output: int)
 
 def estimate_points(estimated_input: int, estimated_output: int) -> float:
     """Legacy alias."""
-    return calculate_credits("gemini-2.5-pro", estimated_input, estimated_output)
+    return calculate_credits("gemini-2.5-flash", estimated_input, estimated_output)
 
 
 # =====================================================
