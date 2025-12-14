@@ -1,6 +1,4 @@
 import { useBilling } from "../hooks/use-billing";
-import { cn } from "~/lib/utils";
-import { tokens } from "~/styles/tokens";
 
 interface TransactionHistoryProps {
   userId: string;
@@ -14,11 +12,11 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
 
   if (loading) {
     return (
-      <div className={cn("rounded-xl border p-6", tokens.colors.border.subtle, tokens.colors.background.surface)}>
-        <div className={cn("mb-4 h-6 w-40 animate-pulse rounded", tokens.colors.background.input)} />
+      <div className="border border-neutral-800 bg-neutral-900/50 p-6">
+        <div className="mb-4 h-6 w-40 animate-pulse bg-neutral-800" />
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
-            <div key={i} className={cn("h-12 animate-pulse rounded", tokens.colors.background.surface)} />
+            <div key={i} className="h-12 animate-pulse bg-neutral-800" />
           ))}
         </div>
       </div>
@@ -58,11 +56,11 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
   };
 
   return (
-    <div className={cn("rounded-xl border p-6", tokens.colors.border.subtle, tokens.colors.background.surface)}>
-      <h3 className={cn("mb-4 text-lg font-medium", tokens.colors.text.primary)}>Recent Activity</h3>
+    <div className="border border-neutral-800 bg-neutral-900/50 p-6">
+      <h3 className="mb-4 text-lg font-medium text-white">Recent Activity</h3>
 
       {transactions.length === 0 ? (
-        <div className={cn("py-8 text-center", tokens.colors.text.tertiary)}>
+        <div className="py-8 text-center font-light text-neutral-500">
           No transactions yet
         </div>
       ) : (
@@ -70,15 +68,15 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
           {transactions.map((tx) => (
             <div
               key={tx.id}
-              className={cn("flex items-center justify-between rounded-lg p-3", tokens.colors.background.surface)}
+              className="flex items-center justify-between border border-neutral-800 bg-neutral-900 p-3"
             >
               <div className="flex items-center gap-3">
                 <span className="text-xl">{getTypeIcon(tx.type)}</span>
                 <div>
-                  <div className={cn("text-sm font-medium", tokens.colors.text.primary)}>
+                  <div className="text-sm font-medium text-white">
                     {tx.description || tx.type.replace("_", " ").toLowerCase()}
                   </div>
-                  <div className={cn("text-xs", tokens.colors.text.tertiary)}>
+                  <div className="text-xs font-light text-neutral-500">
                     {formatDate(tx.createdAt)}
                     {tx.modelUsed && ` • ${tx.modelUsed}`}
                   </div>
@@ -91,7 +89,7 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
                   {tx.amount >= 0 ? "+" : ""}
                   {tx.amount.toFixed(2)} credits
                 </div>
-                <div className={cn("text-xs", tokens.colors.text.tertiary)}>
+                <div className="text-xs font-light text-neutral-500">
                   Balance: {tx.balance.toFixed(2)}
                 </div>
               </div>

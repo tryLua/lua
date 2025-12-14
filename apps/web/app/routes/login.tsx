@@ -18,7 +18,7 @@ export default function Login() {
   };
 
   return (
-<div className="flex min-h-screen flex-col bg-black text-white">
+    <div className="flex min-h-screen flex-col bg-black text-white">
       <Navbar />
       <main className="flex flex-1 items-center justify-center px-6">
         <div className="w-full max-w-sm text-center">
@@ -78,5 +78,6 @@ export default function Login() {
         </div>
       </main>
       <Footer />
-    </div>  );
+    </div>
+  );
 }

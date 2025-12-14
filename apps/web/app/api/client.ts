@@ -25,11 +25,14 @@ class ApiClient {
     this.baseUrl = baseUrl;
   }
 
-  private async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  private async request<T>(
+    endpoint: string,
+    options: RequestOptions = {},
+  ): Promise<T> {
     const { params, ...init } = options;
 
     let url = `${this.baseUrl}${endpoint}`;
-    
+
     if (params) {
       const searchParams = new URLSearchParams();
       Object.entries(params).forEach(([key, value]) => {
@@ -61,20 +64,20 @@ class ApiClient {
       try {
         errorData = await response.json();
         // Handle structured detail (e.g. insufficient credits)
-        if (errorData.detail && typeof errorData.detail === 'object') {
-             if (errorData.detail.error === "insufficient_credits") {
-                 errorMessage = `Insufficient credits: need ${errorData.detail.required?.toFixed(2)}, have ${errorData.detail.available?.toFixed(2)}`;
-             } else {
-                 errorMessage = JSON.stringify(errorData.detail);
-             }
+        if (errorData.detail && typeof errorData.detail === "object") {
+          if (errorData.detail.error === "insufficient_credits") {
+            errorMessage = `Insufficient credits: need ${errorData.detail.required?.toFixed(2)}, have ${errorData.detail.available?.toFixed(2)}`;
+          } else {
+            errorMessage = JSON.stringify(errorData.detail);
+          }
         } else {
-            errorMessage = errorData.detail || errorData.message || errorMessage;
+          errorMessage = errorData.detail || errorData.message || errorMessage;
         }
       } catch {
         // Fallback to status text
         errorMessage = response.statusText;
       }
-      
+
       throw new ApiError(errorMessage, response.status, errorData);
     }
 
@@ -106,11 +109,22 @@ class ApiClient {
     });
   }
 
+  patch<T>(endpoint: string, body?: any, options?: RequestOptions) {
+    return this.request<T>(endpoint, {
+      ...options,
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+
   delete<T>(endpoint: string, options?: RequestOptions) {
     return this.request<T>(endpoint, { ...options, method: "DELETE" });
   }
 
-  async fetch(endpoint: string, options: RequestOptions = {}): Promise<Response> {
+  async fetch(
+    endpoint: string,
+    options: RequestOptions = {},
+  ): Promise<Response> {
     const { params, ...init } = options;
     let url = `${this.baseUrl}${endpoint}`;
     if (params) {

@@ -6,7 +6,7 @@ interface SubscriptionStatus {
   plan: string;
   subscription_id: string | null;
   is_active: boolean;
-  credits: number;          // Float (backend still returns as 'points' for compatibility)
+  credits: number; // Float (backend still returns as 'points' for compatibility)
   credits_reset_at: string | null;
 }
 
@@ -52,7 +52,9 @@ export function useBilling(userId: string | undefined) {
   const upgradeToPro = async () => {
     if (!userId) return;
     try {
-      const { checkout_url } = await billingApi.createProCheckout({ user_id: userId });
+      const { checkout_url } = await billingApi.createProCheckout({
+        user_id: userId,
+      });
       if (checkout_url) {
         window.location.href = checkout_url;
       }
@@ -68,7 +70,7 @@ export function useBilling(userId: string | undefined) {
     try {
       const { checkout_url } = await billingApi.createAddonCheckout({
         user_id: userId,
-        addon_id: addonId
+        addon_id: addonId,
       });
       if (checkout_url) {
         window.location.href = checkout_url;

@@ -47,7 +47,7 @@ function formatRelativeTime(dateString: string): string {
   if (diffMins < 60) return `${diffMins}m ago`;
   if (diffHours < 24) return `${diffHours}h ago`;
   if (diffDays < 7) return `${diffDays}d ago`;
-  
+
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
@@ -169,51 +169,60 @@ export default function Home() {
 
       {/* Show projects grid for authenticated users */}
       {session?.user && (
-        <div className="mx-auto max-w-5xl px-6 py-12" id="your-projects">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg font-medium text-neutral-200">Your Projects</h2>
+        <div
+          className="mx-auto max-w-5xl bg-black px-6 py-16"
+          id="your-projects"
+        >
+          <div className="mb-8 flex items-center justify-between px-2">
+            <h2 className="text-2xl font-light text-white">Your Projects</h2>
             {projects.length > 6 && (
               <button
                 onClick={() => setShowAllProjects(!showAllProjects)}
-                className="text-sm text-blue-400 hover:text-blue-300 flex items-center gap-1"
+                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
               >
-                {showAllProjects ? "Show less" : `View all (${projects.length})`}
-                <ChevronRight className={`h-4 w-4 transition-transform ${showAllProjects ? "rotate-90" : ""}`} />
+                {showAllProjects
+                  ? "Show less"
+                  : `View all (${projects.length})`}
+                <ChevronRight
+                  className={`h-3.5 w-3.5 transition-transform ${showAllProjects ? "rotate-90" : ""}`}
+                />
               </button>
             )}
           </div>
 
           {isLoadingProjects ? (
-            <div className="flex items-center justify-center py-12">
+            <div className="flex items-center justify-center py-20">
               <Loader2 className="h-6 w-6 animate-spin text-neutral-500" />
             </div>
           ) : projects.length === 0 ? (
-            <div className="text-center py-12 text-neutral-500">
-              <Folder className="h-12 w-12 mx-auto mb-3 opacity-50" />
-              <p>No projects yet. Start by creating one above!</p>
+            <div className="border border-neutral-800 bg-neutral-900/50 p-12 text-center">
+              <Folder className="mx-auto mb-4 h-12 w-12 text-neutral-700" />
+              <p className="font-light text-neutral-500">
+                No projects yet. Start by creating one above!
+              </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {displayedProjects.map((project) => (
                 <Link
                   key={project.id}
                   to={`/editor?projectId=${project.id}`}
-                  className="group p-4 rounded-xl border border-neutral-800 bg-neutral-900/50 hover:bg-neutral-800/50 hover:border-neutral-700 transition-all"
+                  className="group border border-neutral-800 bg-neutral-900/50 p-4 transition-all hover:border-neutral-700 hover:bg-neutral-800/50"
                 >
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="p-2 rounded-lg bg-neutral-800 group-hover:bg-neutral-700 transition-colors">
+                  <div className="mb-3 flex items-start justify-between">
+                    <div className="border border-neutral-800 bg-neutral-900 p-2 transition-colors group-hover:border-neutral-700 group-hover:bg-neutral-800">
                       <Folder className="h-4 w-4 text-blue-400" />
                     </div>
-                    <span className="text-[10px] text-neutral-500 flex items-center gap-1">
+                    <span className="flex items-center gap-1 text-[10px] font-light text-neutral-500">
                       <Clock className="h-3 w-3" />
                       {formatRelativeTime(project.updatedAt)}
                     </span>
                   </div>
-                  <h3 className="font-medium text-neutral-200 truncate mb-1">
+                  <h3 className="mb-1.5 truncate text-base font-medium text-white">
                     {project.name}
                   </h3>
                   {project.description && (
-                    <p className="text-xs text-neutral-500 line-clamp-2">
+                    <p className="line-clamp-2 text-xs leading-relaxed font-light text-neutral-500">
                       {project.description}
                     </p>
                   )}
@@ -232,7 +241,7 @@ export default function Home() {
           <Pricing />
         </>
       )}
-      
+
       <Footer />
     </>
   );

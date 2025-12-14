@@ -165,8 +165,29 @@ class ProjectService:
         )
         logger.info(f"✅ Found {len(messages)} messages")
         
-        # Serialize
-        result = [m.model_dump() for m in messages]
+        # PRODUCTION: Properly serialize messages with activities
+        # Activities content is stored as JSON string, need to parse it
+        import json
+        result = []
+        for msg in messages:
+            msg_dict = msg.model_dump()
+            
+            # Parse activity content from JSON strings
+            if msg_dict.get('activities'):
+                parsed_activities = []
+                for activity in msg_dict['activities']:
+                    try:
+                        # Content is stored as JSON string, parse it back
+                        if isinstance(activity.get('content'), str):
+                            activity['content'] = json.loads(activity['content'])
+                        parsed_activities.append(activity)
+                    except json.JSONDecodeError as e:
+                        logger.warning(f"Failed to parse activity content: {e}")
+                        # Keep original if parsing fails
+                        parsed_activities.append(activity)
+                msg_dict['activities'] = parsed_activities
+            
+            result.append(msg_dict)
         
         # 2. Set Cache (1 hour TTL)
         await redis_client.set(cache_key, result, ex=3600)

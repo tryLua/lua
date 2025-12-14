@@ -6,9 +6,21 @@ from typing import AsyncGenerator, Dict, Any, Optional, List
 from datetime import datetime, timedelta, timezone
 from langchain_core.messages import HumanMessage, AIMessage
 from src.agent.core import DeepAgent
-from src.database.client import db
+from src.database.client import db, connect_db
 from src.database.redis import redis_client
 from src.sandbox.manager import SandboxManager
+from src.streaming_core.extract import (
+    ensure_serialized_model_messages,
+    extract_text_from_model_messages,
+    extract_tool_calls_from_model_messages,
+    normalize_todo_items,
+)
+from src.streaming_core.persist import (
+    upsert_activity_by_hash,
+    upsert_internal_file_op_activity,
+    upsert_latest_todos_activity,
+    upsert_project_files,
+)
 
 async def generate_code(
     prompt: str,
@@ -35,6 +47,10 @@ async def generate_code(
     # --- Persistence: Initialization ---
     conversation_id = None
     assistant_message_id = None
+
+    # Make persistence reliable: ensure Prisma client is connected in this process.
+    # Jobs can run in contexts where the startup hook didn't connect the global client.
+    await connect_db()
     
     # Sandbox persistence
     existing_sandbox = None
@@ -106,24 +122,23 @@ async def generate_code(
                 )
                 
                 if project_files:
-                    # Limit files context to prevent MALFORMED_FUNCTION_CALL
-                    # Only include recent files or most important ones
-                    MAX_FILES_IN_CONTEXT = 10
+                    # PRODUCTION: Include file paths AND truncated content for context
+                    # This allows AI to understand existing code without token overflow
+                    MAX_FILES_IN_CONTEXT = 10  # Limit to prevent token overflow
                     limited_files = project_files[:MAX_FILES_IN_CONTEXT]
                     
                     existing_files_context = "Here are the existing files in the project:\n\n"
                     for f in limited_files:
-                        # Also limit file content length
                         content = f.content
-                        if len(content) > 2000:  # Limit to 2000 chars per file
+                        # Truncate large files to prevent context overflow
+                        if len(content) > 2000:
                             content = content[:2000] + "\n... (truncated)"
                         existing_files_context += f"--- {f.path} ---\n{content}\n\n"
                     
                     if len(project_files) > MAX_FILES_IN_CONTEXT:
                         existing_files_context += f"\n(... and {len(project_files) - MAX_FILES_IN_CONTEXT} more files not shown)\n\n"
                     
-                    print(f"📁 Loaded {len(limited_files)} of {len(project_files)} project files")
-                    pass 
+                    print(f"📁 Loaded {len(limited_files)} of {len(project_files)} project files with content") 
 
                 if existing_conversation:
                     conversation_id = existing_conversation.id
@@ -167,7 +182,12 @@ async def generate_code(
                 
         except Exception as e:
             print(f"⚠️ DB Persistence Error (Init): {e}")
-            # We continue even if DB fails, to at least generate code
+            import traceback
+            traceback.print_exc()
+            # If the caller gave a project_id, persistence is a core requirement.
+            # Fail fast so we don't stream a seemingly-successful run that stores nothing.
+            yield {"type": "error", "data": {"error": f"Database persistence failed during initialization: {str(e)}"}}
+            return
     else:
         print(f"⚠️ No project_id provided, messages will NOT be saved!")
 
@@ -324,6 +344,7 @@ async def generate_code(
                 
                 print(f"🎯 Detected component types: {detected_components}")
                 fallback_context = "\n\n=== AUTO-FETCHED COMPONENTS (FROM SEMANTIC SEARCH) ===\n"
+                components_found = False  # Flag to track if we found any components
                 
                 # Limit to first 3 component types to avoid context overflow
                 for category in detected_components[:3]:
@@ -335,23 +356,26 @@ async def generate_code(
                         limit=1  # Get only top 1 match per category to reduce context
                     )
                     
-                    # Parse results
-                    try:
-                        import json
-                        results = json.loads(results_json)
-                        if isinstance(results, list) and results:
-                            for comp in results:
-                                fallback_context += f"\n{comp.get('category')} - {comp.get('variant_name')}\n"
-                                fallback_context += f"Layout: {comp.get('layout')}, Density: {comp.get('visual_density')}\n"
-                                fallback_context += f"React Code Snippet: {comp.get('react_code')}\n"
-                                # DON'T include react_code to avoid MALFORMED_FUNCTION_CALL
-                                # The agent will search for components itself if needed
-                    except:
-                        print(f"⚠️ Failed to parse search results for {category}")
+                    # Parse results and ensure they are not empty
+                    results = json.loads(results_json)
+                    if isinstance(results, list) and results:
+                        components_found = True  # Mark that we found components
+                        for comp in results:
+                            fallback_context += f"\n{comp.get('category')} - {comp.get('variant_name')}\n"
+                            fallback_context += f"Layout: {comp.get('layout')}, Density: {comp.get('visual_density')}\n"
+                            # Smartly include a snippet of the code, not the whole thing
+                            code_snippet = comp.get('react_code', '')
+                            if len(code_snippet) > 500:
+                                code_snippet = code_snippet[:500] + "\n... (truncated)"
+                            fallback_context += f"React Code Snippet: {code_snippet}\n"
                 
-                fallback_context += "\n=== END AUTO-FETCHED COMPONENTS ===\n"
-                final_prompt = fallback_context + "\n" + prompt
-                print("✅ Added fallback components to prompt")
+                # Only add the context block if we actually found components
+                if components_found:
+                    fallback_context += "\n=== END AUTO-FETCHED COMPONENTS ===\n"
+                    final_prompt = fallback_context + "\n" + prompt
+                    print("✅ Added fallback components to prompt")
+                else:
+                    print("✅ No relevant fallback components found, proceeding without them.")
             except Exception as e:
                 print(f"⚠️ Semantic search fallback failed: {e}")
                 # Continue without fallback components
@@ -414,6 +438,9 @@ async def generate_code(
             sandbox_url=existing_sandbox_url,
             user_id=user_id  # Pass user_id to agent
         ):
+            # DEBUG: Log EVERY event we receive from agent
+            print(f"🎯 [EVENT] Received: {event_type} (data type: {type(data).__name__})")
+            
             # Save sandbox info to project when we get it
             if event_type == "sandbox_url" and project_id:
                 sandbox_id = data.get("sandbox_id")
@@ -435,6 +462,41 @@ async def generate_code(
                         print(f"💾 Saved new sandbox to project: {sandbox_id}")
                     except Exception as e:
                         print(f"⚠️ Error saving sandbox to project: {e}")
+            
+            # Process Deep Agent built-in tools (todos, file system)
+            if event_type == "tools" and assistant_message_id:
+                print(f"\n🔧 [TOOLS] Processing Deep Agent built-in tools event")
+                
+                # Handle todos - Keep only latest state per message
+                if 'todos' in data and data['todos']:
+                    todos = normalize_todo_items(data['todos'])
+                    print(f"✅ [TODOS] Upserting {len(todos)} todos for message {assistant_message_id}")
+                    try:
+                        await upsert_latest_todos_activity(db=db, message_id=assistant_message_id, todos=todos)
+                        print(f"💾 [TODOS] Successfully stored latest todo state")
+                    except Exception as e:
+                        print(f"⚠️ [TODOS] Error upserting todos: {e}")
+                        import traceback
+                        traceback.print_exc()
+                
+                # Handle built-in file operations (write_file, read_file, etc.)
+                # Store for audit trail but don't show to user
+                if 'files' in data and data['files']:
+                    files = data['files']
+                    print(f"📁 [INTERNAL] Tracking {len(files)} built-in file operations")
+                    for file_path, file_data in files.items():
+                        try:
+                            await upsert_internal_file_op_activity(
+                                db=db,
+                                message_id=assistant_message_id,
+                                file_path=file_path,
+                                created_at=file_data.get('created_at'),
+                                modified_at=file_data.get('modified_at'),
+                            )
+                            print(f"💾 [INTERNAL] Tracked: {file_path}")
+                        except Exception as e:
+                            print(f"⚠️ [INTERNAL] Error tracking file operation: {e}")
+                            continue
             
             if event_type == "error":
                 # Handle error data properly - it may already be a dict with "error" key
@@ -468,165 +530,121 @@ async def generate_code(
             
             # Capture content for persistence
             if event_type == "interaction_log" and data:
-                # Ensure messages are serialized to dicts for JSON compatibility
-                # This fixes the issue where AIMessage objects were being stringified by json.dumps
+                print(f"\n📥 [GENERATE] Received interaction_log event")
+                print(f"📊 [GENERATE] Data keys: {list(data.keys()) if isinstance(data, dict) else type(data)}")
+                
+                # Harden: ensure JSON-friendly message dicts
+                data = ensure_serialized_model_messages(data)
+
                 if 'model' in data and 'messages' in data['model']:
-                    serialized_msgs = []
-                    for m in data['model']['messages']:
-                        if hasattr(m, 'model_dump'):
-                            serialized_msgs.append(m.model_dump())
-                        elif hasattr(m, 'dict'):
-                            serialized_msgs.append(m.dict())
-                        else:
-                            # Handles dicts and other types
-                            serialized_msgs.append(m if isinstance(m, dict) else str(m))
-                    data['model']['messages'] = serialized_msgs
+                    print(f"📨 [GENERATE] Processing {len(data['model']['messages'])} messages from interaction_log")
 
                 model_data = data.get('model', {})
                 messages = model_data.get('messages', [])
-                model_msg = None
-                if messages:
-                    model_msg = messages[0]
-                    content = ''
-                    
-                    # Handle dict vs object (LangChain Message)
-                    if isinstance(model_msg, dict):
-                        content = model_msg.get('content', '')
-                    elif hasattr(model_msg, 'content'):
-                        content = model_msg.content
-                    
-                    text_chunk = ""
-                    if isinstance(content, str):
-                        text_chunk = content
-                    elif isinstance(content, list):
-                        for part in content:
-                            if isinstance(part, dict) and part.get('type') == 'text':
-                                text_chunk += part.get('text', '')
-                    
-                    if text_chunk:
-                        print(f"📝 Captured text chunk: {text_chunk[:100]}...")
-                        full_content += text_chunk
-                    elif not full_content:
-                        # If no text yet, check if this is a tool-only response
-                        # We'll generate summary later from activities
-                        print(f"⚠️ No text content in message, only tool calls (will generate summary)")
-                
-                # Check for tool calls to persist files
-                # We look for 'tool_calls' in the message
-                tool_calls = []
-                if model_msg:
-                    if isinstance(model_msg, dict):
-                        tool_calls = model_msg.get('tool_calls', [])
-                        print(f"🔧 Dict message, tool_calls count: {len(tool_calls)}")
-                    elif hasattr(model_msg, 'tool_calls') and model_msg.tool_calls:
-                        tool_calls = model_msg.tool_calls
-                        print(f"🔧 Object message, tool_calls count: {len(tool_calls)}")
-                        tool_calls = model_msg.tool_calls
-                    
-                    # Fallback for legacy function_call
-                    if not tool_calls:
-                        if isinstance(model_msg, dict):
-                            function_call = model_msg.get('additional_kwargs', {}).get('function_call')
-                        elif hasattr(model_msg, 'additional_kwargs'):
-                            function_call = model_msg.additional_kwargs.get('function_call')
-                        
-                        if function_call:
-                            # Normalize to tool_call format
-                            tool_calls = [{
-                                'name': function_call.get('name'),
-                                'args': function_call.get('arguments')
-                            }]
-                
-                for tool_call in tool_calls:
+                print(f"🔍 DEBUG: Processing interaction_log, messages count: {len(messages)}")
+
+                # Capture ALL text chunks (some providers emit content across multiple messages)
+                text_chunk = extract_text_from_model_messages(messages)
+                if text_chunk:
+                    full_content += text_chunk
+                elif not full_content:
+                    print(f"⚠️ No text content in messages, only tool calls (will generate summary)")
+
+                # Extract tool calls from ALL messages (critical for persistence)
+                print(f"\n🔍 [EXTRACT] Starting tool call extraction across all messages...")
+                tool_calls = extract_tool_calls_from_model_messages(messages)
+                print(f"\n✅ [EXTRACT] Extraction complete. Found {len(tool_calls)} tool calls (all messages)")
+                if tool_calls:
+                    print(f"🔧 [EXTRACT] Tool names: {[tc.get('name') for tc in tool_calls if isinstance(tc, dict)]}")
+
+                print(f"\n🔄 [LOOP] ========== START: Processing {len(tool_calls)} tool calls ==========\n")
+                for idx, tool_call in enumerate(tool_calls):
                     tool_name = tool_call.get('name')
-                    print(f"🛠️ Processing tool call: {tool_name}")
-                    args = tool_call.get('args', {})
-                    if isinstance(args, str):
-                        try:
-                            args = json.loads(args)
-                        except:
-                            pass
-                    
-                    # Persist Activity
+                    print(f"\n🛠️ [LOOP-{idx+1}] Processing tool: {tool_name}")
+                    print(f"🔑 [LOOP-{idx+1}] Tool call keys: {list(tool_call.keys())}")
+                    args = tool_call.get('args', {}) or {}
+
                     if assistant_message_id:
                         print(f"📋 assistant_message_id present: {assistant_message_id[:20]}...")
-                        activity_type = None
-                        activity_content = None
-                        
-                        if tool_name == 'write_todos':
-                            activity_type = 'todo'
-                            activity_content = args.get('todos', [])
-                        elif tool_name == 'createOrUpdateFiles':
-                            activity_type = 'tool_call'
-                            files = args.get('files', [])
-                            file_paths = [f.get('path') for f in files if f.get('path')]
-                            activity_content = {
-                                'tool': 'createOrUpdateFiles',
-                                'files': file_paths
-                            }
-                        elif tool_name == 'readFiles':
-                            activity_type = 'tool_call'
-                            paths = args.get('paths', [])
-                            activity_content = {
-                                'tool': 'readFiles',
-                                'files': paths
-                            }
-                        
-                        # Only save if we haven't already saved this exact activity
-                        # We use a hash of (type + content) to detect duplicates
-                        if activity_type and activity_content:
-                            import hashlib
-                            content_hash = hashlib.md5(
-                                f"{activity_type}:{json.dumps(activity_content, sort_keys=True)}".encode()
-                            ).hexdigest()
-                            
-                            # Check if we already saved this activity
-                            if content_hash not in activity_hashes:
-                                activity_hashes.add(content_hash)
-                                try:
-                                    # Convert to JSON string for Prisma
-                                    await db.activity.create(
-                                        data={
-                                            'messageId': assistant_message_id,
-                                            'type': activity_type,
-                                            'content': json.dumps(activity_content)  # Serialize to JSON
-                                        }
-                                    )
-                                    print(f"💾 Persisted Activity: {activity_type}")
-                                except Exception as e:
-                                    print(f"⚠️ Error persisting activity: {e}")
 
-                    if tool_name == 'createOrUpdateFiles':
-                        files = args.get('files', [])
-                        if project_id and files:
-                            # Persist files to DB
+                        if tool_name == 'write_todos':
+                            todos = normalize_todo_items(args.get('todos', []))
                             try:
-                                for file in files:
-                                    path = file.get('path')
-                                    content = file.get('content')
-                                    if path and content:
-                                        # Upsert file
-                                        await db.projectfile.upsert(
-                                            where={
-                                                'projectId_path': {
-                                                    'projectId': project_id,
-                                                    'path': path
-                                                }
-                                            },
-                                            data={
-                                                'create': {
-                                                    'projectId': project_id,
-                                                    'path': path,
-                                                    'content': content
-                                                },
-                                                'update': {
-                                                    'content': content
-                                                }
-                                            }
-                                        )
-                                        print(f"💾 Persisted file: {path}")
+                                await upsert_latest_todos_activity(
+                                    db=db,
+                                    message_id=assistant_message_id,
+                                    todos=todos,
+                                )
+                                print(f"💾 Persisted Activity: todo (latest) - write_todos")
                             except Exception as e:
-                                print(f"⚠️ Error persisting file: {e}")
+                                print(f"⚠️ Error upserting todos: {e}")
+                                import traceback
+                                traceback.print_exc()
+                            continue
+
+                        if tool_name == 'createOrUpdateFiles':
+                            files = args.get('files', []) or []
+                            file_paths = [f.get('path') for f in files if isinstance(f, dict) and f.get('path')]
+                            try:
+                                await upsert_activity_by_hash(
+                                    db=db,
+                                    message_id=assistant_message_id,
+                                    activity_type='tool_call',
+                                    activity_content={
+                                        'tool': 'createOrUpdateFiles',
+                                        'files': file_paths,
+                                    },
+                                )
+                                print(f"💾 Persisted Activity: tool_call - createOrUpdateFiles")
+                            except Exception as e:
+                                print(f"⚠️ Error persisting activity: {e}")
+                                import traceback
+                                traceback.print_exc()
+
+                            # Persist files to project
+                            if project_id and files:
+                                print(f"\n💾 [DB] ========== STARTING FILE PERSISTENCE ==========\n")
+                                counts = await upsert_project_files(db=db, project_id=project_id, files=files)
+                                print(f"✅ File persistence complete: {counts['persisted']} saved, {counts['failed']} failed")
+                                print(f"\n✅ [DB] ========== FILE PERSISTENCE COMPLETE ==========\n")
+                                print(f"✅ [DB] Persisted: {counts['persisted']}, Failed: {counts['failed']}\n")
+                            continue
+
+                        if tool_name == 'readFiles':
+                            paths = args.get('paths', []) or []
+                            try:
+                                await upsert_activity_by_hash(
+                                    db=db,
+                                    message_id=assistant_message_id,
+                                    activity_type='tool_call',
+                                    activity_content={
+                                        'tool': 'readFiles',
+                                        'files': paths,
+                                    },
+                                )
+                                print(f"💾 Persisted Activity: tool_call - readFiles")
+                            except Exception as e:
+                                print(f"⚠️ Error persisting activity: {e}")
+                                import traceback
+                                traceback.print_exc()
+                            continue
+
+                        # Any other tool calls: internal audit
+                        try:
+                            await upsert_activity_by_hash(
+                                db=db,
+                                message_id=assistant_message_id,
+                                activity_type='internal_tool',
+                                activity_content={
+                                    'tool': tool_name,
+                                    'args': args,
+                                },
+                            )
+                            print(f"💾 Persisted Activity: internal_tool - {tool_name}")
+                        except Exception as e:
+                            print(f"⚠️ Error persisting activity: {e}")
+                            import traceback
+                            traceback.print_exc()
 
             yield {"type": event_type, "data": data}
     

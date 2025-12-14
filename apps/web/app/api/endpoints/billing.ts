@@ -7,9 +7,12 @@ export const billingApi = {
   },
 
   getTransactions: (userId: string, limit = 20, offset = 0) => {
-    return apiClient.get<{ transactions: Transaction[] }>(`/api/user/${userId}/transactions`, {
-      params: { limit, offset },
-    });
+    return apiClient.get<{ transactions: Transaction[] }>(
+      `/api/user/${userId}/transactions`,
+      {
+        params: { limit, offset },
+      },
+    );
   },
 
   getSubscription: (userId: string) => {
@@ -19,16 +22,31 @@ export const billingApi = {
   cancelSubscription: (userId: string) => {
     return apiClient.post<any>(`/api/user/${userId}/subscription/cancel`);
   },
-  
-  createProCheckout: (data: { user_id: string; success_url?: string; cancel_url?: string }) => {
-    return apiClient.post<{ checkout_url: string }>("/api/payments/checkout/pro", data);
+
+  createProCheckout: (data: {
+    user_id: string;
+    success_url?: string;
+    cancel_url?: string;
+  }) => {
+    return apiClient.post<{ checkout_url: string }>(
+      "/api/payments/checkout/pro",
+      data,
+    );
   },
-  
-  createAddonCheckout: (data: { user_id: string; addon_id: string; success_url?: string; cancel_url?: string }) => {
-    return apiClient.post<{ checkout_url: string }>("/api/payments/checkout/addon", data);
+
+  createAddonCheckout: (data: {
+    user_id: string;
+    addon_id: string;
+    success_url?: string;
+    cancel_url?: string;
+  }) => {
+    return apiClient.post<{ checkout_url: string }>(
+      "/api/payments/checkout/addon",
+      data,
+    );
   },
-  
+
   listAddons: () => {
     return apiClient.get<{ addons: any[] }>("/api/payments/addons");
-  }
+  },
 };

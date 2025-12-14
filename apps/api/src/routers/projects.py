@@ -20,6 +20,9 @@ class CreateProjectRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=MAX_PROJECT_NAME_LENGTH)
     description: Optional[str] = Field(None, max_length=MAX_DESCRIPTION_LENGTH)
 
+class UpdateVisibilityRequest(BaseModel):
+    is_public: bool = Field(..., description="True for PUBLIC, False for PRIVATE")
+
 @router.get("")
 async def list_projects(
     user_id: str,
@@ -43,6 +46,14 @@ async def create_new_project(
     project = await ProjectService.create_project(request.user_id, request.name, request.description)
     if not project:
         raise HTTPException(status_code=500, detail="Failed to create project")
+    return project
+
+@router.get("/{project_id}")
+async def get_project(
+    project_id: str,
+    project: dict = Depends(verify_project_ownership)
+):
+    """Get project details (requires ownership)"""
     return project
 
 @router.get("/{project_id}/files")
@@ -100,6 +111,34 @@ async def get_project_active_job(
         return {"active_job": None}
     
     return {"active_job": job}
+
+@router.patch("/{project_id}/visibility")
+async def update_project_visibility(
+    project_id: str,
+    request: UpdateVisibilityRequest,
+    project: dict = Depends(verify_project_ownership),
+    current_user: dict = Depends(get_current_user)
+):
+    """Update project visibility (requires ownership and PRO plan)"""
+    # Only PRO users can change visibility
+    if current_user.get("plan") != "PRO":
+        raise HTTPException(status_code=403, detail="Changing project visibility is a Pro feature")
+
+    try:
+        visibility = "PUBLIC" if request.is_public else "PRIVATE"
+        updated_project = await db.project.update(
+            where={"id": project_id},
+            data={"visibility": visibility}
+        )
+        
+        # Invalidate cache
+        from src.database.redis import redis_client
+        await redis_client.delete(f"user:{current_user['user_id']}:projects")
+        
+        return {"visibility": visibility, "is_public": request.is_public}
+    except Exception as e:
+        logger.exception(f"Failed to update project visibility {project_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/{project_id}/download")
 async def download_project(

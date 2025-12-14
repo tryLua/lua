@@ -1,7 +1,5 @@
 import { useState, useRef } from "react";
 import { CornerDownLeft, Library, X } from "lucide-react";
-import { cn } from "~/lib/utils";
-import { tokens } from "~/styles/tokens";
 import { authClient } from "~/utils/auth-client";
 import { componentsApi } from "~/api/endpoints/components";
 import { LibraryPopover } from "../library-popover";
@@ -14,7 +12,12 @@ interface ChatInputProps {
   onSend: (text?: string, selectedComponents?: any[]) => void;
 }
 
-export function ChatInput({ chatInput, setChatInput, isLoading, onSend }: ChatInputProps) {
+export function ChatInput({
+  chatInput,
+  setChatInput,
+  isLoading,
+  onSend,
+}: ChatInputProps) {
   const { data: session } = authClient.useSession();
   const [showLibrary, setShowLibrary] = useState(false);
   const [libraryComponents, setLibraryComponents] = useState<Component[]>([]);
@@ -40,7 +43,9 @@ export function ChatInput({ chatInput, setChatInput, isLoading, onSend }: ChatIn
       PRICING: { bg: "bg-yellow-500/20", text: "text-yellow-400" },
       FAQ: { bg: "bg-indigo-500/20", text: "text-indigo-400" },
     };
-    return colors[category] || { bg: "bg-neutral-500/20", text: "text-neutral-400" };
+    return (
+      colors[category] || { bg: "bg-neutral-500/20", text: "text-neutral-400" }
+    );
   };
 
   const handleLibraryClick = async () => {
@@ -71,8 +76,8 @@ export function ChatInput({ chatInput, setChatInput, isLoading, onSend }: ChatIn
   };
 
   const handleSelectComponent = (component: Component) => {
-    if (!selectedComponents.find(c => c.id === component.id)) {
-      setSelectedComponents(prev => [...prev, component]);
+    if (!selectedComponents.find((c) => c.id === component.id)) {
+      setSelectedComponents((prev) => [...prev, component]);
     }
   };
 
@@ -81,17 +86,12 @@ export function ChatInput({ chatInput, setChatInput, isLoading, onSend }: ChatIn
   };
 
   const removeComponent = (componentId: string) => {
-    setSelectedComponents(prev => prev.filter(c => c.id !== componentId));
+    setSelectedComponents((prev) => prev.filter((c) => c.id !== componentId));
   };
 
   return (
-    <div className="p-3">
-      <div className={cn(
-        "relative flex flex-col gap-2 rounded-xl border p-2 transition-all",
-        tokens.colors.border.subtle,
-        tokens.colors.background.input,
-        "focus-within:border-neutral-700 focus-within:shadow-md"
-      )}>
+    <div className="border-t border-neutral-800 p-3">
+      <div className="relative flex flex-col gap-2 border border-neutral-800 bg-neutral-900/50 p-2 transition-all focus-within:border-neutral-700">
         {/* Selected Components Tags */}
         {selectedComponents.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2 pt-1 pb-0.5">
@@ -100,17 +100,12 @@ export function ChatInput({ chatInput, setChatInput, isLoading, onSend }: ChatIn
               return (
                 <div
                   key={component.id}
-                  className={cn(
-                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium border",
-                    colors.bg,
-                    colors.text,
-                    "border-current/20"
-                  )}
+                  className={`inline-flex items-center gap-1 border px-2 py-0.5 text-xs font-medium ${colors.bg} ${colors.text} border-current/20`}
                 >
                   <span>@{component.variantName.replace(/_/g, "-")}</span>
                   <button
                     onClick={() => removeComponent(component.id)}
-                    className="hover:opacity-80 transition-opacity"
+                    className="transition-opacity hover:opacity-80"
                     aria-label="Remove component"
                   >
                     <X className="h-3 w-3" />
@@ -127,36 +122,26 @@ export function ChatInput({ chatInput, setChatInput, isLoading, onSend }: ChatIn
           onKeyDown={onKeyDown}
           placeholder="Ask Lua to edit or generate code..."
           disabled={isLoading}
-          className={cn(
-            "w-full resize-none bg-transparent px-2 py-1 text-xs focus:outline-none min-h-10 disabled:opacity-50",
-            tokens.colors.text.primary,
-            "placeholder:text-neutral-600"
-          )}
+          className="min-h-10 w-full resize-none bg-transparent px-2 py-1 text-xs font-light text-white placeholder:text-neutral-600 focus:outline-none disabled:opacity-50"
         />
         <div className="flex items-center justify-between px-1 pt-1">
-          <button 
+          <button
             ref={libraryButtonRef}
             onClick={handleLibraryClick}
             disabled={isLoadingLibrary}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-medium transition-colors border cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed",
-              tokens.colors.background.surface,
-              tokens.colors.border.subtle,
-              tokens.colors.text.secondary,
-              "hover:bg-neutral-800 hover:text-neutral-200 hover:border-neutral-700"
-            )}>
+            className="flex items-center gap-1.5 border border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
+          >
             <Library className="h-3 w-3" />
             {isLoadingLibrary ? "Loading..." : "Library"}
           </button>
           <button
             onClick={() => onSend(undefined, selectedComponents)}
             disabled={!chatInput || isLoading}
-            className={cn(
-              "flex h-6 w-6 items-center justify-center rounded-md transition-all",
+            className={`flex h-6 w-6 items-center justify-center transition-all ${
               chatInput && !isLoading
-                ? "bg-neutral-200 text-black hover:bg-white shadow-sm cursor-pointer"
-                : "bg-neutral-800 text-neutral-500 cursor-not-allowed"
-            )}
+                ? "bg-neutral-200 text-black hover:bg-white"
+                : "cursor-not-allowed bg-neutral-800 text-neutral-500"
+            }`}
           >
             <CornerDownLeft className="h-3.5 w-3.5" />
           </button>

@@ -2,7 +2,9 @@ import { useState, useEffect } from "react";
 import { buildFileTree, getFileById, getFilePath } from "../utils";
 import type { FileNode } from "../types";
 
-export function useFileSystem(initialFiles: { path: string; content: string }[] = []) {
+export function useFileSystem(
+  initialFiles: { path: string; content: string }[] = [],
+) {
   const [fileTree, setFileTree] = useState<FileNode[]>([]);
   const [openFiles, setOpenFiles] = useState<string[]>([]);
   const [activeFileId, setActiveFileId] = useState<string>("");
@@ -12,7 +14,7 @@ export function useFileSystem(initialFiles: { path: string; content: string }[] 
     if (initialFiles.length > 0) {
       const tree = buildFileTree(initialFiles);
       setFileTree(tree);
-      
+
       if (initialFiles[0]) {
         const firstPath = initialFiles[0].path;
         setOpenFiles([firstPath]);
@@ -22,8 +24,13 @@ export function useFileSystem(initialFiles: { path: string; content: string }[] 
   }, [initialFiles]);
 
   const activeFileNode = getFileById(fileTree, activeFileId);
-  const activeFilePath = activeFileId ? getFilePath(fileTree, activeFileId) : null;
-  const activeFileLanguage = activeFileNode?.name.split(".").pop()?.toUpperCase();
+  const activeFilePath = activeFileId
+    ? getFilePath(fileTree, activeFileId)
+    : null;
+  const activeFileLanguage = activeFileNode?.name
+    .split(".")
+    .pop()
+    ?.toUpperCase();
 
   const handleFileClick = (file: FileNode) => {
     if (file.type === "folder") return;
@@ -46,7 +53,7 @@ export function useFileSystem(initialFiles: { path: string; content: string }[] 
 
   const updateFileInTree = (path: string, content: string) => {
     const updateNode = (nodes: FileNode[]): FileNode[] => {
-      return nodes.map(node => {
+      return nodes.map((node) => {
         if (node.path === path) {
           return { ...node, content };
         }
@@ -56,7 +63,7 @@ export function useFileSystem(initialFiles: { path: string; content: string }[] 
         return node;
       });
     };
-    setFileTree(prev => updateNode(prev));
+    setFileTree((prev) => updateNode(prev));
   };
 
   const addFileToTree = (file: { path: string; content: string }) => {
@@ -79,9 +86,9 @@ export function useFileSystem(initialFiles: { path: string; content: string }[] 
       allFiles.push(file);
       setFileTree(buildFileTree(allFiles));
     }
-    
+
     if (!openFiles.includes(file.path)) {
-      setOpenFiles(prev => [...prev, file.path]);
+      setOpenFiles((prev) => [...prev, file.path]);
     }
     setActiveFileId(file.path);
   };
@@ -98,6 +105,6 @@ export function useFileSystem(initialFiles: { path: string; content: string }[] 
     closeFile,
     updateFileInTree,
     addFileToTree,
-    setFileTree
+    setFileTree,
   };
 }
