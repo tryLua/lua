@@ -163,3 +163,24 @@ async def download_project(
     except Exception as e:
         logger.exception(f"Failed to download project {project_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.delete("/{project_id}")
+async def delete_project(
+    project_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """Delete a project and all its data (requires ownership)"""
+    try:
+        await ProjectService.delete_project(project_id, current_user["user_id"])
+        return {
+            "message": "Project deleted successfully",
+            "project_id": project_id
+        }
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        # Project not found
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.exception(f"Failed to delete project {project_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))

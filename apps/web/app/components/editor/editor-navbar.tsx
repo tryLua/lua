@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { authClient } from "~/utils/auth-client";
 import { projectsApi } from "~/api/endpoints/projects";
+import { useToast } from "~/components/ui/toast";
 import type { ViewMode } from "./types";
 
 interface EditorNavbarProps {
@@ -36,6 +37,7 @@ export function EditorNavbar({
 }: EditorNavbarProps) {
   const { data: session } = authClient.useSession();
   const navigate = useNavigate();
+  const { toast } = useToast();
   const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [showDownloadTooltip, setShowDownloadTooltip] = useState(false);
@@ -44,12 +46,15 @@ export function EditorNavbar({
   const [isPublic, setIsPublic] = useState(false);
   const [isUpdatingVisibility, setIsUpdatingVisibility] = useState(false);
   const [isLoadingVisibility, setIsLoadingVisibility] = useState(true);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [projectName, setProjectName] = useState("");
 
   const settingsRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
   const downloadRef = useRef<HTMLButtonElement>(null);
 
-  // Fetch project visibility
+  // Fetch project visibility and name
   useEffect(() => {
     if (!projectId) return;
 
@@ -58,6 +63,7 @@ export function EditorNavbar({
       try {
         const project = await projectsApi.get(projectId);
         setIsPublic(project.visibility === "PUBLIC");
+        setProjectName(project.name || "");
       } catch (error) {
         console.error("Failed to fetch project data:", error);
       } finally {
@@ -119,6 +125,25 @@ export function EditorNavbar({
       // Revert the UI state if the API call fails
     } finally {
       setIsUpdatingVisibility(false);
+    }
+  };
+
+  const handleDeleteProject = async () => {
+    if (!projectId || isDeleting) return;
+
+    setIsDeleting(true);
+    try {
+      await projectsApi.delete(projectId);
+      // Redirect to home page after successful deletion
+      navigate("/");
+    } catch (error) {
+      console.error("Failed to delete project:", error);
+      toast({
+        title: "Error",
+        description: "Failed to delete project. Please try again.",
+        variant: "destructive",
+      });
+      setIsDeleting(false);
     }
   };
 
@@ -298,8 +323,9 @@ export function EditorNavbar({
 
                   {/* Delete Project - Top Position */}
                   <button
-                    disabled
-                    className="flex w-full cursor-not-allowed items-center gap-3 border-b border-neutral-800 px-4 py-3 text-sm font-light text-neutral-600 hover:bg-neutral-900 hover:text-red-400"
+                    onClick={() => setShowDeleteConfirm(true)}
+                    disabled={!projectId}
+                    className="flex w-full items-center gap-3 border-b border-neutral-800 px-4 py-3 text-sm font-light text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-red-400 disabled:cursor-not-allowed disabled:text-neutral-600"
                   >
                     <Trash2 className="h-4 w-4" />
                     <span>Delete Project</span>
@@ -403,6 +429,42 @@ export function EditorNavbar({
           </div>
         </div>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
+          <div className="w-full max-w-md border border-neutral-800 bg-neutral-950 p-6 shadow-xl">
+            <h3 className="mb-2 text-lg font-medium text-white">
+              Delete Project?
+            </h3>
+            <p className="mb-6 text-sm text-neutral-400">
+              This will permanently delete{" "}
+              <span className="font-medium text-white">
+                &quot;{projectName}&quot;
+              </span>{" "}
+              and all its files, chat history, and previews. This action cannot
+              be undone.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={isDeleting}
+                className="px-4 py-2 text-sm font-light text-neutral-400 transition-colors hover:text-white disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteProject}
+                disabled={isDeleting}
+                className="flex items-center gap-2 bg-red-500/20 px-4 py-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/30 disabled:opacity-50"
+              >
+                {isDeleting && <Loader2 className="h-4 w-4 animate-spin" />}
+                {isDeleting ? "Deleting..." : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </nav>
   );
 }

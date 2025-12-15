@@ -202,6 +202,7 @@ model Conversation {
   project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   messages   Message[]
 
+  @@index([projectId])
   @@map("conversation")
 }
 
