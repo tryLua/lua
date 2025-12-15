@@ -50,4 +50,10 @@ export const projectsApi = {
       { is_public: isPublic },
     );
   },
+
+  delete: (projectId: string) => {
+    return apiClient.delete<{ message: string; project_id: string }>(
+      `/api/projects/${projectId}`,
+    );
+  },
 };

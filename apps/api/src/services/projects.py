@@ -2,6 +2,7 @@ from typing import List, Optional, Dict, Any
 from src.database.client import db
 from src.database.redis import redis_client
 from src.sandbox.manager import SandboxManager
+from e2b_code_interpreter import Sandbox
 import logging
 
 logger = logging.getLogger(__name__)
@@ -344,3 +345,61 @@ try {
             pass
         
         return archive_content
+
+    @staticmethod
+    async def delete_project(project_id: str, user_id: str) -> bool:
+        """
+        Delete a project and all associated data.
+        
+        Steps:
+        1. Verify project exists and user owns it
+        2. Close sandbox if active
+        3. Delete project (cascades to files, conversations, jobs)
+        4. Invalidate Redis cache
+        
+        Returns True if successful
+        """
+        logger.info(f"🗑️ Deleting project {project_id} for user {user_id}")
+        
+        # 1. Verify project exists and ownership
+        project = await db.project.find_unique(where={'id': project_id})
+        if not project:
+            logger.error(f"❌ Project not found: {project_id}")
+            raise ValueError("Project not found")
+        
+        if project.userId != user_id:
+            logger.error(f"❌ User {user_id} does not own project {project_id}")
+            raise PermissionError("User does not own this project")
+        
+        # 2. Kill active sandbox if exists
+        if project.sandboxId:
+            try:
+                logger.info(f"🔌 Attempting to kill sandbox: {project.sandboxId}")
+                sandbox = Sandbox.connect(project.sandboxId)
+                sandbox.kill()
+                logger.info(f"✅ Killed sandbox {project.sandboxId}")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to kill sandbox {project.sandboxId}: {e}")
+                # Continue with deletion anyway - sandbox will auto-expire
+        
+        # 3. Delete project (triggers cascades for files, conversations, messages, activities, jobs)
+        try:
+            await db.project.delete(where={'id': project_id})
+            logger.info(f"✅ Project {project_id} deleted from database")
+        except Exception as e:
+            logger.error(f"❌ Failed to delete project from database: {e}")
+            raise Exception(f"Failed to delete project: {e}")
+        
+        # 4. Invalidate Redis caches
+        try:
+            # Invalidate user's project list
+            await redis_client.delete(f"user:{user_id}:projects")
+            # Invalidate all project-specific caches
+            await redis_client.delete_pattern(f"proj:{project_id}:*")
+            logger.info(f"✅ Cache invalidated for project {project_id}")
+        except Exception as e:
+            logger.warning(f"⚠️ Failed to invalidate cache: {e}")
+            # Not critical, continue
+        
+        logger.info(f"🎉 Project {project_id} ({project.name}) deleted successfully")
+        return True
