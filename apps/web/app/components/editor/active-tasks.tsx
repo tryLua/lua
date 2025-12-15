@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { TodoItem } from "./types";
+import { FEATURES } from "../../config/features";
 
 interface ActiveTasksProps {
   tasks: TodoItem[];
@@ -15,7 +16,7 @@ interface ActiveTasksProps {
 export function ActiveTasks({ tasks }: ActiveTasksProps) {
   const [isTodoOpen, setIsTodoOpen] = useState(true);
 
-  if (tasks.length === 0) return null;
+  if (!FEATURES.showTodos || tasks.length === 0) return null;
 
   return (
     <div className="border-b border-neutral-800">

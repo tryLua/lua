@@ -4,7 +4,7 @@ CLI interface for Lua AI Builder
 import argparse
 import asyncio
 import sys
-from src.functions.generate import generate_code
+from src.functions.generate_v2 import generate_code
 from src.database.client import connect_db, disconnect_db
 
 async def run_cli_async(prompt: str):

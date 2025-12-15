@@ -36,16 +36,17 @@ async def search_design_systems(query: str, limit: int = 3) -> str:
     """
     try:
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
-        from google.ai.generativelanguage_v1beta import types
         
         # Debug: Print API key status
         api_key = Config.GEMINI_API_KEY
         print(f"🔑 Using API key: {api_key[:20] if api_key else 'MISSING'}...")
         
         # Use text-embedding-004 which outputs 768 dimensions (matches DB)
+        # Note: Removed deprecated EmbedContentConfig - use task_type instead
         embeddings = GoogleGenerativeAIEmbeddings(
             model="models/text-embedding-004",
-            google_api_key=api_key
+            google_api_key=api_key,
+            task_type="retrieval_query",
         )
         
         # Generate embedding for the query
@@ -107,16 +108,17 @@ async def search_components(
     """
     try:
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
-        from google.ai.generativelanguage_v1beta import types
         
         # Debug: Print API key status
         api_key = Config.GEMINI_API_KEY
         print(f"🔑 [searchComponents] Using API key: {api_key[:20] if api_key else 'MISSING'}...")
         
         # Use text-embedding-004 which outputs 768 dimensions (matches DB)
+        # Note: Removed deprecated EmbedContentConfig - use task_type instead
         embeddings = GoogleGenerativeAIEmbeddings(
             model="models/text-embedding-004",
-            google_api_key=api_key
+            google_api_key=api_key,
+            task_type="retrieval_query",
         )
         
         # Stage 1: Build WHERE clause for hard filters
@@ -215,9 +217,7 @@ async def search_components(
         return json.dumps(formatted_results, indent=2)
         
     except Exception as e:
-        print(f"❌ Error in search_components: {e}")
-        # Return an empty JSON array string on error for graceful failure
-        return "[]"
+        return f"Error searching components: {str(e)}"
 
 async def get_user_library(user_id: str, limit: int = 10) -> str:
     """

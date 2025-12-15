@@ -9,7 +9,7 @@ from src.middleware import get_current_user
 from src.database.client import db
 from src.services.points import PointsService, InsufficientCreditsError
 from src.config import get_model_for_user, calculate_credits
-from src.functions.generate import generate_code
+from src.functions.generate_v2 import generate_code
 from src.services.jobs import job_service
 from src.utils.serialization import custom_serializer
 

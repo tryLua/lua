@@ -172,20 +172,61 @@ class ProjectService:
         for msg in messages:
             msg_dict = msg.model_dump()
             
+            # Initialize thinking blocks and other activities
+            thinking_blocks = []
+            other_activities = []
+            
             # Parse activity content from JSON strings
-            if msg_dict.get('activities'):
-                parsed_activities = []
+            if msg_dict.get('activities') and len(msg_dict['activities']) > 0:
                 for activity in msg_dict['activities']:
                     try:
                         # Content is stored as JSON string, parse it back
                         if isinstance(activity.get('content'), str):
                             activity['content'] = json.loads(activity['content'])
-                        parsed_activities.append(activity)
                     except json.JSONDecodeError as e:
                         logger.warning(f"Failed to parse activity content: {e}")
-                        # Keep original if parsing fails
-                        parsed_activities.append(activity)
-                msg_dict['activities'] = parsed_activities
+                    
+                    # Separate thinking blocks from other activities
+                    if activity.get('type') == 'thinking':
+                        # Transform thinking activity into thinking block format
+                        content = activity.get('content', {})
+                        # Handle both 'content' and 'thinking' keys in the content
+                        thinking_text = content.get('content') or content.get('thinking', '')
+                        if thinking_text:
+                            thinking_blocks.append({
+                                'content': thinking_text,
+                                'timestamp': content.get('timestamp') or activity.get('createdAt'),
+                                'signature': content.get('signature')
+                            })
+                    elif activity.get('type') == 'tool_call':
+                        # Extract file operations from tool_call args
+                        content = activity.get('content', {})
+                        args = content.get('args', {})
+                        tool_name = content.get('tool', '')
+                        
+                        # For file operation tools, move files from args to content level
+                        if tool_name in ['createOrUpdateFiles', 'readFiles']:
+                            files = args.get('files', [])
+                            if files:
+                                # Add files array directly to content for frontend consumption
+                                content['files'] = files
+                                activity['content'] = content
+                        
+                        other_activities.append(activity)
+                    else:
+                        other_activities.append(activity)
+                
+                msg_dict['activities'] = other_activities
+                msg_dict['thinkingBlocks'] = thinking_blocks
+                
+                # Debug log
+                logger.info(f"📊 Message {msg_dict.get('id', 'unknown')}: "
+                          f"{len(thinking_blocks)} thinking blocks, "
+                          f"{len(other_activities)} activities")
+            else:
+                # No activities, set empty arrays
+                msg_dict['activities'] = []
+                msg_dict['thinkingBlocks'] = []
             
             result.append(msg_dict)
         
