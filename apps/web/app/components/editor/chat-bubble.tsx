@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { Brain, FilePlus, FileText, Loader2 } from "lucide-react";
 import type { FileNode, Message } from "./types";
 import { ThinkingBlock } from "./thinking-block";
@@ -26,7 +27,7 @@ export function ChatBubble({
     ) || [];
 
   return (
-    <div className={`flex flex-col gap-1.5 ${!isAssistant && "items-end"}`}>
+    <div className={clsx("flex flex-col gap-1.5", !isAssistant && "items-end")}>
       <div className="flex items-center gap-2 px-1">
         <span className="text-[10px] font-bold tracking-wider text-neutral-600 uppercase">
           {isAssistant ? "Lua" : "You"}
@@ -40,13 +41,14 @@ export function ChatBubble({
       </div>
 
       <div
-        className={`max-w-[95%] border p-3 text-xs leading-relaxed font-light ${
+        className={clsx(
+          "max-w-[95%] border p-3 text-xs leading-relaxed font-light",
           isAssistant
             ? message.status === "error"
               ? "border-red-800/50 bg-red-900/20 text-red-400"
               : "border-neutral-800 bg-neutral-900/50 text-neutral-400"
             : "border-neutral-800 bg-neutral-800 text-white"
-        }`}
+        )}
       >
         {/* Thinking blocks - only show for assistant when feature is enabled */}
         {isAssistant &&
@@ -84,10 +86,12 @@ export function ChatBubble({
         ) : (
           <div className="whitespace-pre-wrap">{message.content}</div>
         )}
-        
+
         {/* Show stopped message */}
         {message.status === "stopped" && !message.content && (
-          <div className="text-[10px] text-orange-400">Generation stopped by user</div>
+          <div className="text-[10px] text-orange-400">
+            Generation stopped by user
+          </div>
         )}
 
         {/* File changes badges */}

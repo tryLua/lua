@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
-import { LogOut, Settings, CreditCard, User, ChevronDown } from "lucide-react";
+import { LogOut, Settings, CreditCard, ChevronDown } from "lucide-react";
 import { Link } from "react-router";
+import clsx from "clsx";
 
 interface UserProfileProps {
   user: {
@@ -52,9 +53,10 @@ export default function UserProfile({ user, onLogout }: UserProfileProps) {
           {user.name || "User"}
         </span>
         <ChevronDown
-          className={`h-4 w-4 text-neutral-500 transition-transform ${
-            isOpen ? "rotate-180" : ""
-          }`}
+          className={clsx(
+            "h-4 w-4 text-neutral-500 transition-transform",
+            isOpen && "rotate-180"
+          )}
         />
       </button>
 

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import clsx from "clsx";
 import { Paperclip, ArrowUp, Mic, Globe, X } from "lucide-react";
 import { useNavigate } from "react-router";
 import { authClient } from "../utils/auth-client";
@@ -47,7 +48,6 @@ export default function HomeInput() {
 
   const handleLibraryClick = async () => {
     if (!session?.user?.id) {
-      console.log("❌ No user session found. Please log in.");
       return;
     }
 
@@ -58,21 +58,13 @@ export default function HomeInput() {
 
     setIsLoadingLibrary(true);
     try {
-      console.log("📚 Fetching library components for user:", session.user.id);
       const response = await componentsApi.getUserComponents(session.user.id, {
         limit: 20,
       });
       setLibraryComponents(response.components);
       setShowLibrary(true);
-      console.log("✅ Library components:", response);
-      console.log(`Found ${response.total} components in library`);
-      response.components.forEach((comp, idx) => {
-        console.log(
-          `  ${idx + 1}. ${comp.category} - ${comp.variantName} (${comp.style}, ${comp.theme})`,
-        );
-      });
     } catch (error) {
-      console.error("❌ Failed to fetch library components:", error);
+      console.error("Failed to fetch library components:", error);
     } finally {
       setIsLoadingLibrary(false);
     }
@@ -147,7 +139,10 @@ export default function HomeInput() {
               {selectedComponents.map((component) => (
                 <div
                   key={component.id}
-                  className={`inline-flex items-center gap-1.5 border px-2 py-1 text-xs ${getCategoryBadgeColor(component.category)}`}
+                  className={clsx(
+                    "inline-flex items-center gap-1.5 border px-2 py-1 text-xs",
+                    getCategoryBadgeColor(component.category)
+                  )}
                 >
                   <span>@{component.variantName.replace(/_/g, "-")}</span>
                   <button

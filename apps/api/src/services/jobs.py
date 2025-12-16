@@ -48,7 +48,8 @@ class JobService:
         project_id: str,
         prompt: str,
         conversation_history: Optional[List[Dict[str, Any]]] = None,
-        selected_components: Optional[List[Dict[str, Any]]] = None
+        selected_components: Optional[List[Dict[str, Any]]] = None,
+        project: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Create a new job and return job info.
@@ -72,10 +73,13 @@ class JobService:
             raise ValueError("User not found")
         
         # Validate project exists and belongs to user
-        project = await self.db.project.find_unique(where={"id": project_id})
         if not project:
-            raise ValueError("Project not found")
-        if project.userId != user_id:
+            project_model = await self.db.project.find_unique(where={"id": project_id})
+            if not project_model:
+                raise ValueError("Project not found")
+            project = project_model.model_dump()
+            
+        if project.get('userId') != user_id:
             raise ValueError("Project does not belong to user")
         
         # Check for existing running job for this project
@@ -237,7 +241,8 @@ class JobService:
                 user_id=job.userId,
                 conversation_history=job.conversationHistory,
                 model_id=model_config.id,
-                selected_components=job.selectedComponents
+                selected_components=job.selectedComponents,
+                project=job.project.model_dump() if job.project else None
             ):
                 # Check if job was cancelled (fetch full job, Prisma Python doesn't support select)
                 cancelled_job = await self.db.job.find_unique(

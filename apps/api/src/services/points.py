@@ -65,9 +65,7 @@ class PointsService:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         pass
     
-    # =========================================================================
     # CORE OPERATIONS
-    # =========================================================================
     
     async def check_credits(self, user_id: str, required_credits: float = 0.01) -> Tuple[bool, float]:
         """
@@ -81,10 +79,9 @@ class PointsService:
             return False, 0.0
         
         # Check and reset free tier if needed
-        await self._maybe_reset_free_credits(user)
-        
-        # Re-fetch after potential reset
-        user = await self.db.user.find_unique(where={"id": user_id})
+        updated_user = await self._maybe_reset_free_credits(user)
+        if updated_user:
+            user = updated_user
         
         return user.points >= required_credits, float(user.points)
     
@@ -113,8 +110,9 @@ class PointsService:
             raise ValueError(f"User {user_id} not found")
         
         # Check and reset free tier if needed
-        await self._maybe_reset_free_credits(user)
-        user = await self.db.user.find_unique(where={"id": user_id})
+        updated_user = await self._maybe_reset_free_credits(user)
+        if updated_user:
+            user = updated_user
         
         # Estimate credits based on token estimates
         estimated_credits = calculate_credits(model_id, estimated_input_tokens, estimated_output_tokens)
@@ -329,25 +327,25 @@ class PointsService:
     # FREE TIER RESET
     # =========================================================================
     
-    async def _maybe_reset_free_credits(self, user: User) -> bool:
+    async def _maybe_reset_free_credits(self, user: User) -> Optional[User]:
         """
         Check if free tier credits should be reset and do it if needed.
         
-        Returns: True if credits were reset
+        Returns: Updated user object if reset occurred, None otherwise
         """
         if user.plan != "FREE":
-            return False
+            return None
         
         # Check if reset is due
         if not should_reset_credits(Plan.FREE, user.freePointsResetAt):
-            return False
+            return None
         
         # Reset credits
         plans = get_plans()
         free_plan = plans[Plan.FREE]
         now = datetime.now(timezone.utc)
         
-        await self.db.user.update(
+        updated_user = await self.db.user.update(
             where={"id": user.id},
             data={
                 "points": free_plan.credits,
@@ -366,7 +364,7 @@ class PointsService:
             }
         )
         
-        return True
+        return updated_user
     
     # Legacy alias
     async def _maybe_reset_free_points(self, user: User) -> bool:
@@ -389,8 +387,9 @@ class PointsService:
             return None
         
         # Maybe reset free credits
-        await self._maybe_reset_free_credits(user)
-        user = await self.db.user.find_unique(where={"id": user_id})
+        updated_user = await self._maybe_reset_free_credits(user)
+        if updated_user:
+            user = updated_user
         
         plans = get_plans()
         plan_config = plans.get(Plan(user.plan), plans[Plan.FREE])

@@ -1,6 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+from src.middleware import get_current_user
+from src.middleware.rate_limit import rate_limit_middleware
 from src.functions.extraction import process_component_capture
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from src.config.settings import Config
@@ -21,7 +23,11 @@ class ExtensionCaptureRequest(BaseModel):
     url: str
 
 @router.post("/api/extension/capture")
-async def capture_from_extension(request: ExtensionCaptureRequest):
+async def capture_from_extension(
+    request: ExtensionCaptureRequest,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(lambda r: rate_limit_middleware(r, "generate"))
+):
     """
     Handle data captured from the Chrome Extension.
     """
@@ -50,23 +56,23 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             
         elif request.type == "COMPONENT_CAPTURE":
             # --- LIMIT CHECK ---
-            user = await db.user.find_unique(where={"id": request.user_id})
+            user = await db.user.find_unique(where={"id": current_user["id"]})
             if not user:
                 raise HTTPException(status_code=404, detail="User not found")
                 
             # Handler plan enum/string
             plan_value = user.plan.value if hasattr(user.plan, 'value') else str(user.plan)
-            logger.info(f"👤 User: {user.email} (ID: {request.user_id}) Plan: {plan_value}")
+            logger.info(f"👤 User: {user.email} (ID: {current_user["id"]}) Plan: {plan_value}")
             
             if plan_value == "FREE":
                 from src.config.pricing import FREE_COMPONENT_CAPTURE_LIMIT
                 limit = FREE_COMPONENT_CAPTURE_LIMIT
                 
-                current_count = await db.user_components.count(where={"userId": request.user_id})
+                current_count = await db.user_components.count(where={"userId": current_user["id"]})
                 logger.info(f"📊 Capture Count: {current_count}/{limit}")
                 
                 if current_count >= limit:
-                    logger.warning(f"⛔️ Limit reached for user {request.user_id}")
+                    logger.warning(f"⛔️ Limit reached for user {current_user["id"]}")
                     raise HTTPException(
                         status_code=403,
                         detail=f"Free plan capture limit reached ({limit}). Upgrade to Pro for unlimited captures."
@@ -117,7 +123,7 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                  embedding_vector = None
             
             # Save to DB with granular taxonomy
-            logger.info(f"💾 Saving component to DB for user {request.user_id}...")
+            logger.info(f"💾 Saving component to DB for user {current_user["id"]}...")
             component = await db.component.create(data={
                 # Granular classification
                 "category": extracted_component.get("category", "FEATURE"),
@@ -154,10 +160,10 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             
             # Link component to user via UserComponent join table
             await db.user_components.create(data={
-                "userId": request.user_id,
+                "userId": current_user["id"],
                 "componentId": component.id
             })
-            logger.info(f"✅ Linked component {component.id} to user {request.user_id}")
+            logger.info(f"✅ Linked component {component.id} to user {current_user["id"]}")
 
             return {"status": "success", "id": component.id, "type": "component"}
         

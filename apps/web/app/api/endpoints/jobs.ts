@@ -1,6 +1,6 @@
 import { apiClient } from "../client";
 import type { CreateJobRequest, Job } from "../types";
-import { getApiUrl } from "~/utils/config";
+import { getEngineUrl } from "~/utils/config";
 
 export const jobsApi = {
   create: (data: CreateJobRequest) => {
@@ -12,7 +12,7 @@ export const jobsApi = {
   },
 
   getStreamUrl: (jobId: string) => {
-    const apiUrl = getApiUrl();
-    return `${apiUrl}/api/jobs/${jobId}/stream`;
+    const engineUrl = getEngineUrl();
+    return `${engineUrl}/api/jobs/${jobId}/stream`;
   },
 };

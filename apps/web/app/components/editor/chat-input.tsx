@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import clsx from "clsx";
 import { CornerDownLeft, Library, X } from "lucide-react";
 import { authClient } from "~/utils/auth-client";
 import { componentsApi } from "~/api/endpoints/components";
@@ -52,7 +53,6 @@ export function ChatInput({
 
   const handleLibraryClick = async () => {
     if (!session?.user?.id) {
-      console.log("❌ No user session found. Please log in.");
       return;
     }
 
@@ -63,15 +63,13 @@ export function ChatInput({
 
     setIsLoadingLibrary(true);
     try {
-      console.log("📚 Fetching library components for user:", session.user.id);
       const response = await componentsApi.getUserComponents(session.user.id, {
         limit: 20,
       });
       setLibraryComponents(response.components);
       setShowLibrary(true);
-      console.log("✅ Library components:", response);
     } catch (error) {
-      console.error("❌ Failed to fetch library components:", error);
+      console.error("Failed to fetch library components:", error);
     } finally {
       setIsLoadingLibrary(false);
     }
@@ -102,7 +100,11 @@ export function ChatInput({
               return (
                 <div
                   key={component.id}
-                  className={`inline-flex items-center gap-1 border px-2 py-0.5 text-xs font-medium ${colors.bg} ${colors.text} border-current/20`}
+                  className={clsx(
+                    "inline-flex items-center gap-1 border px-2 py-0.5 text-xs font-medium border-current/20",
+                    colors.bg,
+                    colors.text
+                  )}
                 >
                   <span>@{component.variantName.replace(/_/g, "-")}</span>
                   <button

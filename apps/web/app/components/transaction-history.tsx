@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { useBilling } from "../hooks/use-billing";
 
 interface TransactionHistoryProps {
@@ -84,7 +85,10 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
               </div>
               <div className="text-right">
                 <div
-                  className={`font-medium ${tx.amount >= 0 ? "text-green-400" : "text-red-400"}`}
+                  className={clsx(
+                    "font-medium",
+                    tx.amount >= 0 ? "text-green-400" : "text-red-400"
+                  )}
                 >
                   {tx.amount >= 0 ? "+" : ""}
                   {tx.amount.toFixed(2)} credits

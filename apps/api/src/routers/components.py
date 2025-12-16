@@ -37,6 +37,10 @@ async def get_user_components(
         # Build the query
         where_clause = {"userId": user_id}
         
+        # Apply category filter if provided
+        if category:
+            where_clause["components"] = {"category": category}
+        
         # Find user with their saved components
         user_components = await db.user_components.find_many(
             where=where_clause,
@@ -48,15 +52,10 @@ async def get_user_components(
             take=limit
         )
         
-        # Filter by category if provided
         components = []
         for uc in user_components:
             component = uc.components
             if component:
-                # Apply category filter if specified
-                if category and component.category != category:
-                    continue
-                    
                 components.append({
                     "id": component.id,
                     "category": component.category,
