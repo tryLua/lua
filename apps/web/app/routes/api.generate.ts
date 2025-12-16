@@ -2,7 +2,6 @@ import { auth } from "~/utils/auth";
 import { prisma } from "~/utils/auth";
 import { type ActionFunctionArgs } from "react-router";
 import { parseSseEnvelope } from "~/components/editor/streaming/sse";
-import { extractToolCallsFromModelMessages } from "~/components/editor/streaming/model-messages";
 
 export async function action({ request }: ActionFunctionArgs) {
   const session = await auth.api.getSession({ headers: request.headers });
@@ -97,27 +96,19 @@ export async function action({ request }: ActionFunctionArgs) {
 
               // (Intentionally quiet) stream events are forwarded as-is
 
-              // Handle interaction logs (todos, file updates)
+              // Extract text content for message updates
               if (event.type === "interaction_log" && event.data) {
-                // event.data is the single log item (chunk)
-                await processInteractionLog(
-                  [event.data],
-                  project.id,
-                  assistantMessage.id,
-                );
-
-                // Also extract text content if present in the model message
                 const modelMsg = payload?.model?.messages?.[0];
                 if (modelMsg?.content && typeof modelMsg.content === "string") {
                   fullContent += modelMsg.content;
-                  // Update the message in DB periodically or at the end
-                  // For now we update at the end, but we could stream it here if we wanted
                 }
               }
-              // Handle explicit content events if we add them later
+              // Handle explicit content events
               else if (event.type === "content" && payload?.text) {
                 fullContent += String(payload.text);
               }
+              // NOTE: File persistence is handled by backend checkpoint sync
+              // Files will be available via GET /api/projects/:id/files after generation
             } catch (e) {
               console.error("Error parsing event:", e);
             }
@@ -151,53 +142,11 @@ export async function action({ request }: ActionFunctionArgs) {
   }
 }
 
-async function processInteractionLog(
-  logs: any[],
-  projectId: string,
-  messageId: string,
-) {
-  for (const log of logs) {
-    const messages = log.model?.messages;
-    const toolCalls = extractToolCallsFromModelMessages(messages);
-
-    for (const tc of toolCalls) {
-      const args: any = tc.args;
-
-      try {
-        if (tc.name === "write_todos" && args?.todos) {
-          for (const todo of args.todos) {
-            await prisma.activity.create({
-              data: {
-                messageId,
-                type: "todo",
-                content: JSON.stringify(todo),
-              },
-            });
-          }
-        }
-
-        if (tc.name === "createOrUpdateFiles" && args?.files) {
-          for (const file of args.files) {
-            await prisma.projectFile.create({
-              data: {
-                projectId,
-                path: file.path,
-                content: file.content,
-              },
-            });
-
-            await prisma.activity.create({
-              data: {
-                messageId,
-                type: "file_update",
-                content: JSON.stringify({ path: file.path }),
-              },
-            });
-          }
-        }
-      } catch (e) {
-        console.error("Error processing tool call:", e);
-      }
-    }
-  }
-}
+// NOTE: File persistence removed - handled by backend checkpoint sync
+// Backend syncs files from LangGraph checkpoints after generation completes
+// This eliminates timing bugs and ensures reliable file storage
+//
+// Frontend gets files via:
+// 1. Real-time: interaction_log events (for UI updates during streaming)
+// 2. On load: GET /api/projects/:id/files (after refresh)
+// 3. Post-generation: files_synced event (confirmation from backend)

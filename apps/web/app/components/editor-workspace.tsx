@@ -87,6 +87,7 @@ export default function EditorWorkspace({
     handleFileClick,
     closeFile,
     addFileToTree,
+    reloadFiles,
   } = useFileSystem(initialFiles);
 
   // --- Sandbox State ---
@@ -114,12 +115,26 @@ export default function EditorWorkspace({
     }
   };
 
+  // Callback to reload files from database after checkpoint sync
+  const handleFilesReloaded = async () => {
+    if (!projectId) return;
+    
+    try {
+      const files = await projectsApi.getFiles(projectId);
+      reloadFiles(files);
+      console.log("✅ Reloaded", files.length, "files from database");
+    } catch (error) {
+      console.error("Failed to reload files:", error);
+    }
+  };
+
   // --- Chat Hook ---
   const {
     messages,
     chatInput,
     setChatInput,
     isLoading,
+    isLoadingHistory,
     activeTasks,
     handleSend,
     handleStop,
@@ -128,6 +143,7 @@ export default function EditorWorkspace({
     userId: session?.user?.id,
     onFileCreate: addFileToTree,
     onSandboxUrlChange: handleSandboxUrlChange,
+    onFilesReloaded: handleFilesReloaded,
   });
 
   // --- Auto-scroll chat ---
@@ -197,19 +213,28 @@ export default function EditorWorkspace({
           {/* Chat History */}
           <div ref={scrollerRef} className="flex-1 overflow-y-auto px-4 py-6">
             <div className="space-y-6">
-              {messages.map((msg) => (
-                <ChatBubble
-                  key={msg.id}
-                  message={msg}
-                  onFileClick={handleFileClick}
-                  fileTree={fileTree}
-                />
-              ))}
-              {isLoading && messages[messages.length - 1]?.role === "user" && (
-                <div className="flex items-center gap-2 text-xs font-light text-neutral-500 px-1">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span className="animate-pulse">Thinking...</span>
+              {isLoadingHistory ? (
+                <div className="flex items-center justify-center gap-2 py-8 text-sm text-neutral-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading conversation...</span>
                 </div>
+              ) : (
+                <>
+                  {messages.map((msg) => (
+                    <ChatBubble
+                      key={msg.id}
+                      message={msg}
+                      onFileClick={handleFileClick}
+                      fileTree={fileTree}
+                    />
+                  ))}
+                  {isLoading && messages[messages.length - 1]?.role === "user" && (
+                    <div className="flex items-center gap-2 text-xs font-light text-neutral-500 px-1">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span className="animate-pulse">Thinking...</span>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

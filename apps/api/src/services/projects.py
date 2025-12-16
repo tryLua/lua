@@ -151,6 +151,7 @@ class ProjectService:
 
         logger.info(f"🔍 Fetching messages for project: {project_id}")
         # Fetch messages where the associated conversation belongs to the project
+        # Include conversation to get conversationId for checkpoint lookup
         messages = await db.message.find_many(
             where={
                 'conversation': {
@@ -161,14 +162,21 @@ class ProjectService:
             take=limit,
             skip=offset,
             include={
-                'activities': True
+                'activities': True,
+                'conversation': True
             }
         )
         logger.info(f"✅ Found {len(messages)} messages")
         
-        # PRODUCTION: Properly serialize messages with activities
-        # Activities content is stored as JSON string, need to parse it
+        # Debug: Log message IDs and roles
+        for msg in messages:
+            logger.info(f"  📨 Message: id={msg.id}, role={msg.role}, conversationId={msg.conversationId}")
+        
+        # PRODUCTION: Load activities from checkpoints (source of truth)
+        # Checkpoints contain ALL activities including file reads
         import json
+        from src.database.checkpoint_reader import get_checkpoint_interactions, InteractionType
+        
         result = []
         for msg in messages:
             msg_dict = msg.model_dump()
@@ -177,8 +185,49 @@ class ProjectService:
             thinking_blocks = []
             other_activities = []
             
-            # Parse activity content from JSON strings
-            if msg_dict.get('activities') and len(msg_dict['activities']) > 0:
+            # Try to load from checkpoint first (contains file reads)
+            # NOTE: Checkpoints are stored using assistant_message_id, so only lookup for assistant messages
+            conversation_id = msg_dict.get('conversationId')
+            message_id = msg_dict.get('id')
+            role = msg_dict.get('role', 'user')
+            
+            checkpoint_activities = []
+            if conversation_id and message_id and role == 'assistant':
+                try:
+                    checkpoint_data = await get_checkpoint_interactions(project_id, conversation_id, message_id)
+                    if checkpoint_data and checkpoint_data.interactions:
+                        logger.info(f"📦 Loaded {len(checkpoint_data.interactions)} interactions from checkpoint for message {message_id}")
+                        
+                        for interaction in checkpoint_data.interactions:
+                            if interaction.type == InteractionType.THINKING:
+                                thinking_blocks.append({
+                                    'content': interaction.content,
+                                    'timestamp': None,
+                                    'signature': None
+                                })
+                            elif interaction.type == InteractionType.FILE_CREATE and interaction.files:
+                                # Tool call for file creation
+                                checkpoint_activities.append({
+                                    'type': 'tool_call',
+                                    'content': {
+                                        'tool': 'createOrUpdateFiles',
+                                        'files': [{'path': f.path, 'action': 'created'} for f in interaction.files]
+                                    }
+                                })
+                            elif interaction.type == InteractionType.FILE_READ and interaction.paths:
+                                # Tool call for file reading
+                                checkpoint_activities.append({
+                                    'type': 'tool_call',
+                                    'content': {
+                                        'tool': 'readFiles',
+                                        'files': interaction.paths  # Array of file paths
+                                    }
+                                })
+                except Exception as e:
+                    logger.warning(f"Failed to load checkpoint activities for message {message_id}: {e}")
+            
+            # Fallback to database activities if no checkpoint
+            if not checkpoint_activities and msg_dict.get('activities') and len(msg_dict['activities']) > 0:
                 for activity in msg_dict['activities']:
                     try:
                         # Content is stored as JSON string, parse it back
@@ -216,23 +265,32 @@ class ProjectService:
                         other_activities.append(activity)
                     else:
                         other_activities.append(activity)
-                
-                msg_dict['activities'] = other_activities
-                msg_dict['thinkingBlocks'] = thinking_blocks
-                
-                # Debug log
-                logger.info(f"📊 Message {msg_dict.get('id', 'unknown')}: "
-                          f"{len(thinking_blocks)} thinking blocks, "
-                          f"{len(other_activities)} activities")
-            else:
-                # No activities, set empty arrays
-                msg_dict['activities'] = []
-                msg_dict['thinkingBlocks'] = []
+            
+            # Use checkpoint activities if available, otherwise use database activities
+            if checkpoint_activities:
+                other_activities = checkpoint_activities
+                logger.info(f"✅ Using checkpoint activities for message {message_id}")
+            
+            msg_dict['activities'] = other_activities
+            msg_dict['thinkingBlocks'] = thinking_blocks
+            
+            # Debug log with thinking block details
+            logger.info(f"📊 Message {msg_dict.get('id', 'unknown')}: "
+                      f"{len(thinking_blocks)} thinking blocks, "
+                      f"{len(other_activities)} activities")
+            
+            # Log activity details
+            if other_activities:
+                logger.info(f"📋 Activities for message:")
+                for i, act in enumerate(other_activities):
+                    tool = act.get('content', {}).get('tool', 'unknown')
+                    logger.info(f"   [{i+1}] {act.get('type')} - {tool}")
             
             result.append(msg_dict)
         
-        # 2. Set Cache (1 hour TTL)
-        await redis_client.set(cache_key, result, ex=3600)
+        # 2. Set Cache (short TTL since messages change frequently)
+        # Using 30 seconds TTL to balance performance vs freshness
+        await redis_client.set(cache_key, result, ex=30)
         
         return result
 

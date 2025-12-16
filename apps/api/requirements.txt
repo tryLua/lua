@@ -3,6 +3,9 @@ e2b-code-interpreter
 langchain
 langchain-core
 langchain-google-genai
+langgraph>=0.2.0
+langgraph-checkpoint-postgres>=2.0.0
+psycopg[binary]>=3.0.0
 pydantic
 python-dotenv
 fastapi

@@ -93,11 +93,35 @@ export function useFileSystem(
     setActiveFileId(file.path);
   };
 
+  const reloadFiles = (newFiles: { path: string; content: string }[]) => {
+    if (newFiles.length > 0) {
+      const tree = buildFileTree(newFiles);
+      setFileTree(tree);
+      
+      // Keep currently open files if they still exist
+      const newPaths = newFiles.map(f => f.path);
+      const stillOpenFiles = openFiles.filter(path => newPaths.includes(path));
+      
+      // If active file was closed, switch to first file
+      if (stillOpenFiles.length === 0 && newFiles[0]) {
+        const firstPath = newFiles[0].path;
+        setOpenFiles([firstPath]);
+        setActiveFileId(firstPath);
+      } else if (!stillOpenFiles.includes(activeFileId) && stillOpenFiles[0]) {
+        setActiveFileId(stillOpenFiles[0]);
+        setOpenFiles(stillOpenFiles);
+      } else {
+        setOpenFiles(stillOpenFiles);
+      }
+    }
+  };
+
   return {
     fileTree,
     openFiles,
     activeFileId,
     setActiveFileId,
+    reloadFiles,
     activeFileNode,
     activeFilePath,
     activeFileLanguage,

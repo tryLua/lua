@@ -108,6 +108,11 @@ async def generate(
             total_output_tokens = 0
             ai_was_called = False
             
+            # Track IDs for checkpoint file sync
+            tracked_project_id = None
+            tracked_conversation_id = None
+            tracked_message_id = None
+            
             try:
                 # Send initial event with reservation info
                 yield f'data: {json.dumps({"type": "billing", "data": {"reserved_credits": reservation["credits"], "balance_after": round(balance - reservation["credits"], 2)}}, default=custom_serializer)}\n\n'
@@ -121,6 +126,14 @@ async def generate(
                     selected_components=request.selected_components,
                 ):
                     ai_was_called = True
+                    
+                    # Track IDs for checkpoint sync
+                    if event.get("type") == "tracking":
+                        tracking_data = event.get("data", {})
+                        tracked_project_id = tracking_data.get("project_id")
+                        tracked_conversation_id = tracking_data.get("conversation_id")
+                        tracked_message_id = tracking_data.get("user_message_id")
+                        logger.info(f"📍 Tracking IDs: proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id}")
                     
                     # Track token usage from events
                     if event.get("type") == "token_usage":
@@ -167,6 +180,29 @@ async def generate(
                 
                 # Send final billing event
                 yield f'data: {json.dumps({"type": "billing_final", "data": {"credits_charged": actual_credits, "new_balance": round(float(updated_user.points), 2), "tokens_used": {"input": total_input_tokens, "output": total_output_tokens}}}, default=custom_serializer)}\n\n'
+                
+                # CHECKPOINT-BASED FILE SYNC (Industry Standard)
+                # After generation completes, sync files from checkpoint to database
+                # This is reliable because checkpoint has complete state
+                if tracked_project_id and tracked_conversation_id and tracked_message_id:
+                    try:
+                        from src.database.checkpoint_reader import sync_files_from_checkpoint_to_db
+                        logger.info(f"🔄 Starting checkpoint file sync for {tracked_project_id}")
+                        
+                        sync_result = await sync_files_from_checkpoint_to_db(
+                            project_id=tracked_project_id,
+                            conversation_id=tracked_conversation_id,
+                            message_id=tracked_message_id
+                        )
+                        
+                        logger.info(f"✅ File sync complete: {sync_result['synced']} files synced, {sync_result['failed']} failed")
+                        
+                        # Send file sync event to frontend
+                        yield f'data: {json.dumps({"type": "files_synced", "data": sync_result}, default=custom_serializer)}\n\n'
+                        
+                    except Exception as sync_err:
+                        logger.error(f"⚠️ File sync error (non-fatal): {sync_err}")
+                        yield f'data: {json.dumps({"type": "files_sync_error", "data": {"error": str(sync_err)}}, default=custom_serializer)}\n\n'
                 
             except asyncio.CancelledError:
                 # Client disconnected (user clicked Stop)

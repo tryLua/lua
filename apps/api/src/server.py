@@ -48,10 +48,38 @@ app.add_middleware(
 @app.on_event("startup")
 async def startup():
     await connect_db()
+    
+    # Reset stuck jobs on server startup
+    try:
+        from src.database.client import db
+        from datetime import datetime, timezone
+        
+        # Find jobs stuck in RUNNING or PENDING state
+        stuck_jobs = await db.job.find_many(
+            where={
+                "status": {"in": ["PENDING", "RUNNING"]}
+            }
+        )
+        
+        if stuck_jobs:
+            # Reset them to FAILED
+            for job in stuck_jobs:
+                await db.job.update(
+                    where={"id": job.id},
+                    data={
+                        "status": "FAILED",
+                        "error": "Server restarted - job was terminated",
+                        "completedAt": datetime.now(timezone.utc)
+                    }
+                )
+            logger.info(f"Reset {len(stuck_jobs)} stuck jobs to FAILED")
+    except Exception as e:
+        logger.error(f"Failed to reset stuck jobs: {e}")
 
 @app.on_event("shutdown")
 async def shutdown():
     await disconnect_db()
+    await PostgresPubSub.close_pool()
 
 # Include Routers
 app.include_router(health.router)

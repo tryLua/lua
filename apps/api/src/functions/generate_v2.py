@@ -17,11 +17,11 @@ from datetime import datetime, timedelta, timezone
 
 from langchain_core.messages import HumanMessage, AIMessage
 
-from src.agent.core import DeepAgent
+from src.agent.core import DeepAgentWrapper as DeepAgent
 from src.database.client import db
 from src.database.redis import redis_client
+from src.database.checkpointer import get_checkpointer, get_thread_id
 from src.sandbox.manager import SandboxManager
-from src.lib.agent_streaming import StreamProcessor
 
 
 async def generate_code_v2(
@@ -118,9 +118,20 @@ async def generate_code_v2(
                 )
                 assistant_message_id = assistant_message.id
                 
-                # Invalidate cache
+                # Send tracking IDs for file sync
+                from src.lib.agent_streaming import format_sse
+                yield format_sse("tracking", {
+                    "project_id": project_id,
+                    "conversation_id": conversation_id,
+                    "user_message_id": user_message.id,
+                    "assistant_message_id": assistant_message_id
+                })
+                
+                # Invalidate caches
                 if user_id:
                     await redis_client.delete(f"user:{user_id}:projects")
+                # Invalidate messages cache for this project (all pagination variants)
+                await redis_client.delete_pattern(f"proj:{project_id}:msgs:*")
                     
         except Exception:
             pass  # Non-fatal - continue without project context
@@ -157,33 +168,67 @@ async def generate_code_v2(
     messages_list.append(HumanMessage(content=enhanced_prompt))
     
     # =========================================================================
-    # PHASE 4: INITIALIZE AGENT & PROCESSOR
+    # PHASE 4: INITIALIZE AGENT WITH LANGGRAPH CHECKPOINTER
     # =========================================================================
     
-    agent = DeepAgent(model_id=model_id)
+    # Get LangGraph checkpointer for automatic state persistence
+    checkpointer = await get_checkpointer()
     
-    # Create stream processor (this is the new clean library!)
-    processor = StreamProcessor(
-        db=db,
-        project_id=project_id or "",
-        message_id=assistant_message_id or "",
-        user_id=user_id,
-        conversation_id=conversation_id,
-        emit_raw_logs=True,  # Include interaction_log for frontend
-    )
+    # Create agent with checkpointer (automatic persistence!)
+    agent = DeepAgent(model_id=model_id, checkpointer=checkpointer)
+    
+    # Generate thread_id for checkpoint versioning
+    thread_id = None
+    if project_id and conversation_id and assistant_message_id:
+        thread_id = get_thread_id(project_id, conversation_id, assistant_message_id)
+    
+    # Track full text for final message update
+    full_text_chunks = []
     
     # =========================================================================
-    # PHASE 5: STREAM AGENT OUTPUT
+    # PHASE 5: STREAM AGENT OUTPUT (with automatic checkpointing!)
     # =========================================================================
     
     try:
+        # Configure agent with thread_id for automatic checkpoint versioning
+        config = {}
+        if thread_id:
+            config["configurable"] = {"thread_id": thread_id}
+        
         async for event_type, data in agent.run_streaming(
             messages_list,
             sandbox=existing_sandbox,
             sandbox_url=existing_sandbox_url,
             user_id=user_id,
+            config=config  # LangGraph automatically saves checkpoints!
         ):
-            # Handle sandbox URL event specially
+            # Extract text content from agent messages
+            if event_type == "interaction_log":
+                model_data = data.get("model", {})
+                if "messages" in model_data:
+                    messages = model_data["messages"]
+                    # Get the last assistant message content
+                    if isinstance(messages, list):
+                        for msg in reversed(messages):
+                            if isinstance(msg, dict) and msg.get("type") == "ai":
+                                content = msg.get("content")
+                                if content:
+                                    # Handle both string and list (multimodal) content
+                                    if isinstance(content, str):
+                                        full_text_chunks = [content]
+                                    elif isinstance(content, list):
+                                        # Extract text from list of content blocks
+                                        text_parts = []
+                                        for block in content:
+                                            if isinstance(block, dict):
+                                                if block.get("type") == "text":
+                                                    text_parts.append(block.get("text", ""))
+                                            elif isinstance(block, str):
+                                                text_parts.append(block)
+                                        full_text_chunks = text_parts if text_parts else []
+                                break
+            
+            # Handle sandbox URL event
             if event_type == "sandbox_url" and project_id:
                 sandbox_id = data.get("sandbox_id")
                 sandbox_url = data.get("url")
@@ -205,46 +250,44 @@ async def generate_code_v2(
                     except Exception:
                         pass  # Non-fatal
             
-            # Process chunk through the library
-            sse_events = await processor.process(event_type, data)
-            
-            # Yield each SSE event
-            for event in sse_events:
-                yield event.to_sse_string()
+            # Format and yield SSE event
+            from src.lib.agent_streaming import format_sse
+            yield format_sse(event_type, data)
         
         # =====================================================================
         # PHASE 6: FINALIZE
         # =====================================================================
         
-        # Finalize session
-        final_event = await processor.finalize()
-        yield final_event.to_sse_string()
+        # Send completion event
+        from src.lib.agent_streaming import format_sse
+        yield format_sse("complete", {"status": "success"})
         
         # Update assistant message with final content
-        if assistant_message_id and processor.full_text:
+        full_text = "".join(full_text_chunks)
+        if assistant_message_id and full_text:
             try:
+                # Strip task_summary tags before saving to database
+                import re
+                clean_text = re.sub(r'<task_summary>[\s\S]*?</task_summary>', '', full_text).strip()
+                
                 await db.message.update(
                     where={'id': assistant_message_id},
-                    data={'content': processor.full_text}
+                    data={'content': clean_text}
                 )
+                # Invalidate messages cache after content update
+                if project_id:
+                    await redis_client.delete_pattern(f"proj:{project_id}:msgs:*")
             except Exception:
                 pass  # Non-fatal
         
     except GeneratorExit:
         # Clean cancellation
+        full_text = "".join(full_text_chunks)
         if assistant_message_id:
             try:
                 await db.message.update(
                     where={'id': assistant_message_id},
-                    data={'content': processor.full_text or '[Generation cancelled]'}
-                )
-                
-                from src.lib.agent_streaming import persist_activity
-                await persist_activity(
-                    db=db,
-                    message_id=assistant_message_id,
-                    activity_type="cancelled",
-                    content={"reason": "user_cancelled"}
+                    data={'content': full_text or '[Generation cancelled]'}
                 )
             except Exception:
                 pass  # Non-fatal

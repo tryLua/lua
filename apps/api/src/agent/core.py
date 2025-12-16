@@ -39,17 +39,19 @@ class DeepAgentWrapper:
     - Error handling
     """
     
-    def __init__(self, model_id: str = None):
+    def __init__(self, model_id: str = None, checkpointer=None):
         """
-        Initialize the DeepAgent with optional model selection.
+        Initialize the DeepAgent with optional model selection and checkpointer.
         
         Args:
             model_id: Optional model ID from config (e.g., 'gemini-flash-lite', 'gemini-2.5-pro')
                      If not provided, uses default from Config
+            checkpointer: Optional LangGraph checkpointer for automatic state persistence
         """
         self.model_id = model_id or "default"
         self.llm, self.supports_thinking = create_llm(model_id=model_id)
         self.langfuse_handler = setup_langfuse_tracing()
+        self.checkpointer = checkpointer
 
 
     def run(self, prompt: str, mode: str = "cli") -> dict:
@@ -141,7 +143,8 @@ class DeepAgentWrapper:
         messages: Union[str, List], 
         sandbox=None, 
         sandbox_url: str = None, 
-        user_id: str = None
+        user_id: str = None,
+        config: dict = None
     ) -> AsyncGenerator[Tuple[str, dict], None]:
         """
         Run the agent with streaming output for API.
@@ -153,6 +156,7 @@ class DeepAgentWrapper:
             sandbox: Optional existing E2B sandbox to reuse
             sandbox_url: Optional existing sandbox URL (if sandbox provided)
             user_id: Optional user ID for accessing user's component library
+            config: Optional LangGraph config (for checkpointer thread_id)
             
         Yields:
             Tuples of (event_type: str, data: dict)
@@ -193,12 +197,19 @@ class DeepAgentWrapper:
         # Create agent with user context
         system_prompt = get_system_prompt_with_user_context(user_id=user_id)
         
-        agent = create_deep_agent(
-            model=self.llm,
-            tools=tools,
-            system_prompt=system_prompt,
-            backend=lambda rt: StateBackend(rt)
-        )
+        # Create agent with checkpointer for automatic state persistence
+        agent_kwargs = {
+            "model": self.llm,
+            "tools": tools,
+            "system_prompt": system_prompt,
+            "backend": lambda rt: StateBackend(rt)
+        }
+        
+        if self.checkpointer:
+            agent_kwargs["checkpointer"] = self.checkpointer
+            logger.info("✅ Agent created with LangGraph checkpointer for automatic persistence")
+        
+        agent = create_deep_agent(**agent_kwargs)
         
         # Handle both string (legacy) and message list inputs
         if isinstance(messages, str):
@@ -214,13 +225,16 @@ class DeepAgentWrapper:
             logger.debug(f"Message {i+1}: {type(msg).__name__} - {content_preview}...")
         
         try:
-            config = {}
+            # Merge provided config with langfuse callbacks
+            agent_config = config or {}
             if self.langfuse_handler:
-                config["callbacks"] = [self.langfuse_handler]
+                agent_config["callbacks"] = agent_config.get("callbacks", []) + [self.langfuse_handler]
             
             logger.info("Starting agent.astream() loop")
+            if "configurable" in agent_config and "thread_id" in agent_config["configurable"]:
+                logger.info(f"🔖 Using thread_id for checkpointing: {agent_config['configurable']['thread_id']}")
             
-            async for chunk in agent.astream({"messages": message_list}, config=config):
+            async for chunk in agent.astream({"messages": message_list}, config=agent_config):
                 logger.debug(f"Chunk keys: {list(chunk.keys()) if isinstance(chunk, dict) else type(chunk)}")
                 
                 # Check for malformed function call errors
@@ -262,6 +276,48 @@ class DeepAgentWrapper:
                         model_data = chunk.get('model', {})
                         
                         if 'messages' in model_data:
+                            # Extract and emit thinking blocks BEFORE interaction_log
+                            for msg in model_data['messages']:
+                                content = getattr(msg, 'content', None)
+                                if isinstance(content, list):
+                                    for block in content:
+                                        if isinstance(block, dict) and block.get('type') == 'thinking':
+                                            thinking_text = block.get('thinking', '')
+                                            if thinking_text:
+                                                yield ("thinking", {
+                                                    "content": thinking_text,
+                                                    "timestamp": None,
+                                                    "signature": block.get('signature')
+                                                })
+                            
+                            # Extract and emit file operations from tool_calls
+                            for msg in model_data['messages']:
+                                tool_calls = getattr(msg, 'tool_calls', None) or []
+                                for tc in tool_calls:
+                                    tc_name = tc.get('name') if isinstance(tc, dict) else getattr(tc, 'name', None)
+                                    tc_args = tc.get('args', {}) if isinstance(tc, dict) else getattr(tc, 'args', {})
+                                    
+                                    if tc_name == 'createOrUpdateFiles' and tc_args.get('files'):
+                                        for f in tc_args['files']:
+                                            if isinstance(f, dict) and f.get('path'):
+                                                yield ("file_create", {
+                                                    "path": f['path'],
+                                                    "content": f.get('content', ''),
+                                                    "action": "created"
+                                                })
+                                    
+                                    # Extract and emit todo events from write_todos tool
+                                    if tc_name == 'write_todos' and tc_args.get('todos'):
+                                        todos = tc_args['todos']
+                                        if isinstance(todos, list) and len(todos) > 0:
+                                            yield ("todo", {
+                                                "todos": [
+                                                    {"task": str(t.get('content', t) if isinstance(t, dict) else t), 
+                                                     "status": t.get('status', 'pending') if isinstance(t, dict) else 'pending'}
+                                                    for t in todos
+                                                ]
+                                            })
+                            
                             # Serialize messages to JSON-safe format
                             serialized = serialize_messages(model_data['messages'])
                             yield ("interaction_log", {"model": {"messages": serialized}})

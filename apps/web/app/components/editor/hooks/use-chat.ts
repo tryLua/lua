@@ -15,6 +15,7 @@ interface UseChatProps {
   userId?: string;
   onFileCreate: (file: { path: string; content: string }) => void;
   onSandboxUrlChange: (url: string) => void;
+  onFilesReloaded?: () => Promise<void>;
 }
 
 export function useChat({
@@ -22,6 +23,7 @@ export function useChat({
   userId,
   onFileCreate,
   onSandboxUrlChange,
+  onFilesReloaded,
 }: UseChatProps) {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -29,31 +31,48 @@ export function useChat({
   const [messages, setMessages] = useState<Message[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const [activeTasks, setActiveTasks] = useState<TodoItem[]>([]);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const hasShownStreamParseErrorRef = useRef(false);
   const hasShownConnectionLostToastRef = useRef(false);
+  
+  // Track files already processed via file_create events to avoid duplicates
+  const processedFilesRef = useRef<Set<string>>(new Set());
+  
+  // Track the real message ID from database (updated via tracking event)
+  const realMessageIdRef = useRef<string | null>(null);
 
   // Helper function to show inline file activity (DRY)
+  // Note: file_create events handle their own inline text, so we check for duplicates
   const showFileActivity = (messageId: string, toolName: string, args: any) => {
     if (toolName === "createOrUpdateFiles" && args.files) {
-      const fileNames = args.files
-        .map((f: any) => f.path.split("/").pop())
-        .join(", ");
-      setMessages((prev) =>
-        prev.map((msg) =>
-          msg.id === messageId
-            ? {
-                ...msg,
-                content:
-                  msg.content +
-                  `\n✓ Created ${args.files.length} file(s): ${fileNames}`,
-              }
-            : msg,
-        ),
-      );
+      // Filter out files already processed via file_create events
+      // Use just file path for dedup (processedFilesRef is cleared per message)
+      const newFiles = args.files.filter((f: any) => {
+        return !processedFilesRef.current.has(f?.path);
+      });
+      
+      // Only show message for files not already announced
+      if (newFiles.length > 0) {
+        const fileNames = newFiles
+          .map((f: any) => f.path.split("/").pop())
+          .join(", ");
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === messageId
+              ? {
+                  ...msg,
+                  content:
+                    msg.content +
+                    `\n✓ Created ${newFiles.length} file(s): ${fileNames}`,
+                }
+              : msg,
+          ),
+        );
+      }
     } else if (toolName === "readFiles" && args.paths) {
       const paths = Array.isArray(args.paths) ? args.paths : [args.paths];
       const fileNames = paths
@@ -67,6 +86,44 @@ export function useChat({
         ),
       );
     }
+  };
+
+  // Helper to reconstruct file activity text from activities (for message history)
+  const buildFileActivityText = (activities: Activity[]): string => {
+    let activityText = "";
+    
+    activities.forEach((activity) => {
+      if (activity.type === "tool_call" && activity.content) {
+        const tool = activity.content.tool || "";
+        
+        if (tool === "createOrUpdateFiles" && activity.content.files) {
+          const files = activity.content.files;
+          const fileNames = files
+            .map((f: any) => (f.path || "").split("/").pop())
+            .filter(Boolean)
+            .join(", ");
+          if (fileNames) {
+            activityText += `\n✓ Created ${files.length} file(s): ${fileNames}`;
+          }
+        } else if (tool === "readFiles") {
+          // readFiles can store paths in either 'files' array or nested in 'args.files'
+          const files = activity.content.files || activity.content.args?.files || [];
+          const fileNames = (Array.isArray(files) ? files : [files])
+            .map((f: any) => {
+              // Handle both string paths and object with path
+              const path = typeof f === "string" ? f : f?.path;
+              return path ? path.split("/").pop() : null;
+            })
+            .filter(Boolean)
+            .join(", ");
+          if (fileNames) {
+            activityText += `\n📖 Reading: ${fileNames}`;
+          }
+        }
+      }
+    });
+    
+    return activityText;
   };
 
   // --- Cleanup event source on unmount ---
@@ -83,24 +140,61 @@ export function useChat({
   useEffect(() => {
     if (projectId) {
       const fetchMessages = async () => {
+        setIsLoadingHistory(true);
         try {
           const history = await projectsApi.getMessages(projectId);
           
           if (Array.isArray(history) && history.length > 0) {
-            const loadedMessages: Message[] = history.map((msg: any) => ({
+            console.log("[use-chat] 📥 Loading message history:", {
+              messageCount: history.length,
+              messages: history.map((m: any) => ({
+                id: m.id,
+                role: m.role,
+                thinkingBlockCount: (m.thinkingBlocks || []).length,
+                activityCount: (m.activities || []).length,
+              })),
+            });
+            
+            const loadedMessages: Message[] = history.map((msg: any) => {
+              const thinkingBlocks = msg.thinkingBlocks || [];
+              if (thinkingBlocks.length > 0) {
+                console.log(`[use-chat] 🧠 Message ${msg.id} has ${thinkingBlocks.length} thinking blocks:`, thinkingBlocks);
+              }
+              
+              const activities = (msg.activities || []).map((act: any) => ({
+                type: act.type,
+                content: act.content,
+              }));
+              
+              // Log activities for debugging
+              if (activities.length > 0) {
+                console.log(`[use-chat] 📋 Message ${msg.id} activities:`, activities);
+              }
+              
+              // Reconstruct file activity text to match streaming UI
+              const fileActivityText = buildFileActivityText(activities);
+              if (fileActivityText) {
+                console.log(`[use-chat] 📄 Reconstructed file activity text:`, fileActivityText);
+              }
+              
+              // Strip task_summary tags from content (should only show in summary section)
+              let cleanContent = msg.content || "";
+              cleanContent = cleanContent.replace(/<task_summary>[\s\S]*?<\/task_summary>/g, "").trim();
+              
+              const fullContent = cleanContent + fileActivityText;
+              
+              return {
                 id: msg.id || crypto.randomUUID(),
                 role: msg.role,
-                content: msg.content,
+                content: fullContent,
                 timestamp: new Date(
                   msg.createdAt || msg.created_at || Date.now(),
                 ),
-                activities: (msg.activities || []).map((act: any) => ({
-                  type: act.type,
-                  content: act.content,
-                })),
-                thinkingBlocks: msg.thinkingBlocks || [],
+                activities: activities,
+                thinkingBlocks: thinkingBlocks,
                 status: "completed" as const,
-              }));
+              };
+            });
             setMessages(loadedMessages);
           }
         } catch (error) {
@@ -109,6 +203,8 @@ export function useChat({
             title: "Chat",
             message: "Failed to load conversation history.",
           });
+        } finally {
+          setIsLoadingHistory(false);
         }
       };
       fetchMessages();
@@ -202,7 +298,10 @@ export function useChat({
               );
               setActiveTasks(todos);
             } else if (toolCall.name === "createOrUpdateFiles") {
-              // PRODUCTION: Validate and create files with error handling
+              // UI UPDATE: Add files to in-memory tree for immediate display
+              // NOTE: Backend handles persistence via checkpoint sync
+              // This is just for real-time UI updates during streaming
+              // Skip if already processed via file_create events
               if (args.files && Array.isArray(args.files)) {
                 args.files.forEach((f: any, idx: number) => {
                   try {
@@ -230,7 +329,15 @@ export function useChat({
                       return;
                     }
 
-                    // Create file in tree
+                    // Skip if already processed via file_create event
+                    const fileKey = `${messageId}:${f.path}`;
+                    if (processedFilesRef.current.has(fileKey)) {
+                      console.log(`[useChat] Skipping duplicate file from interaction_log: ${f.path}`);
+                      return;
+                    }
+                    processedFilesRef.current.add(fileKey);
+
+                    // Create file in UI tree (not persisted, just for display)
                     onFileCreate({ path: f.path, content: f.content });
                   } catch (fileError) {
                     console.error(
@@ -359,6 +466,9 @@ export function useChat({
     eventSourceRef.current = eventSource;
 
     // PRODUCTION: Track connection health for reliability
+    // Initialize the real message ID ref with the temp ID
+    realMessageIdRef.current = assistantMessageId;
+    
     let lastHeartbeat = Date.now();
     const connectionHealthCheck = setInterval(() => {
       const timeSinceHeartbeat = Date.now() - lastHeartbeat;
@@ -367,8 +477,11 @@ export function useChat({
         console.warn("[useChat] No heartbeat for 30s, connection may be stale");
       }
     }, 10000); // Check every 10 seconds
+    
+    // Helper to get the current message ID (real if available, else temp)
+    const getCurrentMsgId = () => realMessageIdRef.current || assistantMessageId;
 
-    eventSource.onmessage = (event) => {
+    eventSource.onmessage = async (event) => {
       try {
         const parsed = parseSseEnvelope(event.data);
         if (!parsed.ok) throw new Error(parsed.error);
@@ -383,6 +496,43 @@ export function useChat({
 
         if (data.type === "sandbox_url") {
           onSandboxUrlChange(String(payload?.url ?? ""));
+        } else if (data.type === "tracking") {
+          // Update message IDs to match database records
+          // This ensures messages persist correctly after refresh
+          const realAssistantMsgId = payload?.assistant_message_id;
+          const realUserMsgId = payload?.user_message_id;
+          
+          console.log("[use-chat] 📌 Received tracking IDs:", {
+            tempAssistantId: assistantMessageId,
+            realAssistantId: realAssistantMsgId,
+            realUserId: realUserMsgId,
+          });
+          
+          if (realAssistantMsgId) {
+            // Store the real ID for use by subsequent events
+            realMessageIdRef.current = realAssistantMsgId;
+            
+            // Update both assistant and user message IDs to match database
+            setMessages((prev) => {
+              const updated = [...prev];
+              
+              // Find and update the assistant message
+              const assistantIdx = updated.findIndex(m => m.id === assistantMessageId);
+              if (assistantIdx >= 0) {
+                updated[assistantIdx] = { ...updated[assistantIdx], id: realAssistantMsgId };
+                
+                // Update the preceding user message if we have a real ID for it
+                if (realUserMsgId && assistantIdx > 0) {
+                  const prevMsg = updated[assistantIdx - 1];
+                  if (prevMsg.role === "user" && prevMsg.id !== realUserMsgId) {
+                    updated[assistantIdx - 1] = { ...prevMsg, id: realUserMsgId };
+                  }
+                }
+              }
+              
+              return updated;
+            });
+          }
         } else if (data.type === "thinking") {
           // Handle thinking blocks
           const thinkingBlock: ThinkingBlock = {
@@ -391,9 +541,16 @@ export function useChat({
             signature: payload?.signature,
           };
           
+          console.log("[use-chat] 🧠 Received thinking block:", {
+            content: thinkingBlock.content.substring(0, 50) + "...",
+            timestamp: thinkingBlock.timestamp,
+            signature: thinkingBlock.signature,
+            messageId: getCurrentMsgId(),
+          });
+          
           setMessages((prev) =>
             prev.map((msg) =>
-              msg.id === assistantMessageId
+              msg.id === getCurrentMsgId()
                 ? {
                     ...msg,
                     thinkingBlocks: [
@@ -405,10 +562,49 @@ export function useChat({
             ),
           );
         } else if (data.type === "tools") {
-          processToolsEvent(payload, assistantMessageId);
+          processToolsEvent(payload, getCurrentMsgId());
+        } else if (data.type === "todo") {
+          // Handle direct todo events from the new streaming architecture
+          const todos = parseTodosFromToolsEvent(payload, getCurrentMsgId());
+          if (todos.length > 0) {
+            console.log("[use-chat] 📋 Todo event received:", todos.length, "tasks");
+            setActiveTasks(todos);
+          }
+        } else if (data.type === "file_create") {
+          // Handle file creation events - add to explorer immediately
+          // This is the PREFERRED path for streaming file updates
+          if (payload?.path && payload?.content !== undefined) {
+            // Track this file to avoid duplicates from interaction_log
+            // Use just file path for dedup (processedFilesRef is cleared per message)
+            if (processedFilesRef.current.has(payload.path)) {
+              console.log("[use-chat] 📁 Skipping duplicate file:", payload.path);
+              return;
+            }
+            processedFilesRef.current.add(payload.path);
+            
+            const currentMsgId = getCurrentMsgId();
+            console.log("[use-chat] 📁 File create event:", payload.path);
+            onFileCreate({ path: payload.path, content: payload.content });
+            
+            // Add activity for file operations panel
+            updateActivity(currentMsgId, "tool_call", {
+              tool: "createOrUpdateFiles",
+              files: [{ path: payload.path, action: "created" }],
+            });
+            
+            // Show inline text
+            const fileName = payload.path.split("/").pop() || payload.path;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === currentMsgId
+                  ? { ...msg, content: msg.content + `\n✓ Created: ${fileName}` }
+                  : msg,
+              ),
+            );
+          }
         } else if (data.type === "interaction_log") {
           if (payload) {
-            processInteractionLog([payload], assistantMessageId);
+            processInteractionLog([payload], getCurrentMsgId());
 
             const textContent = extractFirstModelText(payload);
 
@@ -416,7 +612,7 @@ export function useChat({
             if (textContent) {
               setMessages((prev) =>
                 prev.map((msg) =>
-                  msg.id === assistantMessageId
+                  msg.id === getCurrentMsgId()
                     ? { ...msg, content: msg.content + textContent }
                     : msg,
                 ),
@@ -426,7 +622,7 @@ export function useChat({
         } else if (data.type === "content" && payload?.text) {
           setMessages((prev) =>
             prev.map((msg) =>
-              msg.id === assistantMessageId
+              msg.id === getCurrentMsgId()
                 ? { ...msg, content: msg.content + String(payload.text) }
                 : msg,
             ),
@@ -439,7 +635,7 @@ export function useChat({
           });
           setMessages((prev) =>
             prev.map((msg) =>
-              msg.id === assistantMessageId
+              msg.id === getCurrentMsgId()
                 ? {
                     ...msg,
                     content:
@@ -454,12 +650,34 @@ export function useChat({
           eventSource.close();
           setIsLoading(false);
           setCurrentJobId(null);
+        } else if (data.type === "files_synced") {
+          // Backend has synced files from checkpoint to database
+          const syncResult = payload;
+          console.log("[use-chat] 📁 Files synced from checkpoint:", syncResult);
+          
+          // Reload files from database to update file tree with persisted versions
+          if (syncResult?.synced > 0) {
+            console.log(`✅ ${syncResult.synced} files persisted to database`);
+            
+            // Reload files from database
+            if (onFilesReloaded) {
+              try {
+                await onFilesReloaded();
+                console.log("🔄 Files reloaded from database");
+              } catch (error) {
+                console.error("Failed to reload files after sync:", error);
+              }
+            }
+          }
+        } else if (data.type === "files_sync_error") {
+          // Non-fatal: file sync failed but generation completed
+          console.warn("[use-chat] ⚠️ File sync error:", payload?.error);
         } else if (data.type === "completed") {
           clearInterval(connectionHealthCheck); // Stop health monitoring
 
           setMessages((prev) =>
             prev.map((msg) => {
-              if (msg.id === assistantMessageId) {
+              if (msg.id === getCurrentMsgId()) {
                 const match = msg.content.match(
                   /<task_summary>(.*?)<\/task_summary>/s,
                 );
@@ -494,7 +712,7 @@ export function useChat({
 
           setMessages((prev) =>
             prev.map((msg) =>
-              msg.id === assistantMessageId
+              msg.id === getCurrentMsgId()
                 ? { ...msg, status: "stopped" as const }
                 : msg,
             ),
@@ -545,7 +763,7 @@ export function useChat({
         }
         setMessages((prev) =>
           prev.map((msg) =>
-            msg.id === assistantMessageId
+            msg.id === getCurrentMsgId()
               ? {
                   ...msg,
                   content:
@@ -591,6 +809,12 @@ export function useChat({
     };
     setMessages((prev) => [...prev, assistantMessage]);
 
+    // Clear processed files for new message
+    processedFilesRef.current.clear();
+    
+    // Reset real message ID ref (will be set by tracking event)
+    realMessageIdRef.current = null;
+    
     hasShownStreamParseErrorRef.current = false;
     hasShownConnectionLostToastRef.current = false;
 
@@ -687,6 +911,7 @@ export function useChat({
     chatInput,
     setChatInput,
     isLoading,
+    isLoadingHistory,
     activeTasks,
     handleSend,
     handleStop,

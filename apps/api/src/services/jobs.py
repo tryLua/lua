@@ -224,6 +224,11 @@ class JobService:
             await self._fail_job(job_id, f"Billing error: {str(e)}")
             return
         
+        # Track IDs for checkpoint file sync
+        tracked_project_id = None
+        tracked_conversation_id = None
+        tracked_message_id = None
+        
         try:
             # Run the actual generation
             async for event in generate_code(
@@ -241,6 +246,16 @@ class JobService:
                 if cancelled_job and cancelled_job.status == "CANCELLED":
                     print(f"🛑 Job {job_id} was cancelled, stopping execution")
                     raise asyncio.CancelledError("Job cancelled by user")
+                
+                # Track IDs for checkpoint sync
+                if event.get("type") == "tracking":
+                    tracking_data = event.get("data", {})
+                    tracked_project_id = tracking_data.get("project_id")
+                    tracked_conversation_id = tracking_data.get("conversation_id")
+                    # IMPORTANT: Use assistant_message_id - checkpoint is stored with this ID!
+                    tracked_message_id = tracking_data.get("assistant_message_id")
+                    print(f"📍 Tracking IDs: proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id}")
+
                 
                 # Track token usage
                 if event.get("type") == "token_usage":
@@ -277,7 +292,8 @@ class JobService:
             await self._complete_job(
                 job_id, reservation, ps,
                 total_input_tokens, total_output_tokens,
-                model_config.id
+                model_config.id,
+                tracked_project_id, tracked_conversation_id, tracked_message_id
             )
             
         except asyncio.CancelledError:
@@ -318,7 +334,10 @@ class JobService:
     
     async def _complete_job(
         self, job_id: str, reservation: dict, ps: PointsService,
-        input_tokens: int, output_tokens: int, model_id: str
+        input_tokens: int, output_tokens: int, model_id: str,
+        tracked_project_id: Optional[str] = None,
+        tracked_conversation_id: Optional[str] = None,
+        tracked_message_id: Optional[str] = None
     ) -> None:
         """Mark job as completed and finalize billing."""
         
@@ -360,6 +379,35 @@ class JobService:
             "new_balance": round(float(user.points), 2) if user else 0,
             "tokens_used": {"input": input_tokens, "output": output_tokens}
         })
+        
+        # CHECKPOINT-BASED FILE SYNC (Industry Standard)
+        # After generation completes, sync files from checkpoint to database
+        if tracked_project_id and tracked_conversation_id and tracked_message_id:
+            try:
+                from src.database.checkpoint_reader import sync_files_from_checkpoint_to_db
+                from src.database.redis import redis_client
+                
+                print(f"🔄 Starting checkpoint file sync for {tracked_project_id}")
+                
+                sync_result = await sync_files_from_checkpoint_to_db(
+                    project_id=tracked_project_id,
+                    conversation_id=tracked_conversation_id,
+                    message_id=tracked_message_id
+                )
+                
+                print(f"✅ File sync complete: {sync_result['synced']} files synced, {sync_result['failed']} failed")
+                
+                # Invalidate messages cache after job completion
+                await redis_client.delete_pattern(f"proj:{tracked_project_id}:msgs:*")
+                
+                # Publish file sync event
+                await self._publish_event(job_id, "files_synced", sync_result)
+                
+            except Exception as sync_err:
+                print(f"⚠️ File sync error (non-fatal): {sync_err}")
+                await self._publish_event(job_id, "files_sync_error", {"error": str(sync_err)})
+        else:
+            print(f"⚠️ Cannot sync files - missing tracking IDs (proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id})")
         
         await self._publish_event(job_id, "completed", {
             "credits_used": credits_used
@@ -556,6 +604,15 @@ class JobService:
                 yield {"type": "cancelled", "data": {}}
             
             return
+        
+        # For running jobs, first replay stored events (important for tracking IDs after page refresh)
+        stored_events = await self.db.jobevent.find_many(
+            where={"jobId": job_id},
+            order={"createdAt": "asc"}
+        )
+        
+        for event in stored_events:
+            yield {"type": event.type, "data": event.data}
         
         # Subscribe to live events for running jobs
         async for event in self.pubsub.subscribe(job_id):

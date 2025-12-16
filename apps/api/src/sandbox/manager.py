@@ -102,3 +102,53 @@ class SandboxManager:
     @staticmethod
     def get_url(sandbox: Sandbox, port: int = 3000):
         return f"https://{sandbox.get_host(port)}"
+    
+    @staticmethod
+    def list_project_files(sandbox: Sandbox, base_path: str = "/home/user") -> list:
+        """
+        List all user-created files in the sandbox (app, components, lib, etc.)
+        Excludes node_modules, .next, and other generated folders.
+        
+        Returns:
+            List of file paths relative to base_path
+        """
+        try:
+            # Get list of files in the project directories
+            result = sandbox.commands.run(
+                f"find {base_path} -type f \\( -name '*.tsx' -o -name '*.ts' -o -name '*.jsx' -o -name '*.js' -o -name '*.css' -o -name '*.json' -o -name '*.md' \\) "
+                f"! -path '*/node_modules/*' ! -path '*/.next/*' ! -path '*/.git/*' ! -path '*/dist/*' 2>/dev/null"
+            )
+            
+            if result.stdout:
+                files = [f.strip() for f in result.stdout.strip().split('\n') if f.strip()]
+                # Convert to relative paths
+                relative_files = []
+                for f in files:
+                    if f.startswith(base_path + '/'):
+                        relative_files.append(f[len(base_path) + 1:])
+                    else:
+                        relative_files.append(f)
+                return relative_files
+            return []
+        except Exception as e:
+            logger.warning(f"Failed to list files in sandbox: {e}")
+            return []
+    
+    @staticmethod
+    def read_file(sandbox: Sandbox, path: str) -> Optional[str]:
+        """
+        Read a file from the sandbox.
+        
+        Args:
+            sandbox: The sandbox instance
+            path: Full path to the file (e.g., /home/user/app/page.tsx)
+            
+        Returns:
+            File content as string, or None if failed
+        """
+        try:
+            content = sandbox.files.read(path)
+            return content
+        except Exception as e:
+            logger.warning(f"Failed to read file {path}: {e}")
+            return None
