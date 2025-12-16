@@ -1,22 +1,10 @@
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { authClient } from "~/utils/auth-client";
-import { tokens } from "~/styles/tokens";
 import { cn } from "~/lib/utils";
-import UserProfile from "./user-profile";
+import { UserProfileDropdown } from "./user-profile-dropdown";
 
 export default function Navbar() {
   const { data: session } = authClient.useSession();
-  const navigate = useNavigate();
-
-  const handleLogout = async () => {
-    await authClient.signOut({
-      fetchOptions: {
-        onSuccess: () => {
-          navigate("/login");
-        },
-      },
-    });
-  };
 
   return (
     <nav className="sticky top-0 z-50 flex h-14 w-full items-center justify-between border-b border-neutral-800 bg-black">
@@ -76,7 +64,7 @@ export default function Navbar() {
 
         {session?.user ? (
           <div className="flex h-full items-center justify-center">
-            <UserProfile user={session.user} onLogout={handleLogout} />
+            <UserProfileDropdown user={session.user} />
           </div>
         ) : (
           <Link

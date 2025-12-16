@@ -8,10 +8,6 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
-// =====================================================
-// BILLING & POINTS SYSTEM
-// =====================================================
-
 enum Plan {
   FREE
   PRO
@@ -33,10 +29,6 @@ enum TransactionType {
   ADMIN_ADJUSTMENT // Manual adjustment by admin
 }
 
-// =====================================================
-// JOB QUEUE SYSTEM
-// =====================================================
-
 enum JobStatus {
   PENDING
   RUNNING
@@ -56,7 +48,7 @@ enum BillingStatus {
 // Project Visibility Enum
 enum Visibility {
   PRIVATE // Only owner can view/edit
-  PUBLIC  // Everyone can view (read-only)
+  PUBLIC // Everyone can view (read-only)
 }
 
 model User {
@@ -71,9 +63,7 @@ model User {
   sessions Session[]
   accounts Account[]
 
-  // =====================================================
   // CREDITS & BILLING (Token-based system with decimals)
-  // =====================================================
   plan            Plan  @default(FREE)
   points          Float @default(2.00) // Current available credits (2 decimal places)
   totalPointsUsed Float @default(0) // Lifetime credits consumed
@@ -195,6 +185,19 @@ model Verification {
   @@map("verification")
 }
 
+model jwks {
+  id         String   @id @default(cuid())
+  publicKey  String   @db.Text
+  privateKey String   @db.Text
+  algorithm  String   @default("RS256")
+  use        String   @default("sig")
+  kid        String?  @unique
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime @default(dbgenerated("now() + interval '30 days'"))
+
+  @@map("jwks")
+}
+
 // Application Models
 
 model Project {
@@ -207,11 +210,11 @@ model Project {
 
   // Visibility & Access Control
   visibility Visibility @default(PRIVATE) // PRIVATE for Pro/paid users, PUBLIC for Free users
-  isPaid     Boolean    @default(false)   // Only Pro users can set to false (public projects)
+  isPaid     Boolean    @default(false) // Only Pro users can set to false (public projects)
 
   // E2B Sandbox persistence
-  sandboxId        String?   // E2B sandbox ID for reconnection
-  sandboxUrl       String?   // Preview URL
+  sandboxId        String? // E2B sandbox ID for reconnection
+  sandboxUrl       String? // Preview URL
   sandboxExpiresAt DateTime? // When sandbox times out (idle timeout)
   sandboxCreatedAt DateTime? // When sandbox was created (for lifecycle management)
 
@@ -280,10 +283,6 @@ model ProjectFile {
   @@map("project_file")
 }
 
-// =====================================================
-// JOB QUEUE MODELS
-// =====================================================
-
 model Job {
   id        String    @id @default(cuid())
   projectId String
@@ -291,8 +290,8 @@ model Job {
   status    JobStatus @default(PENDING)
 
   // Input
-  prompt              String    @db.Text
-  conversationHistory Json?     // Previous messages array: [{ role: "user"|"assistant", content: string }, ...]
+  prompt              String @db.Text
+  conversationHistory Json? // Previous messages array: [{ role: "user"|"assistant", content: string }, ...]
 
   // Progress tracking
   progress    Int     @default(0) // 0-100 percentage (validated: 0 <= progress <= 100)
@@ -314,8 +313,8 @@ model Job {
   completedAt DateTime?
 
   // Result
-  error     String?   @db.Text // Error message if failed
-  messageId String?   // Link to created assistant message
+  error     String? @db.Text // Error message if failed
+  messageId String? // Link to created assistant message
 
   // Relations
   project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -331,8 +330,8 @@ model Job {
 model JobEvent {
   id        String   @id @default(cuid())
   jobId     String
-  type      String   // "text", "todo", "tool_call", "file", "error", "progress"
-  data      Json     // Event payload
+  type      String // "text", "todo", "tool_call", "file", "error", "progress"
+  data      Json // Event payload
   createdAt DateTime @default(now())
 
   job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
@@ -398,8 +397,8 @@ model DesignSystem {
   mood        String?
   description String? @db.Text
 
-  // Vector embedding for semantic search (Gemini uses 768 dimensions)
-  embedding Unsupported("vector(768)")?
+  // TODO: Vector embedding for semantic search (requires pgvector extension)
+  // embedding Unsupported("vector(768)")?
 
   components Component[]
   createdAt  DateTime    @default(now())
@@ -437,7 +436,7 @@ model Component {
   // Semantic description for embedding
   description String? @db.Text
 
-  embedding Unsupported("vector(768)")? // Gemini embeddings (768-dimensional vector)
+  // TODO: embedding Unsupported("vector(768)")? // Gemini embeddings (requires pgvector extension)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt // Track component modifications

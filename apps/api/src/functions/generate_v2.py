@@ -31,6 +31,7 @@ async def generate_code_v2(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    project: Optional[Dict[str, Any]] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Clean code generation using the new streaming library.
@@ -62,18 +63,21 @@ async def generate_code_v2(
     
     if project_id:
         try:
-            project = await db.project.find_unique(where={'id': project_id})
+            if not project:
+                project_model = await db.project.find_unique(where={'id': project_id})
+                if project_model:
+                    project = project_model.model_dump()
             
             if project:
                 # Try to reuse existing sandbox
-                if project.sandboxId:
+                if project.get('sandboxId'):
                     sandbox, expires_at, is_new = SandboxManager.get_or_create_sandbox(
-                        sandbox_id=project.sandboxId,
-                        sandbox_expires_at=project.sandboxExpiresAt
+                        sandbox_id=project.get('sandboxId'),
+                        sandbox_expires_at=project.get('sandboxExpiresAt')
                     )
                     if not is_new:
                         existing_sandbox = sandbox
-                        existing_sandbox_url = project.sandboxUrl
+                        existing_sandbox_url = project.get('sandboxUrl')
                     else:
                         existing_sandbox = sandbox
                         existing_sandbox_url = SandboxManager.get_url(sandbox)
@@ -266,6 +270,7 @@ async def generate_code(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    project: Optional[Dict[str, Any]] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Compatibility wrapper that yields dict events like the old generate.py.
@@ -280,6 +285,7 @@ async def generate_code(
         conversation_history=conversation_history,
         model_id=model_id,
         selected_components=selected_components,
+        project=project,
     ):
         # Parse SSE string back to dict
         # SSE format: "event: {type}\ndata: {json}\n\n"

@@ -2,15 +2,11 @@ import type { Route } from "./+types/home";
 import { usePromptStore } from "../stores/prompt-store";
 import { Link, useNavigate } from "react-router";
 import { useRef, useState, useEffect } from "react";
+import clsx from "clsx";
 import {
-  Paperclip,
-  ArrowUp,
   Zap,
-  LogOut,
-  User,
   Plus,
   Folder,
-  Send,
   Clock,
   ChevronRight,
   Loader2,
@@ -184,7 +180,10 @@ export default function Home() {
                   ? "Show less"
                   : `View all (${projects.length})`}
                 <ChevronRight
-                  className={`h-3.5 w-3.5 transition-transform ${showAllProjects ? "rotate-90" : ""}`}
+                  className={clsx(
+                    "h-3.5 w-3.5 transition-transform",
+                    showAllProjects && "rotate-90"
+                  )}
                 />
               </button>
             )}

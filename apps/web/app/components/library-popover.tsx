@@ -216,11 +216,11 @@ function ComponentCard({ component, onClick }: ComponentCardProps) {
           <img
             src={component.screenshot}
             alt={component.variantName}
-            className="w-full h-full object-cover object-top"
+            className="h-full w-full object-cover object-top"
             loading="lazy"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-xs font-mono text-neutral-500">
+          <div className="flex h-full w-full items-center justify-center font-mono text-xs text-neutral-500">
             {component.theme === "DARK" ? "🌙" : "☀️"}
           </div>
         )}

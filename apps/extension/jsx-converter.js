@@ -8,10 +8,6 @@
  * - @keyframes from stylesheets
  */
 
-// ============================================================================
-// MAIN EXPORT
-// ============================================================================
-
 export function generateComponentSpec(element, componentName = 'Component') {
     const spec = [];
 

@@ -1,8 +1,5 @@
 #!/bin/bash
 
-# ============================================================================
-# Lua API - Pre-Deployment Validation Script
-# ============================================================================
 # This script validates the entire application before deployment to catch:
 # - Syntax errors
 # - Missing imports
@@ -10,7 +7,6 @@
 # - Circular import issues
 # - Database schema problems
 # - Environment variable issues
-# ============================================================================
 
 set -e  # Exit on first error
 
@@ -72,15 +68,21 @@ print_header "🚀 Lua API - Pre-Deployment Validation"
 echo -e "Started at: ${CYAN}$(date)${NC}"
 echo ""
 
-# ============================================================================
 # CHECK 0: Virtual Environment
-# ============================================================================
 print_step "Checking virtual environment..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
 if [ -d ".venv" ]; then
-    source .venv/bin/activate
-    print_success "Virtual environment activated (.venv)"
+    if [ -f ".venv/Scripts/activate" ]; then
+        source .venv/Scripts/activate
+        print_success "Virtual environment activated (.venv/Scripts)"
+    elif [ -f ".venv/bin/activate" ]; then
+        source .venv/bin/activate
+        print_success "Virtual environment activated (.venv/bin)"
+    else
+        print_error "Virtual environment found but no activate script detected"
+        exit 1
+    fi
 elif [ -d "venv" ]; then
     source venv/bin/activate
     print_success "Virtual environment activated (venv)"
@@ -96,9 +98,7 @@ PYTHON_VERSION=$(python --version 2>&1 | awk '{print $2}')
 print_info "Python version: $PYTHON_VERSION"
 echo ""
 
-# ============================================================================
 # CHECK 1: File Structure
-# ============================================================================
 print_step "Validating project structure..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -124,9 +124,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 2: Python Syntax Validation
-# ============================================================================
 print_step "Checking Python syntax in all files..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -153,9 +151,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 3: Import Validation (Critical)
-# ============================================================================
 print_step "Testing Python imports..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -220,9 +216,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 4: Verify Critical Function Imports (Cloud Run Fix)
-# ============================================================================
 print_step "Verifying critical function definitions..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -267,9 +261,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 5: Dependencies vs requirements.txt
-# ============================================================================
 print_step "Checking for missing dependencies in requirements.txt..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -361,9 +353,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 6: Environment Variables
-# ============================================================================
 print_step "Checking critical environment variables..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -430,9 +420,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 7: Prisma Schema Validation
-# ============================================================================
 print_step "Validating Prisma schema..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -448,9 +436,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 8: Database Connection Test
-# ============================================================================
 print_step "Testing database connection..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -480,9 +466,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 9: Redis Connection Test
-# ============================================================================
 print_step "Testing Redis connection..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -522,9 +506,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # CHECK 10: Circular Import Detection
-# ============================================================================
 print_step "Checking for circular imports..."
 TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
 
@@ -569,9 +551,7 @@ else
 fi
 echo ""
 
-# ============================================================================
 # Final Summary
-# ============================================================================
 print_header "📊 Validation Summary"
 
 echo -e "Total Checks:    ${CYAN}$TOTAL_CHECKS${NC}"

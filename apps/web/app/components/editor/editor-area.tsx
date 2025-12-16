@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { Code2, FileCode2, X, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
@@ -115,7 +116,10 @@ export function EditorArea({
             >
               <div className="flex items-center gap-2 truncate">
                 <FileCode2
-                  className={`h-3 w-3 shrink-0 ${isActive ? "text-blue-400" : "opacity-70"}`}
+                  className={clsx(
+                    "h-3 w-3 shrink-0",
+                    isActive ? "text-blue-400" : "opacity-70"
+                  )}
                 />
                 <span className="truncate">{file.name}</span>
               </div>

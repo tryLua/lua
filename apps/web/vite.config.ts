@@ -5,20 +5,5 @@ import tsconfigPaths from "vite-tsconfig-paths";
 
 export default defineConfig({
   plugins: [tailwindcss(), reactRouter(), tsconfigPaths()],
-  server: {
-    proxy: {
-      // Proxy API requests to Python backend in development
-      "/api": {
-        target: "http://localhost:8000",
-        changeOrigin: true,
-        // Don't proxy /api/auth/* - those are handled by Better Auth locally
-        bypass: (req) => {
-          if (req.url?.startsWith("/api/auth")) {
-            return req.url; // Don't proxy, let React Router handle it
-          }
-          return undefined; // Proxy everything else
-        },
-      },
-    },
-  },
+  // No dev proxy: the web client calls the API directly via its base URL.
 });

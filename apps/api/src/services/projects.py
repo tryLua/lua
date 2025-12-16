@@ -83,7 +83,7 @@ class ProjectService:
         return result
 
     @staticmethod
-    async def start_project_preview(project_id: str) -> Optional[str]:
+    async def start_project_preview(project_id: str, project: Optional[Dict[str, Any]] = None) -> Optional[str]:
         """
         Start a sandbox for a project, write files, and return the URL.
         Reuses existing sandbox if available, otherwise creates a new one.
@@ -91,10 +91,12 @@ class ProjectService:
         logger.info(f"🎬 Starting preview for project: {project_id}")
         
         # 1. Check if project has an existing sandbox
-        project = await db.project.find_unique(where={'id': project_id})
         if not project:
-            logger.error(f"❌ Project not found: {project_id}")
-            raise ValueError(f"Project not found: {project_id}")
+            project_model = await db.project.find_unique(where={'id': project_id})
+            if not project_model:
+                logger.error(f"❌ Project not found: {project_id}")
+                raise ValueError(f"Project not found: {project_id}")
+            project = project_model.model_dump()
             
         # 2. Fetch files
         files = await ProjectService.get_project_files(project_id, include_content=True)
@@ -105,8 +107,8 @@ class ProjectService:
         
         # 3. Try to reuse existing sandbox or create new
         sandbox, expires_at, is_new = SandboxManager.get_or_create_sandbox(
-            sandbox_id=project.sandboxId,
-            sandbox_expires_at=project.sandboxExpiresAt
+            sandbox_id=project.get('sandboxId'),
+            sandbox_expires_at=project.get('sandboxExpiresAt')
         )
         
         # 4. Write files to sandbox
@@ -132,8 +134,8 @@ class ProjectService:
                 }
             )
             # Invalidate project list cache
-            if project.userId:
-                await redis_client.delete(f"user:{project.userId}:projects")
+            if project.get('userId'):
+                await redis_client.delete(f"user:{project['userId']}:projects")
         
         return url
 
@@ -237,21 +239,23 @@ class ProjectService:
         return result
 
     @staticmethod
-    async def download_project(project_id: str) -> Optional[bytes]:
+    async def download_project(project_id: str, project: Optional[Dict[str, Any]] = None) -> Optional[bytes]:
         """
         Download the project as a zip file from the sandbox.
         """
         logger.info(f"📦 Downloading project: {project_id}")
         
         # 1. Get project
-        project = await db.project.find_unique(where={'id': project_id})
         if not project:
-            raise ValueError("Project not found")
+            project_model = await db.project.find_unique(where={'id': project_id})
+            if not project_model:
+                raise ValueError("Project not found")
+            project = project_model.model_dump()
             
         # 2. Get or create sandbox
         sandbox, expires_at, is_new = SandboxManager.get_or_create_sandbox(
-            sandbox_id=project.sandboxId,
-            sandbox_expires_at=project.sandboxExpiresAt
+            sandbox_id=project.get('sandboxId'),
+            sandbox_expires_at=project.get('sandboxExpiresAt')
         )
         
         if is_new:
@@ -347,7 +351,7 @@ try {
         return archive_content
 
     @staticmethod
-    async def delete_project(project_id: str, user_id: str) -> bool:
+    async def delete_project(project_id: str, user_id: str, project: Optional[Dict[str, Any]] = None) -> bool:
         """
         Delete a project and all associated data.
         
@@ -362,22 +366,25 @@ try {
         logger.info(f"🗑️ Deleting project {project_id} for user {user_id}")
         
         # 1. Verify project exists and ownership
-        project = await db.project.find_unique(where={'id': project_id})
         if not project:
-            logger.error(f"❌ Project not found: {project_id}")
-            raise ValueError("Project not found")
+            project_model = await db.project.find_unique(where={'id': project_id})
+            if not project_model:
+                logger.error(f"❌ Project not found: {project_id}")
+                raise ValueError("Project not found")
+            project = project_model.model_dump()
         
-        if project.userId != user_id:
+        if project.get('userId') != user_id:
             logger.error(f"❌ User {user_id} does not own project {project_id}")
             raise PermissionError("User does not own this project")
         
         # 2. Kill active sandbox if exists
-        if project.sandboxId:
+        sandbox_id = project.get('sandboxId')
+        if sandbox_id:
             try:
-                logger.info(f"🔌 Attempting to kill sandbox: {project.sandboxId}")
-                sandbox = Sandbox.connect(project.sandboxId)
+                logger.info(f"🔌 Attempting to kill sandbox: {sandbox_id}")
+                sandbox = Sandbox.connect(sandbox_id)
                 sandbox.kill()
-                logger.info(f"✅ Killed sandbox {project.sandboxId}")
+                logger.info(f"✅ Killed sandbox {sandbox_id}")
             except Exception as e:
                 logger.warning(f"⚠️ Failed to kill sandbox {project.sandboxId}: {e}")
                 # Continue with deletion anyway - sandbox will auto-expire
@@ -401,5 +408,5 @@ try {
             logger.warning(f"⚠️ Failed to invalidate cache: {e}")
             # Not critical, continue
         
-        logger.info(f"🎉 Project {project_id} ({project.name}) deleted successfully")
+        logger.info(f"🎉 Project {project_id} ({project.get('name')}) deleted successfully")
         return True

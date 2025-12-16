@@ -56,9 +56,7 @@ export function useChat({
       );
     } else if (toolName === "readFiles" && args.paths) {
       const paths = Array.isArray(args.paths) ? args.paths : [args.paths];
-      const fileNames = paths
-        .map((p: string) => p.split("/").pop())
-        .join(", ");
+      const fileNames = paths.map((p: string) => p.split("/").pop()).join(", ");
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === messageId
@@ -85,22 +83,22 @@ export function useChat({
       const fetchMessages = async () => {
         try {
           const history = await projectsApi.getMessages(projectId);
-          
+
           if (Array.isArray(history) && history.length > 0) {
             const loadedMessages: Message[] = history.map((msg: any) => ({
-                id: msg.id || crypto.randomUUID(),
-                role: msg.role,
-                content: msg.content,
-                timestamp: new Date(
-                  msg.createdAt || msg.created_at || Date.now(),
-                ),
-                activities: (msg.activities || []).map((act: any) => ({
-                  type: act.type,
-                  content: act.content,
-                })),
-                thinkingBlocks: msg.thinkingBlocks || [],
-                status: "completed" as const,
-              }));
+              id: msg.id || crypto.randomUUID(),
+              role: msg.role,
+              content: msg.content,
+              timestamp: new Date(
+                msg.createdAt || msg.created_at || Date.now(),
+              ),
+              activities: (msg.activities || []).map((act: any) => ({
+                type: act.type,
+                content: act.content,
+              })),
+              thinkingBlocks: msg.thinkingBlocks || [],
+              status: "completed" as const,
+            }));
             setMessages(loadedMessages);
           }
         } catch (error) {
@@ -390,7 +388,7 @@ export function useChat({
             timestamp: payload?.timestamp || new Date().toISOString(),
             signature: payload?.signature,
           };
-          
+
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantMessageId
@@ -674,8 +672,8 @@ export function useChat({
       prev.map((msg, idx) =>
         idx === prev.length - 1 && msg.role === "assistant"
           ? { ...msg, status: "stopped" as const }
-          : msg
-      )
+          : msg,
+      ),
     );
 
     setIsLoading(false);

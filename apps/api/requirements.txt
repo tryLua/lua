@@ -14,3 +14,5 @@ standardwebhooks
 asyncpg
 upstash-redis
 google-cloud-storage
+pyjwt[crypto]
+requests

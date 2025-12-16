@@ -206,7 +206,7 @@ export default function EditorWorkspace({
                 />
               ))}
               {isLoading && messages[messages.length - 1]?.role === "user" && (
-                <div className="flex items-center gap-2 text-xs font-light text-neutral-500 px-1">
+                <div className="flex items-center gap-2 px-1 text-xs font-light text-neutral-500">
                   <Loader2 className="h-3 w-3 animate-spin" />
                   <span className="animate-pulse">Thinking...</span>
                 </div>
