@@ -9,6 +9,7 @@ import logging
 from src.database.client import connect_db, disconnect_db
 from src.middleware import SecurityHeadersMiddleware
 from src.routers import health, projects, users, payments, generation, extension, components
+from src.services.pubsub import PostgresPubSub
 
 # Setup logging
 logging.basicConfig(

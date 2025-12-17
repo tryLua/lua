@@ -179,7 +179,7 @@ critical_imports = [
     ("src.services.points", "Points service"),
     ("src.services.projects", "Projects service"),
     ("src.functions.extraction", "Extraction functions"),
-    ("src.functions.generate", "Generate functions"),
+    ("src.functions.generate_v2", "Generate functions"),
     ("src.config.settings", "Settings config"),
     ("src.config.models", "Models config"),
     ("src.config.pricing", "Pricing config"),
@@ -232,7 +232,7 @@ import inspect
 
 try:
     from src.functions.extraction import process_global_scan, process_component_capture
-    from src.functions.generate import generate_code
+    from src.functions.generate_v2 import generate_code
     
     # Verify they are actually callable functions
     checks = [
