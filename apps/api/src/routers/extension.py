@@ -62,7 +62,7 @@ async def capture_from_extension(
                 
             # Handler plan enum/string
             plan_value = user.plan.value if hasattr(user.plan, 'value') else str(user.plan)
-            logger.info(f"👤 User: {user.email} (ID: {current_user["id"]}) Plan: {plan_value}")
+            logger.info(f"👤 User: {user.email} (ID: {current_user['id']}) Plan: {plan_value}")
             
             if plan_value == "FREE":
                 from src.config.pricing import FREE_COMPONENT_CAPTURE_LIMIT
@@ -72,7 +72,7 @@ async def capture_from_extension(
                 logger.info(f"📊 Capture Count: {current_count}/{limit}")
                 
                 if current_count >= limit:
-                    logger.warning(f"⛔️ Limit reached for user {current_user["id"]}")
+                    logger.warning(f"⛔️ Limit reached for user {current_user['id']}")
                     raise HTTPException(
                         status_code=403,
                         detail=f"Free plan capture limit reached ({limit}). Upgrade to Pro for unlimited captures."
