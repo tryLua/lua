@@ -33,7 +33,7 @@ async def create_pro_checkout(
     Requires authentication.
     """
     # Verify user is creating checkout for themselves
-    if request.user_id != current_user["user_id"]:
+    if request.user_id != current_user["id"]:
         raise HTTPException(status_code=403, detail="Can only create checkout for yourself")
     
     try:
@@ -62,7 +62,7 @@ async def create_addon_checkout(
     Requires authentication.
     """
     # Verify user is creating checkout for themselves
-    if request.user_id != current_user["user_id"]:
+    if request.user_id != current_user["id"]:
         raise HTTPException(status_code=403, detail="Can only create checkout for yourself")
     
     try:

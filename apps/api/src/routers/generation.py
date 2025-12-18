@@ -6,6 +6,7 @@ import json
 import asyncio
 import logging
 from src.middleware import get_current_user
+from src.middleware.rate_limit import rate_limit_middleware
 from src.database.client import db
 from src.services.points import PointsService, InsufficientCreditsError
 from src.config import get_model_for_user, calculate_credits
@@ -35,7 +36,8 @@ class CreateJobRequest(BaseModel):
 @router.post("/api/generate")
 async def generate(
     request: GenerateRequest,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(lambda r: rate_limit_middleware(r, "generate"))
 ):
     """
     Generate code based on prompt.
@@ -51,10 +53,10 @@ async def generate(
     Requires authentication.
     """
     # Use authenticated user's ID if not provided
-    user_id = request.user_id or current_user["user_id"]
+    user_id = request.user_id or current_user["id"]
     
     # Verify user is generating for themselves
-    if user_id != current_user["user_id"]:
+    if user_id != current_user["id"]:
         raise HTTPException(status_code=403, detail="Can only generate for yourself")
     
     # Get user and check credits
@@ -284,7 +286,8 @@ async def generate(
 @router.post("/api/jobs")
 async def create_job(
     request: CreateJobRequest,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(lambda r: rate_limit_middleware(r, "generate"))
 ):
     """
     Create a new generation job.
@@ -297,15 +300,25 @@ async def create_job(
     - Automatic retry on failure
     - Reconnect to running job
     """
-    user_id = current_user["user_id"]
+    user_id = current_user["id"]
     
     try:
+        # Fetch project first to verify ownership and pass to service
+        # This avoids a redundant DB call in the service
+        project = await db.project.find_unique(where={"id": request.project_id})
+        if not project:
+            raise ValueError("Project not found")
+        
+        if project.userId != user_id:
+            raise ValueError("Project does not belong to user")
+
         job = await job_service.create_job(
             user_id=user_id,
             project_id=request.project_id,
             prompt=request.prompt,
             conversation_history=request.conversation_history,
-            selected_components=request.selected_components
+            selected_components=request.selected_components,
+            project=project.model_dump()
         )
         
         # Start job execution in background
@@ -341,7 +354,7 @@ async def get_job(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     
-    if job["user_id"] != current_user["user_id"]:
+    if job["user_id"] != current_user["id"]:
         raise HTTPException(status_code=403, detail="Not your job")
     
     return job
@@ -360,7 +373,7 @@ async def stream_job(
     
     Supports reconnection - just call this endpoint again.
     """
-    user_id = current_user["user_id"]
+    user_id = current_user["id"]
     
     async def event_generator():
         try:
@@ -388,7 +401,7 @@ async def cancel_job(
 ):
     """Cancel a running job."""
     try:
-        result = await job_service.cancel_job(job_id, current_user["user_id"])
+        result = await job_service.cancel_job(job_id, current_user["id"])
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

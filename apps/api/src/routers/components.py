@@ -3,6 +3,7 @@ from src.middleware import get_current_user, require_ownership
 from src.database.client import db
 from typing import Optional
 import logging
+import json
 
 logger = logging.getLogger(__name__)
 
@@ -37,49 +38,49 @@ async def get_user_components(
         # Build the query
         where_clause = {"userId": user_id}
         
-        # Find user with their saved components
-        user_components = await db.user_components.find_many(
+        # Apply category filter if provided
+        if category:
+            where_clause["category"] = category
+        
+        # Find components for this user
+        components_list = await db.component.find_many(
             where=where_clause,
-            include={
-                "components": True  # Include full component details
-            },
-            order={"savedAt": "desc"},
+            order={"createdAt": "desc"},
             skip=offset,
             take=limit
         )
         
-        # Filter by category if provided
         components = []
-        for uc in user_components:
-            component = uc.components
-            if component:
-                # Apply category filter if specified
-                if category and component.category != category:
-                    continue
-                    
-                components.append({
-                    "id": component.id,
-                    "category": component.category,
-                    "layout": component.layout,
-                    "style": component.style,
-                    "theme": component.theme,
-                    "screenshot": component.screenshot,  # Add screenshot URL
-                    "variantName": component.variantName,
-                    "visualDensity": component.visualDensity,
-                    "hasImage": component.hasImage,
-                    "hasVideo": component.hasVideo,
-                    "hasForm": component.hasForm,
-                    "hasBackgroundPattern": component.hasBackgroundPattern,
-                    "reactCode": component.reactCode,
-                    "description": component.description,
-                    "tags": component.tags,
-                    "savedAt": uc.savedAt.isoformat() if uc.savedAt else None,
-                    "createdAt": component.createdAt.isoformat() if component.createdAt else None,
-                    "updatedAt": component.updatedAt.isoformat() if component.updatedAt else None,
-                })
+        for component in components_list:
+            # Parse structureJson to get the screenshot if it exists
+            struct_data = {}
+            if component.structureJson:
+                try:
+                    struct_data = json.loads(component.structureJson) if isinstance(component.structureJson, str) else component.structureJson
+                except:
+                    pass
+            
+            components.append({
+                "id": component.id,
+                "category": component.category,
+                "layout": component.layout,
+                "visualDensity": component.visualDensity,
+                "hasImage": component.hasImage,
+                "hasVideo": component.hasVideo,
+                "hasForm": component.hasForm,
+                "hasBackgroundPattern": component.hasBackgroundPattern,
+                "reactCode": component.reactCode,
+                "description": component.description,
+                # Fallback to structureJson for screenshot
+                "screenshot": struct_data.get("component", {}).get("screenshot") or struct_data.get("screenshot"),
+                "variantName": component.variantName,
+                "savedAt": component.createdAt.isoformat() if component.createdAt else None,
+                "createdAt": component.createdAt.isoformat() if component.createdAt else None,
+                "updatedAt": component.updatedAt.isoformat() if component.updatedAt else None,
+            })
         
         # Get total count for pagination
-        total = await db.user_components.count(where=where_clause)
+        total = await db.component.count(where=where_clause)
         
         return {
             "components": components,

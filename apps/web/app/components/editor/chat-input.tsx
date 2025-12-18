@@ -1,10 +1,10 @@
 import { useState, useRef } from "react";
+import clsx from "clsx";
 import { CornerDownLeft, Library, X } from "lucide-react";
 import { authClient } from "~/utils/auth-client";
 import { componentsApi } from "~/api/endpoints/components";
 import { LibraryPopover } from "../library-popover";
 import type { Component } from "~/api/types";
-
 interface ChatInputProps {
   chatInput: string;
   setChatInput: (value: string) => void;
@@ -12,7 +12,6 @@ interface ChatInputProps {
   onSend: (text?: string, selectedComponents?: any[]) => void;
   onStop?: () => void;
 }
-
 export function ChatInput({
   chatInput,
   setChatInput,
@@ -22,18 +21,15 @@ export function ChatInput({
 }: ChatInputProps) {
   const { data: session } = authClient.useSession();
   const [showLibrary, setShowLibrary] = useState(false);
-  const [libraryComponents, setLibraryComponents] = useState<Component[]>([]);
   const [selectedComponents, setSelectedComponents] = useState<Component[]>([]);
-  const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
+  const [libraryComponents, setLibraryComponents] = useState<Component[]>([]);
   const libraryButtonRef = useRef<HTMLButtonElement>(null);
-
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       onSend(undefined, selectedComponents);
     }
   };
-
   const getCategoryBadgeColor = (category: string) => {
     const colors: Record<string, { bg: string; text: string }> = {
       HERO: { bg: "bg-blue-500/20", text: "text-blue-400" },
@@ -49,48 +45,23 @@ export function ChatInput({
       colors[category] || { bg: "bg-neutral-500/20", text: "text-neutral-400" }
     );
   };
-
-  const handleLibraryClick = async () => {
+  const handleLibraryClick = () => {
     if (!session?.user?.id) {
-      console.log("❌ No user session found. Please log in.");
       return;
     }
-
-    if (showLibrary) {
-      setShowLibrary(false);
-      return;
-    }
-
-    setIsLoadingLibrary(true);
-    try {
-      console.log("📚 Fetching library components for user:", session.user.id);
-      const response = await componentsApi.getUserComponents(session.user.id, {
-        limit: 20,
-      });
-      setLibraryComponents(response.components);
-      setShowLibrary(true);
-      console.log("✅ Library components:", response);
-    } catch (error) {
-      console.error("❌ Failed to fetch library components:", error);
-    } finally {
-      setIsLoadingLibrary(false);
-    }
+    setShowLibrary(!showLibrary);
   };
-
   const handleSelectComponent = (component: Component) => {
     if (!selectedComponents.find((c) => c.id === component.id)) {
       setSelectedComponents((prev) => [...prev, component]);
     }
   };
-
   const handleSelectAll = () => {
     setSelectedComponents(libraryComponents);
   };
-
   const removeComponent = (componentId: string) => {
     setSelectedComponents((prev) => prev.filter((c) => c.id !== componentId));
   };
-
   return (
     <div className="border-t border-neutral-800 p-3">
       <div className="relative flex flex-col gap-2 border border-neutral-800 bg-neutral-900/50 p-2 transition-all focus-within:border-neutral-700">
@@ -102,7 +73,11 @@ export function ChatInput({
               return (
                 <div
                   key={component.id}
-                  className={`inline-flex items-center gap-1 border px-2 py-0.5 text-xs font-medium ${colors.bg} ${colors.text} border-current/20`}
+                  className={clsx(
+                    "inline-flex items-center gap-1 border px-2 py-0.5 text-xs font-medium border-current/20",
+                    colors.bg,
+                    colors.text
+                  )}
                 >
                   <span>@{component.variantName.replace(/_/g, "-")}</span>
                   <button
@@ -117,7 +92,6 @@ export function ChatInput({
             })}
           </div>
         )}
-
         <textarea
           value={chatInput}
           onChange={(e) => setChatInput(e.target.value)}
@@ -127,15 +101,23 @@ export function ChatInput({
           className="min-h-10 w-full resize-none bg-transparent px-2 py-1 text-xs font-light text-white placeholder:text-neutral-600 focus:outline-none disabled:opacity-50"
         />
         <div className="flex items-center justify-between px-1 pt-1">
-          <button
-            ref={libraryButtonRef}
-            onClick={handleLibraryClick}
-            disabled={isLoadingLibrary}
-            className="flex items-center gap-1.5 border border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Library className="h-3 w-3" />
-            {isLoadingLibrary ? "Loading..." : "Library"}
-          </button>
+          <div className="relative">
+            <button
+              ref={libraryButtonRef}
+              onClick={handleLibraryClick}
+              className="flex items-center gap-1.5 border border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-50 rounded-none"
+            >
+              <Library className="h-3 w-3" />
+              Library
+            </button>
+            <LibraryPopover
+              isOpen={showLibrary}
+              onClose={() => setShowLibrary(false)}
+              onSelectComponent={handleSelectComponent}
+              onSelectAll={handleSelectAll}
+              onDataLoaded={setLibraryComponents}
+            />
+          </div>
           {isLoading ? (
             <button
               onClick={onStop}
@@ -148,27 +130,17 @@ export function ChatInput({
             <button
               onClick={() => onSend(undefined, selectedComponents)}
               disabled={!chatInput}
-              className={`flex h-6 w-6 items-center justify-center transition-all ${
-                chatInput
-                  ? "bg-neutral-200 text-black hover:bg-white"
-                  : "cursor-not-allowed bg-neutral-800 text-neutral-500"
-              }`}
+              className={`flex h-6 w-6 items-center justify-center transition-all ${chatInput
+                ? "bg-neutral-200 text-black hover:bg-white"
+                : "cursor-not-allowed bg-neutral-800 text-neutral-500"
+                }`}
             >
               <CornerDownLeft className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
       </div>
-
       {/* Library Popover */}
-      <LibraryPopover
-        isOpen={showLibrary}
-        onClose={() => setShowLibrary(false)}
-        components={libraryComponents}
-        onSelectComponent={handleSelectComponent}
-        onSelectAll={handleSelectAll}
-        anchorRef={libraryButtonRef}
-      />
     </div>
   );
 }

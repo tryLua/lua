@@ -1,6 +1,16 @@
 import { getEngineUrl } from "~/utils/config";
+import { authClient } from "~/utils/auth-client";
 
 const BASE_URL = getEngineUrl();
+
+async function getAuthToken(): Promise<string | null> {
+  try {
+    const { data } = await authClient.token();
+    return data?.token || null;
+  } catch {
+    return null;
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -43,15 +53,31 @@ class ApiClient {
       url += `?${searchParams.toString()}`;
     }
 
-    const headers = {
+    const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      ...init.headers,
     };
+
+    // Merge additional headers from init
+    if (init.headers) {
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((value, key) => {
+          headers[key] = value;
+        });
+      } else if (typeof init.headers === 'object') {
+        Object.assign(headers, init.headers);
+      }
+    }
+
+    // Add JWT Bearer token for backend API requests
+    const token = await getAuthToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
 
     const config: RequestInit = {
       ...init,
       headers,
-      credentials: "include", // Always send cookies for auth
+      credentials: "omit", // Don't send cookies cross-origin; use JWT instead
     };
 
     const response = await fetch(url, config);
@@ -136,13 +162,28 @@ class ApiClient {
       });
       url += `?${searchParams.toString()}`;
     }
-    const headers = {
-      ...init.headers,
-    };
+    const headers: Record<string, string> = {};
+
+    // Merge additional headers from init
+    if (init.headers) {
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((value, key) => {
+          headers[key] = value;
+        });
+      } else if (typeof init.headers === "object") {
+        Object.assign(headers, init.headers);
+      }
+    }
+
+    // Add JWT Bearer token
+    const token = await getAuthToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
     const config: RequestInit = {
       ...init,
       headers,
-      credentials: "include",
+      credentials: "omit",
     };
     return fetch(url, config);
   }

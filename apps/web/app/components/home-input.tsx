@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import clsx from "clsx";
 import { Paperclip, ArrowUp, Mic, Globe, X } from "lucide-react";
 import { useNavigate } from "react-router";
 import { authClient } from "../utils/auth-client";
@@ -45,37 +46,11 @@ export default function HomeInput() {
     );
   };
 
-  const handleLibraryClick = async () => {
+  const handleLibraryClick = () => {
     if (!session?.user?.id) {
-      console.log("❌ No user session found. Please log in.");
       return;
     }
-
-    if (showLibrary) {
-      setShowLibrary(false);
-      return;
-    }
-
-    setIsLoadingLibrary(true);
-    try {
-      console.log("📚 Fetching library components for user:", session.user.id);
-      const response = await componentsApi.getUserComponents(session.user.id, {
-        limit: 20,
-      });
-      setLibraryComponents(response.components);
-      setShowLibrary(true);
-      console.log("✅ Library components:", response);
-      console.log(`Found ${response.total} components in library`);
-      response.components.forEach((comp, idx) => {
-        console.log(
-          `  ${idx + 1}. ${comp.category} - ${comp.variantName} (${comp.style}, ${comp.theme})`,
-        );
-      });
-    } catch (error) {
-      console.error("❌ Failed to fetch library components:", error);
-    } finally {
-      setIsLoadingLibrary(false);
-    }
+    setShowLibrary(!showLibrary);
   };
 
   const handleSelectComponent = (component: Component) => {
@@ -106,8 +81,7 @@ export default function HomeInput() {
       const componentContext = selectedComponents.map((c) => ({
         id: c.id,
         category: c.category,
-        style: c.style,
-        theme: c.theme,
+        layout: c.layout,
         variantName: c.variantName,
         reactCode: c.reactCode,
         description: c.description,
@@ -147,7 +121,10 @@ export default function HomeInput() {
               {selectedComponents.map((component) => (
                 <div
                   key={component.id}
-                  className={`inline-flex items-center gap-1.5 border px-2 py-1 text-xs ${getCategoryBadgeColor(component.category)}`}
+                  className={clsx(
+                    "inline-flex items-center gap-1.5 border px-2 py-1 text-xs",
+                    getCategoryBadgeColor(component.category)
+                  )}
                 >
                   <span>@{component.variantName.replace(/_/g, "-")}</span>
                   <button
@@ -178,18 +155,24 @@ export default function HomeInput() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Left Actions */}
             <div className="flex items-center gap-2">
-              <button
-                ref={libraryButtonRef}
-                type="button"
-                onClick={handleLibraryClick}
-                disabled={isLoadingLibrary}
-                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {isLoadingLibrary ? "Loading..." : "Library"}
-                </span>
-              </button>
+              <div className="relative">
+                <button
+                  ref={libraryButtonRef}
+                  type="button"
+                  onClick={handleLibraryClick}
+                  className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Library</span>
+                </button>
+                <LibraryPopover
+                  isOpen={showLibrary}
+                  onClose={() => setShowLibrary(false)}
+                  onSelectComponent={handleSelectComponent}
+                  onSelectAll={handleSelectAll}
+                  onDataLoaded={setLibraryComponents}
+                />
+              </div>
             </div>
 
             {/* Right Actions */}
@@ -206,16 +189,6 @@ export default function HomeInput() {
           </div>
         </div>
       </div>
-
-      {/* Library Popover */}
-      <LibraryPopover
-        isOpen={showLibrary}
-        onClose={() => setShowLibrary(false)}
-        components={libraryComponents}
-        onSelectComponent={handleSelectComponent}
-        onSelectAll={handleSelectAll}
-        anchorRef={libraryButtonRef}
-      />
     </section>
   );
 }

@@ -1,14 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { Link, useNavigate } from "react-router";
+import clsx from "clsx";
 import {
   Download,
-  Settings,
   ChevronDown,
   Loader2,
   Lock,
   FolderOpen,
-  LogOut,
-  CreditCard,
   Globe,
   EyeOff,
   Share2,
@@ -18,6 +16,7 @@ import {
 import { authClient } from "~/utils/auth-client";
 import { projectsApi } from "~/api/endpoints/projects";
 import { useToast } from "~/components/ui/toast";
+import { UserProfileDropdown } from "~/components/user-profile-dropdown";
 import type { ViewMode } from "./types";
 
 interface EditorNavbarProps {
@@ -39,7 +38,6 @@ export function EditorNavbar({
   const navigate = useNavigate();
   const { toast } = useToast();
   const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
-  const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [showDownloadTooltip, setShowDownloadTooltip] = useState(false);
   const [showVisibilityTooltip, setShowVisibilityTooltip] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -51,7 +49,6 @@ export function EditorNavbar({
   const [projectName, setProjectName] = useState("");
 
   const settingsRef = useRef<HTMLDivElement>(null);
-  const userRef = useRef<HTMLDivElement>(null);
   const downloadRef = useRef<HTMLButtonElement>(null);
 
   // Fetch project visibility and name
@@ -74,7 +71,7 @@ export function EditorNavbar({
     fetchProjectVisibility();
   }, [projectId]);
 
-  // Close dropdowns when clicking outside
+  // Close settings dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (
@@ -82,9 +79,6 @@ export function EditorNavbar({
         !settingsRef.current.contains(event.target as Node)
       ) {
         setShowSettingsDropdown(false);
-      }
-      if (userRef.current && !userRef.current.contains(event.target as Node)) {
-        setShowUserDropdown(false);
       }
     };
 
@@ -147,18 +141,6 @@ export function EditorNavbar({
     }
   };
 
-  const handleSignOut = async () => {
-    await authClient.signOut({
-      fetchOptions: {
-        onSuccess: () => {
-          window.location.href = "/login";
-        },
-      },
-    });
-  };
-
-  const avatarUrl = `https://api.dicebear.com/9.x/lorelei/svg?seed=${session?.user?.name || "User"}`;
-
   return (
     <nav className="flex h-14 w-full border-b border-neutral-800 bg-black">
       {/* Left Section - Logo (w-96 to match chat sidebar) */}
@@ -172,26 +154,28 @@ export function EditorNavbar({
       </div>
 
       {/* Right Section - Mode Switcher + Actions */}
-      <div className="flex flex-1 items-center justify-between px-6">
+      <div className="flex flex-1 items-center justify-between">
         {/* Mode Switcher */}
-        <div className="flex items-center gap-1 border border-neutral-800 bg-neutral-900 p-0.5">
+        <div className="ml-3 flex items-center gap-1 border border-neutral-700 bg-neutral-900 p-1">
           <button
             onClick={() => setMode("code")}
-            className={`px-4 py-1.5 text-sm font-medium transition-colors ${
+            className={clsx(
+              "cursor-pointer border px-4 py-1.5 text-sm font-medium transition-colors",
               mode === "code"
-                ? "bg-neutral-800 text-white"
-                : "text-neutral-500 hover:text-neutral-300"
-            }`}
+                ? "border-neutral-700 bg-neutral-800 text-white"
+                : "border-transparent bg-transparent text-neutral-500 hover:text-neutral-300",
+            )}
           >
             Code
           </button>
           <button
             onClick={() => setMode("preview")}
-            className={`px-4 py-1.5 text-sm font-medium transition-colors ${
+            className={clsx(
+              "cursor-pointer border px-4 py-1.5 text-sm font-medium transition-colors",
               mode === "preview"
-                ? "bg-neutral-800 text-white"
-                : "text-neutral-500 hover:text-neutral-300"
-            }`}
+                ? "border-neutral-700 bg-neutral-800 text-white"
+                : "border-transparent bg-transparent text-neutral-500 hover:text-neutral-300",
+            )}
           >
             Preview
           </button>
@@ -240,7 +224,10 @@ export function EditorNavbar({
               <FolderOpen className="h-4 w-4" />
               <span className="hidden md:block">Project</span>
               <ChevronDown
-                className={`h-4 w-4 transition-transform ${showSettingsDropdown ? "rotate-180" : ""}`}
+                className={clsx(
+                  "h-4 w-4 transition-transform",
+                  showSettingsDropdown && "rotate-180",
+                )}
               />
             </button>
 
@@ -357,76 +344,7 @@ export function EditorNavbar({
           </div>
 
           {/* User Profile Dropdown */}
-          <div className="relative h-full" ref={userRef}>
-            <button
-              onClick={() => setShowUserDropdown(!showUserDropdown)}
-              className="flex h-full items-center gap-2 px-4 transition-colors hover:bg-neutral-900"
-            >
-              <div className="flex h-8 w-8 items-center justify-center rounded-full border border-neutral-700 bg-neutral-800">
-                <img
-                  src={avatarUrl}
-                  alt={session?.user?.name || "User"}
-                  className="h-full w-full rounded-full object-cover"
-                />
-              </div>
-              <span className="hidden text-sm font-medium text-neutral-200 uppercase sm:block">
-                {session?.user?.name || "User"}
-              </span>
-              <ChevronDown
-                className={`h-4 w-4 text-neutral-500 transition-transform ${
-                  showUserDropdown ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-
-            {/* User Dropdown Menu */}
-            {showUserDropdown && (
-              <div className="ring-opacity-5 absolute top-full right-0 z-50 w-64 border border-neutral-700 bg-black shadow-lg ring-1 ring-black focus:outline-none">
-                <div className="flex items-center gap-3 border-b border-neutral-700 px-4 py-3">
-                  <div className="h-10 w-10 rounded-full border border-neutral-700 bg-neutral-800">
-                    <img
-                      src={avatarUrl}
-                      alt={session?.user?.name || "User"}
-                      className="h-full w-full rounded-full object-cover"
-                    />
-                  </div>
-                  <div className="overflow-hidden">
-                    <p className="truncate text-sm font-medium text-white uppercase">
-                      {session?.user?.name || "User"}
-                    </p>
-                    <p className="truncate text-xs text-neutral-400">
-                      {session?.user?.email}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-col">
-                  <Link
-                    to="/billing"
-                    className="flex items-center gap-3 border-b border-neutral-700 px-4 py-3 text-sm font-light text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-white"
-                    onClick={() => setShowUserDropdown(false)}
-                  >
-                    <CreditCard className="h-4 w-4" />
-                    Billing
-                  </Link>
-                  <Link
-                    to="/settings"
-                    className="flex items-center gap-3 border-b border-neutral-700 px-4 py-3 text-sm font-light text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-white"
-                    onClick={() => setShowUserDropdown(false)}
-                  >
-                    <Settings className="h-4 w-4" />
-                    Settings
-                  </Link>
-                  <button
-                    onClick={handleSignOut}
-                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-light text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-white"
-                  >
-                    <LogOut className="h-4 w-4" />
-                    Sign Out
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+          {session?.user && <UserProfileDropdown user={session.user} />}
         </div>
       </div>
 

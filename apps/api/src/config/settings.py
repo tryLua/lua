@@ -40,6 +40,12 @@ class Config:
     APP_URL: str = os.getenv("APP_URL", "http://localhost:5173")
     API_URL: str = os.getenv("API_URL", "http://localhost:8000")
     
+    # =========================================================================
+    # JWT & AUTHENTICATION
+    # =========================================================================
+    JWT_ISSUER: str = os.getenv("JWT_ISSUER", "http://localhost:5173")
+    JWT_AUDIENCE: str = os.getenv("JWT_AUDIENCE", "http://localhost:5173")
+    
     # CORS - comma-separated origins
     CORS_ORIGINS: List[str] = [
         origin.strip() 

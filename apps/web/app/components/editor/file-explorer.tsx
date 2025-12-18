@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { ChevronDown, FileCode2, Folder } from "lucide-react";
 import type { FileNode } from "./types";
 
@@ -64,12 +65,18 @@ function FileTree({
               <>
                 <ChevronDown className="h-3 w-3 shrink-0 text-neutral-600" />
                 <Folder
-                  className={`h-3 w-3 shrink-0 ${node.path === activeId ? "text-white" : "text-neutral-600"}`}
+                  className={clsx(
+                    "h-3 w-3 shrink-0",
+                    node.path === activeId ? "text-white" : "text-neutral-600"
+                  )}
                 />
               </>
             ) : (
               <FileCode2
-                className={`h-3 w-3 shrink-0 ${node.path === activeId ? "text-blue-400" : "text-neutral-600"}`}
+                className={clsx(
+                  "h-3 w-3 shrink-0",
+                  node.path === activeId ? "text-blue-400" : "text-neutral-600"
+                )}
               />
             )}
             <span className="truncate">{node.name}</span>
