@@ -80,7 +80,7 @@ class SandboxManager:
                     return sandbox, new_expires, False
             else:
                 # Idle timeout expired, try reconnect anyway in case E2B extended it
-                logger.info(f"⏰ Sandbox idle timeout expired, attempting reconnect...")
+                logger.info("⏰ Sandbox idle timeout expired, attempting reconnect...")
                 sandbox = SandboxManager.reconnect(sandbox_id)
                 if sandbox:
                     # User came back - reset idle timer
@@ -89,7 +89,7 @@ class SandboxManager:
                     return sandbox, new_expires, False
                 else:
                     # Sandbox is dead, create new one
-                    logger.warning(f"❌ Failed to reconnect - creating new sandbox")
+                    logger.warning("❌ Failed to reconnect - creating new sandbox")
         
         # Create new sandbox
         logger.info("📝 Creating new sandbox (no existing or reconnect failed)")

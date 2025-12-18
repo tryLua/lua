@@ -128,12 +128,12 @@ class DeepAgentWrapper:
                 logger.info("Closing sandbox...")
                 try:
                     sandbox.kill()
-                except:
+                except Exception:
                     pass
         else:
             try:
                 sandbox.kill()
-            except:
+            except Exception:
                 pass
         
         return output

@@ -19,7 +19,7 @@ from prisma import Prisma
 from prisma.models import User
 
 from src.config.pricing import (
-    Plan, PLANS, get_plans,
+    Plan, get_plans,
     calculate_credits, should_reset_credits
 )
 from src.config.models import get_model_for_user

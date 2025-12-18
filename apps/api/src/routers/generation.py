@@ -166,7 +166,7 @@ async def generate(
                 else:
                     # No tokens reported - this shouldn't happen, log a warning
                     # Use minimal fallback to avoid overcharging
-                    logger.warning(f"⚠️ No token usage reported! Using minimal fallback.")
+                    logger.warning("⚠️ No token usage reported! Using minimal fallback.")
                     fallback_input = prompt_tokens + 1000  # Just prompt + small buffer
                     fallback_output = 500  # Minimal output
                     actual_credits = await ps.finalize_credits(
@@ -208,7 +208,7 @@ async def generate(
                 
             except asyncio.CancelledError:
                 # Client disconnected (user clicked Stop)
-                logger.info(f"🛑 Client disconnected - user stopped generation")
+                logger.info("🛑 Client disconnected - user stopped generation")
                 
                 if ai_was_called and (total_input_tokens > 0 or total_output_tokens > 0):
                     # Charge for tokens actually used

@@ -8,7 +8,6 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.messages import HumanMessage
-from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 from pathlib import Path
 

@@ -1,6 +1,6 @@
 import jwt
 from jwt import PyJWKClient
-from fastapi import HTTPException, Security, Depends
+from fastapi import HTTPException, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from src.config.settings import Config
 import logging

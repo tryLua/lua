@@ -2,7 +2,7 @@
 Retrieval Tools for Lua AI Agent
 Allows the agent to search for Design Systems and Components in the database.
 """
-from typing import List, Optional, Dict, Any
+from typing import List, Optional
 from pydantic import BaseModel, Field
 from langchain_core.tools import StructuredTool
 from src.database.client import db
@@ -237,7 +237,7 @@ async def get_user_library(user_id: str, limit: int = 10) -> str:
         )
         
         if not user_components:
-            return f"User has no saved components in their library. Suggest using searchComponents to find components from the global database instead."
+            return "User has no saved components in their library. Suggest using searchComponents to find components from the global database instead."
         
         formatted_results = []
         for uc in user_components:

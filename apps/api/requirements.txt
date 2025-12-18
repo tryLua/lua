@@ -19,3 +19,4 @@ upstash-redis
 google-cloud-storage
 pyjwt[crypto]
 requests
+ruff

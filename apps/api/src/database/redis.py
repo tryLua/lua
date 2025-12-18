@@ -1,6 +1,6 @@
 import logging
 import json
-from typing import Optional, Any, Union
+from typing import Optional, Any
 from upstash_redis.asyncio import Redis
 from src.config.settings import Config
 from src.utils.serialization import custom_serializer

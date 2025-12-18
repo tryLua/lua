@@ -5,7 +5,6 @@ Provides JWT validation for protected endpoints (frontend-issued JWT).
 """
 import logging
 from typing import Optional
-from urllib.parse import unquote
 from fastapi import Request, HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 

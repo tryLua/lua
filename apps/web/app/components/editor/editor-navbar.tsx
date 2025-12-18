@@ -134,8 +134,8 @@ export function EditorNavbar({
       console.error("Failed to delete project:", error);
       toast({
         title: "Error",
-        description: "Failed to delete project. Please try again.",
-        variant: "destructive",
+        message: "Failed to delete project. Please try again.",
+        variant: "error",
       });
       setIsDeleting(false);
     }
@@ -191,11 +191,10 @@ export function EditorNavbar({
               onMouseEnter={() => !isPro && setShowDownloadTooltip(true)}
               onMouseLeave={() => setShowDownloadTooltip(false)}
               disabled={!projectId || isDownloading}
-              className={`flex h-full items-center gap-2 border-l border-neutral-800 px-4 text-sm font-light transition-colors ${
-                isPro && projectId && !isDownloading
-                  ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
-                  : "cursor-not-allowed text-neutral-600"
-              }`}
+              className={`flex h-full items-center gap-2 border-l border-neutral-800 px-4 text-sm font-light transition-colors ${isPro && projectId && !isDownloading
+                ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
+                : "cursor-not-allowed text-neutral-600"
+                }`}
             >
               {isDownloading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -259,15 +258,14 @@ export function EditorNavbar({
                           <button
                             onClick={() => handleVisibilityClick(false)}
                             disabled={isUpdatingVisibility}
-                            className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-light transition-colors ${
-                              isUpdatingVisibility
-                                ? "cursor-not-allowed opacity-50"
-                                : !isPublic && isPro
-                                  ? "bg-white text-black"
-                                  : isPro
-                                    ? "border border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-white"
-                                    : "cursor-pointer border border-neutral-800 bg-neutral-900 text-neutral-600"
-                            }`}
+                            className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-light transition-colors ${isUpdatingVisibility
+                              ? "cursor-not-allowed opacity-50"
+                              : !isPublic && isPro
+                                ? "bg-white text-black"
+                                : isPro
+                                  ? "border border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-white"
+                                  : "cursor-pointer border border-neutral-800 bg-neutral-900 text-neutral-600"
+                              }`}
                           >
                             {isUpdatingVisibility && !isPublic ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
@@ -279,15 +277,14 @@ export function EditorNavbar({
                           <button
                             onClick={() => handleVisibilityClick(true)}
                             disabled={isUpdatingVisibility}
-                            className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-light transition-colors ${
-                              isUpdatingVisibility
-                                ? "cursor-not-allowed opacity-50"
-                                : isPublic && isPro
-                                  ? "bg-white text-black"
-                                  : isPro
-                                    ? "border border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-white"
-                                    : "cursor-pointer border border-neutral-800 bg-neutral-900 text-neutral-600"
-                            }`}
+                            className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-light transition-colors ${isUpdatingVisibility
+                              ? "cursor-not-allowed opacity-50"
+                              : isPublic && isPro
+                                ? "bg-white text-black"
+                                : isPro
+                                  ? "border border-neutral-800 bg-neutral-900 text-neutral-400 hover:text-white"
+                                  : "cursor-pointer border border-neutral-800 bg-neutral-900 text-neutral-600"
+                              }`}
                           >
                             {isUpdatingVisibility && isPublic ? (
                               <Loader2 className="h-3 w-3 animate-spin" />

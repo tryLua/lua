@@ -11,7 +11,6 @@ Usage:
         yield event
 """
 
-import asyncio
 from typing import AsyncGenerator, Dict, Any, Optional, List
 from datetime import datetime, timedelta, timezone
 
@@ -342,7 +341,7 @@ async def generate_code(
             elif line.startswith("data: "):
                 try:
                     data = json.loads(line[6:])
-                except:
+                except Exception:
                     data = {"raw": line[6:]}
         
         yield {"type": event_type, "data": data}

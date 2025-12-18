@@ -12,8 +12,7 @@ For Cloud SQL:
 
 import json
 import asyncio
-from typing import AsyncGenerator, Optional, Callable, Any
-from contextlib import asynccontextmanager
+from typing import AsyncGenerator, Optional
 import asyncpg
 
 from src.config.settings import Config

@@ -6,7 +6,6 @@ Handles logging setup, model configuration, and environment setup.
 
 import logging
 import os
-from typing import Optional
 from langchain_google_genai import ChatGoogleGenerativeAI
 from src.config.settings import Config
 

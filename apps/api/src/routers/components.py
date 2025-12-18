@@ -57,7 +57,7 @@ async def get_user_components(
             if component.structureJson:
                 try:
                     struct_data = json.loads(component.structureJson) if isinstance(component.structureJson, str) else component.structureJson
-                except:
+                except Exception:
                     pass
             
             components.append({

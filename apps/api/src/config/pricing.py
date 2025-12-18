@@ -17,7 +17,7 @@ import os
 from enum import Enum
 from dataclasses import dataclass
 from typing import Optional
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 
 class Plan(str, Enum):
@@ -225,9 +225,9 @@ def get_reset_delta(period: ResetPeriod) -> Optional[timedelta]:
     return deltas.get(period)
 
 
-def should_reset_credits(plan: Plan, last_reset: Optional["datetime"]) -> bool:
+def should_reset_credits(plan: Plan, last_reset: Optional[datetime]) -> bool:
     """Check if a user's free credits should be reset."""
-    from datetime import datetime, timezone
+    
     
     if plan != Plan.FREE:
         return False
@@ -249,7 +249,7 @@ def should_reset_credits(plan: Plan, last_reset: Optional["datetime"]) -> bool:
 
 
 # Legacy alias for backwards compatibility
-def should_reset_points(plan: Plan, last_reset: Optional["datetime"]) -> bool:
+def should_reset_points(plan: Plan, last_reset: Optional[datetime]) -> bool:
     """Legacy alias - calls should_reset_credits"""
     return should_reset_credits(plan, last_reset)
 

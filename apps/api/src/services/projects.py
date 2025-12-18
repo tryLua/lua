@@ -283,7 +283,7 @@ class ProjectService:
             
             # Log activity details
             if other_activities:
-                logger.info(f"📋 Activities for message:")
+                logger.info("📋 Activities for message:")
                 for i, act in enumerate(other_activities):
                     tool = act.get('content', {}).get('tool', 'unknown')
                     logger.info(f"   [{i+1}] {act.get('type')} - {tool}")

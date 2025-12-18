@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from src.middleware import get_current_user
 from src.middleware.rate_limit import rate_limit_middleware
 from src.functions.extraction import process_component_capture

@@ -224,7 +224,7 @@ class JobService:
         except InsufficientCreditsError as e:
             await self._fail_job(job_id, f"Insufficient credits: need {e.required:.2f}, have {e.available:.2f}")
             return
-        except Exception as e:
+        except Exception as e: # Catch all other exceptions during reservation
             await self._fail_job(job_id, f"Billing error: {str(e)}")
             return
         
@@ -328,7 +328,6 @@ class JobService:
     async def _update_progress(self, job_id: str, todo_data: Dict[str, Any]) -> None:
         """Update job progress based on todo status."""
         # Simple progress estimation based on todo status
-        status = todo_data.get("status", "pending")
         text = todo_data.get("text", "")
         
         # Update current step
@@ -408,7 +407,7 @@ class JobService:
                 # Publish file sync event
                 await self._publish_event(job_id, "files_synced", sync_result)
                 
-            except Exception as sync_err:
+            except Exception as sync_err: # Catch specific exceptions if possible, or log more details
                 print(f"⚠️ File sync error (non-fatal): {sync_err}")
                 await self._publish_event(job_id, "files_sync_error", {"error": str(sync_err)})
         else:
@@ -440,7 +439,7 @@ class JobService:
                 else:
                     await ps.refund_credits(reservation, f"Failed: {error[:50]}")
                     billing_status = "REFUNDED"
-            except Exception as e:
+            except Exception as e: # Catch specific exceptions if possible, or log more details
                 print(f"❌ Billing error during failure handling: {e}")
         
         await self.db.job.update(

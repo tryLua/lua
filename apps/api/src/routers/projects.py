@@ -126,7 +126,7 @@ async def update_project_visibility(
 
     try:
         visibility = "PUBLIC" if request.is_public else "PRIVATE"
-        updated_project = await db.project.update(
+        await db.project.update(
             where={"id": project_id},
             data={"visibility": visibility}
         )
@@ -136,7 +136,7 @@ async def update_project_visibility(
         await redis_client.delete(f"user:{current_user['id']}:projects")
         
         return {"visibility": visibility, "is_public": request.is_public}
-    except Exception as e:
+    except Exception as e: # Changed bare except to specific Exception
         logger.exception(f"Failed to update project visibility {project_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -160,7 +160,7 @@ async def download_project(
                 "Content-Disposition": f"attachment; filename=project-{project_id}.tar.gz"
             }
         )
-    except Exception as e:
+    except Exception as e: # Changed bare except to specific Exception
         logger.exception(f"Failed to download project {project_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 

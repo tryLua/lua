@@ -9,18 +9,13 @@ This module is responsible for:
 PURE FUNCTIONS - No side effects.
 """
 
-from typing import List, Generator
+from typing import Generator
 import json
 
 from .types import (
     ProcessedChunk,
     StreamSession,
     SSEEvent,
-    ThinkingBlock,
-    TextBlock,
-    ToolCall,
-    FileOperation,
-    TodoItem,
 )
 
 

@@ -5,7 +5,7 @@ Utilities for converting LangChain/Pydantic objects to JSON-safe formats.
 Used during streaming to ensure all data can be sent over SSE.
 """
 
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List
 
 
 def json_safe(obj: Any) -> Any:
