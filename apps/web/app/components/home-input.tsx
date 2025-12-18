@@ -46,28 +46,11 @@ export default function HomeInput() {
     );
   };
 
-  const handleLibraryClick = async () => {
+  const handleLibraryClick = () => {
     if (!session?.user?.id) {
       return;
     }
-
-    if (showLibrary) {
-      setShowLibrary(false);
-      return;
-    }
-
-    setIsLoadingLibrary(true);
-    try {
-      const response = await componentsApi.getUserComponents(session.user.id, {
-        limit: 20,
-      });
-      setLibraryComponents(response.components);
-      setShowLibrary(true);
-    } catch (error) {
-      console.error("Failed to fetch library components:", error);
-    } finally {
-      setIsLoadingLibrary(false);
-    }
+    setShowLibrary(!showLibrary);
   };
 
   const handleSelectComponent = (component: Component) => {
@@ -98,8 +81,7 @@ export default function HomeInput() {
       const componentContext = selectedComponents.map((c) => ({
         id: c.id,
         category: c.category,
-        style: c.style,
-        theme: c.theme,
+        layout: c.layout,
         variantName: c.variantName,
         reactCode: c.reactCode,
         description: c.description,
@@ -173,18 +155,24 @@ export default function HomeInput() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Left Actions */}
             <div className="flex items-center gap-2">
-              <button
-                ref={libraryButtonRef}
-                type="button"
-                onClick={handleLibraryClick}
-                disabled={isLoadingLibrary}
-                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {isLoadingLibrary ? "Loading..." : "Library"}
-                </span>
-              </button>
+              <div className="relative">
+                <button
+                  ref={libraryButtonRef}
+                  type="button"
+                  onClick={handleLibraryClick}
+                  className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Library</span>
+                </button>
+                <LibraryPopover
+                  isOpen={showLibrary}
+                  onClose={() => setShowLibrary(false)}
+                  onSelectComponent={handleSelectComponent}
+                  onSelectAll={handleSelectAll}
+                  onDataLoaded={setLibraryComponents}
+                />
+              </div>
             </div>
 
             {/* Right Actions */}
@@ -201,16 +189,6 @@ export default function HomeInput() {
           </div>
         </div>
       </div>
-
-      {/* Library Popover */}
-      <LibraryPopover
-        isOpen={showLibrary}
-        onClose={() => setShowLibrary(false)}
-        components={libraryComponents}
-        onSelectComponent={handleSelectComponent}
-        onSelectAll={handleSelectAll}
-        anchorRef={libraryButtonRef}
-      />
     </section>
   );
 }

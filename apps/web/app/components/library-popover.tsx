@@ -1,289 +1,171 @@
 import { useState, useEffect, useRef } from "react";
-import { X, Sparkles } from "lucide-react";
+import { X, Sparkles, AlertCircle, Loader2 } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "~/lib/utils";
 import { tokens } from "~/styles/tokens";
+import { componentsApi } from "~/api/endpoints/components";
+import { authClient } from "~/utils/auth-client";
 import type { Component } from "~/api/types";
-
 interface LibraryPopoverProps {
   isOpen: boolean;
   onClose: () => void;
-  components: Component[];
   onSelectComponent?: (component: Component) => void;
   onSelectAll?: () => void;
-  anchorRef?: React.RefObject<HTMLElement | null>;
+  onDataLoaded?: (components: Component[]) => void;
 }
-
 export function LibraryPopover({
   isOpen,
   onClose,
-  components,
   onSelectComponent,
   onSelectAll,
-  anchorRef,
+  onDataLoaded,
 }: LibraryPopoverProps) {
+  const { data: session } = authClient.useSession();
   const popoverRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ top: 0, left: 0 });
-
-  // Position popover relative to anchor
+  const [components, setComponents] = useState<Component[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Fetch components when opened
   useEffect(() => {
-    if (isOpen && anchorRef?.current && popoverRef.current) {
-      const anchorRect = anchorRef.current.getBoundingClientRect();
-      const popoverRect = popoverRef.current.getBoundingClientRect();
-
-      setPosition({
-        top: anchorRect.top - popoverRect.height - 10,
-        left: anchorRect.left,
-      });
+    if (isOpen && session?.user?.id) {
+      const fetchComponents = async () => {
+        setIsLoading(true);
+        setError(null);
+        try {
+          const response = await componentsApi.getUserComponents(session.user.id, {
+            limit: 50,
+          });
+          setComponents(response.components);
+          onDataLoaded?.(response.components);
+        } catch (err) {
+          console.error("Failed to fetch library components:", err);
+          setError("Connection failed");
+        } finally {
+          setIsLoading(false);
+        }
+      };
+      fetchComponents();
     }
-  }, [isOpen, anchorRef]);
-
-  // Close on escape
+  }, [isOpen, session?.user?.id]);
+  // Close handlers
   useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    if (isOpen) {
-      document.addEventListener("keydown", handleEscape);
-      return () => document.removeEventListener("keydown", handleEscape);
-    }
-  }, [isOpen, onClose]);
-
-  // Close on click outside
-  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     const handleClickOutside = (e: MouseEvent) => {
-      if (
-        popoverRef.current &&
-        !popoverRef.current.contains(e.target as Node) &&
-        anchorRef?.current &&
-        !anchorRef.current.contains(e.target as Node)
-      ) {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         onClose();
       }
     };
-    if (isOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () =>
-        document.removeEventListener("mousedown", handleClickOutside);
-    }
-  }, [isOpen, onClose, anchorRef]);
-
-  if (!isOpen) return null;
-
+    document.addEventListener("keydown", handleEscape);
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("keydown", handleEscape);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [isOpen, onClose]);
   return (
-    <>
-      {/* Backdrop */}
-      <div className="fixed inset-0 z-40" onClick={onClose} />
-
-      {/* Popover */}
-      <div
-        ref={popoverRef}
-        style={{
-          position: "fixed",
-          top: `${position.top}px`,
-          left: `${position.left}px`,
-        }}
-        className={cn(
-          "z-50 max-h-[500px] w-[500px] overflow-hidden",
-          "border shadow-2xl backdrop-blur-sm",
-          tokens.colors.background.surface,
-          tokens.colors.border.subtle,
-          "animate-in fade-in-0 zoom-in-95 duration-200",
-        )}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-blue-400" />
-            <h3 className="text-sm font-semibold text-neutral-100">
-              Your Component Library
-            </h3>
-            <span className="text-xs text-neutral-500">
-              ({components.length} {components.length === 1 ? "item" : "items"})
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {components.length > 0 && onSelectAll && (
-              <button
-                onClick={onSelectAll}
-                className="text-xs text-blue-400 transition-colors hover:text-blue-300"
-              >
-                Select All
-              </button>
-            )}
-            <button
-              onClick={onClose}
-              className="text-neutral-400 transition-colors hover:text-neutral-200"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="custom-scrollbar max-h-[420px] overflow-y-auto">
-          {components.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
-              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-neutral-800/50">
-                <Sparkles className="h-8 w-8 text-neutral-600" />
-              </div>
-              <p className="mb-1 text-sm text-neutral-400">
-                No components saved yet
-              </p>
-              <p className="text-xs text-neutral-600">
-                Use the Chrome extension to capture components from any website
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-2 p-3">
-              {components.map((component) => (
-                <ComponentCard
-                  key={component.id}
-                  component={component}
-                  onClick={() => {
-                    onSelectComponent?.(component);
-                    onClose();
-                  }}
-                />
-              ))}
-            </div>
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          ref={popoverRef}
+          initial={{ opacity: 0, scaleY: 0, originY: 0 }}
+          animate={{ opacity: 1, scaleY: 1 }}
+          exit={{ opacity: 0, scaleY: 0 }}
+          transition={{ duration: 0.15, ease: "easeOut" }}
+          className={cn(
+            "absolute left-0 top-full z-50 overflow-hidden",
+            "w-[300px] max-h-[350px] border shadow-2xl",
+            "rounded-none", // Sharp corners
+            tokens.colors.background.surface,
+            tokens.colors.border.subtle,
           )}
-        </div>
-      </div>
-    </>
-  );
-}
-
-interface ComponentCardProps {
-  component: Component;
-  onClick: () => void;
-}
-
-function ComponentCard({ component, onClick }: ComponentCardProps) {
-  const getCategoryColor = (category: string) => {
-    const colors: Record<string, string> = {
-      HERO: "text-purple-400 bg-purple-500/10 border-purple-500/20",
-      FEATURE: "text-blue-400 bg-blue-500/10 border-blue-500/20",
-      CTA: "text-green-400 bg-green-500/10 border-green-500/20",
-      SOCIAL_PROOF: "text-yellow-400 bg-yellow-500/10 border-yellow-500/20",
-      NAV: "text-pink-400 bg-pink-500/10 border-pink-500/20",
-      FOOTER: "text-indigo-400 bg-indigo-500/10 border-indigo-500/20",
-      PRICING: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
-      FAQ: "text-orange-400 bg-orange-500/10 border-orange-500/20",
-    };
-    return (
-      colors[category] ||
-      "text-neutral-400 bg-neutral-500/10 border-neutral-500/20"
-    );
-  };
-
-  const getStyleBadge = (style: string) => {
-    const badges: Record<string, string> = {
-      MINIMAL: "Minimal",
-      CORPORATE: "Corporate",
-      NEOBRUTALISM: "Neobrutalism",
-      GLASSMORPHIC: "Glass",
-      WEB3_FUTURISTIC: "Web3",
-      CLASSIC: "Classic",
-    };
-    return badges[style] || style;
-  };
-
-  const handleClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent closing the popover
-    onClick();
-  };
-
-  return (
-    <button
-      onClick={handleClick}
-      className={cn(
-        "group relative flex items-start gap-3 p-3 text-left transition-all",
-        "border border-neutral-800 bg-neutral-900/30",
-        "cursor-pointer hover:border-neutral-700 hover:bg-neutral-800/50",
+        >
+          {/* Loading Bar */}
+          <div className="relative h-[1px] w-full overflow-hidden bg-neutral-900">
+            {isLoading && (
+              <motion.div
+                initial={{ x: "-100%" }}
+                animate={{ x: "100%" }}
+                transition={{ repeat: Infinity, duration: 1, ease: "linear" }}
+                className="absolute inset-0 bg-blue-500"
+              />
+            )}
+          </div>
+          {/* Minimal Header */}
+          <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-800/50">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-500">
+              {isLoading ? "Fetching..." : "Library"}
+            </span>
+            <div className="flex items-center gap-2">
+              {components.length > 0 && onSelectAll && (
+                <button
+                  onClick={onSelectAll}
+                  className="text-[9px] font-bold text-blue-500 hover:text-blue-400 uppercase tracking-tighter"
+                >
+                  All
+                </button>
+              )}
+              <button onClick={onClose} className="text-neutral-500 hover:text-neutral-200 transition-colors">
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+          {/* Compact Content */}
+          <div className="custom-scrollbar max-h-[290px] overflow-y-auto bg-black/20">
+            {isLoading && components.length === 0 ? (
+              <div className="flex items-center justify-center py-10">
+                <Loader2 className="h-4 w-4 text-neutral-800 animate-spin" />
+              </div>
+            ) : error ? (
+              <div className="flex flex-col items-center justify-center py-10 text-center px-4">
+                <AlertCircle className="h-4 w-4 text-red-900 mb-2" />
+                <p className="text-[9px] text-neutral-600 uppercase font-bold">{error}</p>
+              </div>
+            ) : components.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center px-6">
+                <p className="text-[10px] text-neutral-600 font-medium">Empty library</p>
+              </div>
+            ) : (
+              <div className="flex flex-col divide-y divide-neutral-900">
+                {components.map((component) => (
+                  <button
+                    key={component.id}
+                    onClick={() => {
+                      onSelectComponent?.(component);
+                      onClose();
+                    }}
+                    className="group flex items-center gap-3 p-2 hover:bg-neutral-900 transition-colors w-full text-left rounded-none border-l-2 border-transparent hover:border-blue-500"
+                  >
+                    <div className="h-8 w-12 flex-shrink-0 bg-neutral-900 border border-neutral-800 overflow-hidden rounded-none">
+                      {component.screenshot ? (
+                        <img
+                          src={component.screenshot}
+                          alt=""
+                          className="h-full w-full object-cover object-top opacity-60 group-hover:opacity-100"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center">
+                          <Sparkles className="h-2 w-2 text-neutral-800" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span className="truncate text-[10px] font-medium text-neutral-400 group-hover:text-neutral-100 uppercase tracking-tight">
+                          {component.variantName.replace(/_/g, " ")}
+                        </span>
+                        <span className="text-[8px] font-mono text-neutral-700 group-hover:text-blue-900 transition-colors">
+                          {component.category.slice(0, 3)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </motion.div>
       )}
-    >
-      {/* Component Preview */}
-      <div
-        className={cn(
-          "flex h-16 w-20 flex-shrink-0 items-center justify-center border font-mono text-xs",
-          "bg-gradient-to-br from-neutral-900 to-neutral-800",
-          component.theme === "DARK"
-            ? "border-neutral-700 text-neutral-500"
-            : "border-neutral-600 text-neutral-400",
-        )}
-      >
-        {component.screenshot ? (
-          <img
-            src={component.screenshot}
-            alt={component.variantName}
-            className="h-full w-full object-cover object-top"
-            loading="lazy"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center font-mono text-xs text-neutral-500">
-            {component.theme === "DARK" ? "🌙" : "☀️"}
-          </div>
-        )}
-      </div>
-
-      {/* Component Info */}
-      <div className="min-w-0 flex-1">
-        <div className="mb-1.5 flex items-center gap-2">
-          <span
-            className={cn(
-              "inline-flex items-center border px-1.5 py-0.5 text-[10px] font-medium",
-              getCategoryColor(component.category),
-            )}
-          >
-            {component.category}
-          </span>
-          <span className="text-[10px] text-neutral-600">•</span>
-          <span className="text-[10px] text-neutral-500">
-            {getStyleBadge(component.style)}
-          </span>
-        </div>
-
-        <h4 className="mb-1 truncate text-xs font-medium text-neutral-200 group-hover:text-white">
-          {component.variantName.replace(/_/g, " ")}
-        </h4>
-
-        {component.description && (
-          <p className="line-clamp-2 text-[10px] leading-relaxed text-neutral-500">
-            {component.description}
-          </p>
-        )}
-
-        {/* Tags */}
-        {component.tags && component.tags.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {component.tags.slice(0, 3).map((tag, idx) => (
-              <span
-                key={idx}
-                className="border border-neutral-700/50 bg-neutral-800/50 px-1.5 py-0.5 text-[9px] text-neutral-500"
-              >
-                {tag}
-              </span>
-            ))}
-            {component.tags.length > 3 && (
-              <span className="text-[9px] text-neutral-600">
-                +{component.tags.length - 3}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Feature Flags */}
-        <div className="mt-2 flex gap-2 text-[9px] text-neutral-600">
-          {component.hasImage && <span>🖼️ Image</span>}
-          {component.hasVideo && <span>🎬 Video</span>}
-          {component.hasForm && <span>📝 Form</span>}
-        </div>
-      </div>
-
-      {/* Hover indicator */}
-      <div className="absolute top-1/2 right-2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100">
-        <div className="text-neutral-400">→</div>
-      </div>
-    </button>
+    </AnimatePresence>
   );
 }

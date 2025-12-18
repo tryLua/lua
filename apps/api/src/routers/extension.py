@@ -68,7 +68,7 @@ async def capture_from_extension(
                 from src.config.pricing import FREE_COMPONENT_CAPTURE_LIMIT
                 limit = FREE_COMPONENT_CAPTURE_LIMIT
                 
-                current_count = await db.user_components.count(where={"userId": current_user["id"]})
+                current_count = await db.component.count(where={"userId": current_user["id"]})
                 logger.info(f"📊 Capture Count: {current_count}/{limit}")
                 
                 if current_count >= limit:
@@ -123,14 +123,11 @@ async def capture_from_extension(
                  embedding_vector = None
             
             # Save to DB with granular taxonomy
-            logger.info(f"💾 Saving component to DB for user {current_user["id"]}...")
+            logger.info(f"💾 Saving component to DB for user {current_user['id']}...")
             component = await db.component.create(data={
                 # Granular classification
                 "category": extracted_component.get("category", "FEATURE"),
                 "layout": extracted_component.get("layout", "CENTER"),
-                "style": extracted_component.get("style", "MINIMAL"),  # Default style
-                "theme": extracted_component.get("theme", "LIGHT"),    # Default theme
-                "screenshot": component_data.get("screenshot"),
                 "variantName": extracted_component.get("variant_name", "generated_component"),
                 "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
                 
@@ -140,13 +137,14 @@ async def capture_from_extension(
                 "hasForm": extracted_component.get("has_form", False),
                 "hasBackgroundPattern": extracted_component.get("has_background_pattern", False),
                 
+                "userId": current_user["id"],
+                
                 # Artifacts
                 "reactCode": extracted_component.get("react_code", "// Code generation failed"),
                 "structureJson": json.dumps(component_data), # Save original payload
                 "propsDefinition": json.dumps(extracted_component.get("props_definition", [])),
                 
                 "description": extracted_component.get("description", "No description generated"),
-                "tags": extracted_component.get("tags", []),
             })
             logger.info(f"✅ Component saved successfully! ID: {component.id}")
             
@@ -158,13 +156,6 @@ async def capture_from_extension(
                     component.id
                 )
             
-            # Link component to user via UserComponent join table
-            await db.user_components.create(data={
-                "userId": current_user["id"],
-                "componentId": component.id
-            })
-            logger.info(f"✅ Linked component {component.id} to user {current_user["id"]}")
-
             return {"status": "success", "id": component.id, "type": "component"}
         
         else:

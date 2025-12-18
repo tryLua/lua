@@ -67,33 +67,24 @@ export interface Job {
 export interface Component {
   id: string;
   category:
-    | "HERO"
-    | "FEATURE"
-    | "CTA"
-    | "SOCIAL_PROOF"
-    | "NAV"
-    | "FOOTER"
-    | "PRICING"
-    | "FAQ";
+  | "HERO"
+  | "FEATURE"
+  | "CTA"
+  | "SOCIAL_PROOF"
+  | "NAV"
+  | "FOOTER"
+  | "PRICING"
+  | "FAQ";
   layout:
-    | "CENTER"
-    | "SPLIT_LEFT"
-    | "SPLIT_RIGHT"
-    | "GRID_2"
-    | "GRID_3"
-    | "GRID_4"
-    | "BENTO"
-    | "LIST"
-    | "MASONRY";
-  style:
-    | "MINIMAL"
-    | "CORPORATE"
-    | "NEOBRUTALISM"
-    | "GLASSMORPHIC"
-    | "WEB3_FUTURISTIC"
-    | "CLASSIC";
-  theme: "LIGHT" | "DARK" | "BOTH";
-  screenshot?: string; // Screenshot URL from GCP
+  | "CENTER"
+  | "SPLIT_LEFT"
+  | "SPLIT_RIGHT"
+  | "GRID_2"
+  | "GRID_3"
+  | "GRID_4"
+  | "BENTO"
+  | "LIST"
+  | "MASONRY";
   variantName: string;
   visualDensity: "LOW" | "MEDIUM" | "HIGH";
   hasImage: boolean;
@@ -101,8 +92,9 @@ export interface Component {
   hasForm: boolean;
   hasBackgroundPattern: boolean;
   reactCode: string;
+  structureJson: any; // Added this as it's in schema
   description?: string;
-  tags: string[];
+  screenshot?: string; // We'll extract this from JSON in backend
   savedAt?: string;
   createdAt?: string;
   updatedAt?: string;
