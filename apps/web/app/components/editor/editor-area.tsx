@@ -94,6 +94,53 @@ export function EditorArea({
     };
   }, []);
 
+  const configureMonaco = (monaco: any) => {
+    // Ensure TSX parses correctly and avoid noisy red squiggles for
+    // unresolved modules/types in this in-browser editor.
+    try {
+      const ts = monaco.languages.typescript;
+
+      ts.typescriptDefaults.setCompilerOptions({
+        allowJs: true,
+        allowNonTsExtensions: true,
+        checkJs: false,
+        esModuleInterop: true,
+        jsx: ts.JsxEmit.ReactJSX,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.NodeJs,
+        noEmit: true,
+        resolveJsonModule: true,
+        strict: false,
+        target: ts.ScriptTarget.ES2020,
+      });
+
+      // Keep syntax validation (real TS/JS syntax errors), but disable semantic
+      // validation to avoid false positives like "Cannot find module 'react'".
+      ts.typescriptDefaults.setDiagnosticsOptions({
+        noSemanticValidation: true,
+        noSyntaxValidation: false,
+      });
+
+      // Apply the same defaults for JS/JSX files.
+      ts.javascriptDefaults.setCompilerOptions({
+        allowJs: true,
+        allowNonTsExtensions: true,
+        checkJs: false,
+        jsx: ts.JsxEmit.ReactJSX,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.NodeJs,
+        noEmit: true,
+        target: ts.ScriptTarget.ES2020,
+      });
+      ts.javascriptDefaults.setDiagnosticsOptions({
+        noSemanticValidation: true,
+        noSyntaxValidation: false,
+      });
+    } catch (e) {
+      console.warn("Failed to configure Monaco TS defaults", e);
+    }
+  };
+
   return (
     <div className="flex flex-1 flex-col bg-black">
       {/* Tabs */}
@@ -193,6 +240,7 @@ export function EditorArea({
               theme="vs-dark"
               language={monacoConfig.language}
               path={monacoConfig.path}
+              beforeMount={configureMonaco}
               value={activeFileNode.content ?? ""}
               options={{
                 ...editorOptions,

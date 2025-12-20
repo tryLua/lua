@@ -268,7 +268,27 @@ async def generate_code_v2(
             try:
                 # Strip task_summary tags before saving to database
                 import re
-                clean_text = re.sub(r'<task_summary>[\s\S]*?</task_summary>', '', full_text).strip()
+
+                # If the model outputs only <task_summary>, stripping would produce an empty message.
+                # Prefer extracting the inner summary in that case so the user sees something durable.
+                task_summary_match = re.search(
+                    r"<task_summary>([\s\S]*?)</task_summary>",
+                    full_text,
+                    flags=re.IGNORECASE,
+                )
+                without_task_summary = re.sub(
+                    r"<task_summary>[\s\S]*?</task_summary>",
+                    "",
+                    full_text,
+                    flags=re.IGNORECASE,
+                ).strip()
+
+                if without_task_summary:
+                    clean_text = without_task_summary
+                elif task_summary_match and task_summary_match.group(1).strip():
+                    clean_text = task_summary_match.group(1).strip()
+                else:
+                    clean_text = full_text.strip()
                 
                 await db.message.update(
                     where={'id': assistant_message_id},

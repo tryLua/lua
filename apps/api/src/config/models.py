@@ -70,7 +70,7 @@ MODELS: dict[str, ModelConfig] = {
     "gemini-2.5-pro": ModelConfig(
         id="gemini-2.5-pro",
         provider="google",
-        model_name="gemini-2.5-flash",  # Actual API model name
+        model_name="gemini-2.5-pro",  # Actual API model name
         display_name="Gemini 2.5 Pro",
         tier="pro",
         cost_per_1m_input=2.00,

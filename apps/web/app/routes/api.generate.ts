@@ -1,7 +1,5 @@
-import { auth } from "~/utils/auth";
-import { prisma } from "~/utils/auth";
 import { type ActionFunctionArgs } from "react-router";
-import { parseSseEnvelope } from "~/components/editor/streaming/sse";
+import { auth } from "~/utils/auth";
 
 export async function action({ request }: ActionFunctionArgs) {
   const session = await auth.api.getSession({ headers: request.headers });
@@ -16,124 +14,81 @@ export async function action({ request }: ActionFunctionArgs) {
     return new Response("Prompt is required", { status: 400 });
   }
 
-  // 1. Create Project
-  const project = await prisma.project.create({
-    data: {
-      name: "New Project",
-      userId: session.user.id,
-    },
-  });
-
-  // 2. Create Conversation
-  const conversation = await prisma.conversation.create({
-    data: {
-      projectId: project.id,
-    },
-  });
-
-  // 3. Create User Message
-  await prisma.message.create({
-    data: {
-      conversationId: conversation.id,
-      role: "user",
-      content: prompt,
-    },
-  });
-
-  // 4. Proxy to Python Backend
+  // Proxy to engine using the DURABLE jobs flow.
+  // This keeps generation reliable across refresh/cancel by replaying stored job events.
   const engineUrl = process.env.LUA_ENGINE_URL || "http://localhost:8000";
-
-  const assistantMessage = await prisma.message.create({
-    data: {
-      conversationId: conversation.id,
-      role: "assistant",
-      content: "",
-    },
-  });
+  const cookie = request.headers.get("cookie") || "";
+  const authorization = request.headers.get("authorization") || "";
 
   try {
-    const pythonResponse = await fetch(`${engineUrl}/api/generate`, {
+    // 1) Create project in engine
+    const projectRes = await fetch(`${engineUrl}/api/projects`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, conversation_history: [] }),
+      headers: {
+        "Content-Type": "application/json",
+        ...(cookie ? { cookie } : {}),
+        ...(authorization ? { authorization } : {}),
+      },
+      body: JSON.stringify({
+        user_id: session.user.id,
+        name: "New Project",
+        description: prompt.slice(0, 200),
+      }),
     });
 
-    if (!pythonResponse.body) {
-      throw new Error("No response body from Python backend");
+    if (!projectRes.ok) {
+      const errText = await projectRes.text();
+      return new Response(errText || "Failed to create project", {
+        status: projectRes.status,
+      });
     }
 
-    const { readable, writable } = new TransformStream();
-    const writer = writable.getWriter();
-    const encoder = new TextEncoder();
-    const decoder = new TextDecoder();
+    const project = (await projectRes.json()) as { id: string };
 
-    (async () => {
-      try {
-        const reader = pythonResponse.body!.getReader();
-        let buffer = "";
-        let fullContent = "";
+    // 2) Create job
+    const jobRes = await fetch(`${engineUrl}/api/jobs`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(cookie ? { cookie } : {}),
+        ...(authorization ? { authorization } : {}),
+      },
+      body: JSON.stringify({
+        prompt,
+        project_id: project.id,
+        conversation_history: [],
+      }),
+    });
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+    if (!jobRes.ok) {
+      const errText = await jobRes.text();
+      return new Response(errText || "Failed to create job", {
+        status: jobRes.status,
+      });
+    }
 
-          const chunk = decoder.decode(value, { stream: true });
-          buffer += chunk;
-          await writer.write(encoder.encode(chunk));
+    const job = (await jobRes.json()) as { job_id: string };
 
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
+    // 3) Stream job events directly (no local parsing)
+    const streamRes = await fetch(`${engineUrl}/api/jobs/${job.job_id}/stream`, {
+      method: "GET",
+      headers: {
+        ...(cookie ? { cookie } : {}),
+        ...(authorization ? { authorization } : {}),
+      },
+    });
 
-          for (const line of lines) {
-            if (!line.trim() || !line.startsWith("data: ")) continue;
+    if (!streamRes.body) {
+      throw new Error("No response body from engine stream");
+    }
 
-            try {
-              const jsonStr = line.slice(6);
-              const parsed = parseSseEnvelope(jsonStr);
-              if (!parsed.ok) throw new Error(parsed.error);
-              const event = parsed.value;
-              const payload: any = event.data;
-
-              // (Intentionally quiet) stream events are forwarded as-is
-
-              // Extract text content for message updates
-              if (event.type === "interaction_log" && event.data) {
-                const modelMsg = payload?.model?.messages?.[0];
-                if (modelMsg?.content && typeof modelMsg.content === "string") {
-                  fullContent += modelMsg.content;
-                }
-              }
-              // Handle explicit content events
-              else if (event.type === "content" && payload?.text) {
-                fullContent += String(payload.text);
-              }
-              // NOTE: File persistence is handled by backend checkpoint sync
-              // Files will be available via GET /api/projects/:id/files after generation
-            } catch (e) {
-              console.error("Error parsing event:", e);
-            }
-          }
-        }
-
-        if (fullContent) {
-          await prisma.message.update({
-            where: { id: assistantMessage.id },
-            data: { content: fullContent },
-          });
-        }
-
-        await writer.close();
-      } catch (error) {
-        console.error("Stream processing error:", error);
-        await writer.abort(error);
-      }
-    })();
-
-    return new Response(readable, {
+    return new Response(streamRes.body, {
       headers: {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
+        "X-Job-Id": job.job_id,
+        "X-Project-Id": project.id,
       },
     });
   } catch (error) {
@@ -141,12 +96,3 @@ export async function action({ request }: ActionFunctionArgs) {
     return new Response("Internal server error", { status: 500 });
   }
 }
-
-// NOTE: File persistence removed - handled by backend checkpoint sync
-// Backend syncs files from LangGraph checkpoints after generation completes
-// This eliminates timing bugs and ensures reliable file storage
-//
-// Frontend gets files via:
-// 1. Real-time: interaction_log events (for UI updates during streaming)
-// 2. On load: GET /api/projects/:id/files (after refresh)
-// 3. Post-generation: files_synced event (confirmation from backend)

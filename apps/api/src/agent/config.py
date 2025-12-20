@@ -61,8 +61,8 @@ def create_llm(model_id: str = None, model_name: str = None) -> tuple[ChatGoogle
         final_model_name = Config.MODEL_NAME
         print(f"🤖 Using default model: {final_model_name}")
     
-    # Check if model supports thinking (Gemini 2.5+ or 3.x)
-    supports_thinking = any(x in final_model_name.lower() for x in ["2.5", "3-", "3."])
+    # Check if model supports thinking (Gemini 2.5+, 3.x, or specific flash variants)
+    supports_thinking = any(x in final_model_name.lower() for x in ["2.5", "3-", "3.", "flash-latest"])
     
     # Build LLM with optional thinking support
     llm_kwargs = {

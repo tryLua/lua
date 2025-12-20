@@ -275,21 +275,9 @@ class RetrievalToolSet:
     def get_tools(self) -> List[StructuredTool]:
         return [
             StructuredTool.from_function(
-                coroutine=search_design_systems,
-                name="searchDesignSystems",
-                description="Search for global design systems (colors, fonts, layout rules) from the database.",
-                args_schema=SearchDesignSystemInput
-            ),
-            StructuredTool.from_function(
                 coroutine=search_components,
                 name="searchComponents",
                 description="Search for specific React components (hero, nav, cards) from the global database.",
                 args_schema=SearchComponentInput
             ),
-            StructuredTool.from_function(
-                coroutine=get_user_library,
-                name="getUserLibrary",
-                description="Fetch components from the user's personal library with FULL React code. Use this when the user mentions 'my library', 'my saved components', or wants to replicate components they captured. The returned components include complete code that can be adapted and integrated.",
-                args_schema=GetUserLibraryInput
-            )
         ]
