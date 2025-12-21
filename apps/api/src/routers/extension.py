@@ -3,16 +3,69 @@ from pydantic import BaseModel
 from typing import Dict, Any
 from src.functions.extraction import process_component_capture
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from google.genai import types
 from src.config.settings import Config
 from urllib.parse import urlparse
 from src.database.client import db
 import json
 import logging
 import traceback
+import re
+from typing import List, Dict, Set
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+def extract_tailwind_utility_classes(react_code: str) -> Dict[str, List[str]]:
+    """
+    Main function to analyze React code and return a dictionary of unique 
+    design tokens categorized by their visual role.
+    """
+    # 1. Extract all class names from the code (handles "", '', and {})
+    all_classes = _get_all_class_names(react_code)
+    
+    # 2. Categorize them into Design Tokens
+    return {
+        "backgrounds": _filter_classes(all_classes, r"^bg-(?!opacity|clip|origin|repeat|attachment|blend)"),
+        "text_colors": _filter_classes(all_classes, r"^text-(?!left|right|center|justify|wrap|nowrap|break|truncate|overflow)"),
+        "borders": _filter_classes(all_classes, r"^border-(?!solid|dashed|dotted|double|hidden|none|collapse|separate)"),
+        "roundness": _filter_classes(all_classes, r"^rounded"),
+        "shadows": _filter_classes(all_classes, r"^shadow"),
+        "fonts": _filter_classes(all_classes, r"^font-(?!bold|medium|light|semibold|extrabold|black)"), # Tries to grab font-family (sans, serif, mono)
+        "font_weights": _filter_classes(all_classes, r"^font-(bold|medium|light|semibold|extrabold|black|thin|normal)"),
+        "gradients": _filter_classes(all_classes, r"^from-|^to-|^via-"),
+    }
+
+def _get_all_class_names(code: str) -> Set[str]:
+    """
+    Parses React code to find className="..." attributes and splits them into individual classes.
+    """
+    # Regex to find className attributes: 
+    # Matches className="...", className='...', and className={`...`} (simple backticks)
+    class_attr_pattern = re.compile(r'className=["\'`{]([^"\'`}]*)["\'`}]')
+    
+    matches = class_attr_pattern.findall(code)
+    
+    unique_classes = set()
+    for match in matches:
+        # Split by whitespace to get individual classes (e.g. "bg-red-500 p-4")
+        # Filter out dynamic variables like ${props} if simple parsing leaves them
+        classes = match.split()
+        for cls in classes:
+            # Clean generic noise
+            clean_cls = cls.strip("`'\"$,{}") 
+            if clean_cls and not clean_cls.startswith("${") and not clean_cls.startswith("?"):
+                unique_classes.add(clean_cls)
+                
+    return unique_classes
+
+def _filter_classes(class_set: Set[str], regex_pattern: str) -> List[str]:
+    """
+    Helper to return a sorted list of classes matching a specific regex pattern.
+    """
+    pattern = re.compile(regex_pattern)
+    return sorted([cls for cls in class_set if pattern.match(cls)])
 
 class ExtensionCaptureRequest(BaseModel):
     type: str  # "GLOBAL_SCAN" or "COMPONENT_CAPTURE"
@@ -104,14 +157,38 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             # Generate embedding from description
             logger.info("embeddings generation...")
             try:
-                embeddings = GoogleGenerativeAIEmbeddings(
-                    model="models/text-embedding-004",
-                    google_api_key=Config.GEMINI_API_KEY
-                )
+                from google import genai
+                
+                client = genai.Client(api_key=Config.GEMINI_API_KEY)
                 
                 # Create semantic text for embedding (combining category, layout, and description)
-                semantic_text = f"{extracted_component.get('category', 'FEATURE')} component. {extracted_component.get('description', '')}"
-                embedding_vector = embeddings.embed_query(semantic_text)
+                tokens = extract_tailwind_utility_classes(extracted_component.get('react_code'))
+
+                # 2. Flatten lists for the embedding string
+                def join_tokens(token_list):
+                    return ", ".join(token_list) if token_list else "None"
+
+                # 3. Build the Semantic Text (The "Style DNA")
+                semantic_text = f"""
+                Visual Description: {extracted_component.get('visual_description')}
+                Visual Density: {extracted_component.get('visual_density')}
+
+                Design Tokens:
+                - Background Colors: {join_tokens(tokens.get('backgrounds'))}
+                - Text Colors: {join_tokens(tokens.get('text_colors'))}
+                - Border Radius: {join_tokens(tokens.get('roundness'))}
+                - Shadows: {join_tokens(tokens.get('shadows'))}
+                - Font Families: {join_tokens(tokens.get('fonts'))}
+                - Gradients: {join_tokens(tokens.get('gradients'))}
+                """
+                
+                # Use native Google GenAI SDK with proper dimensionality config
+                result = client.models.embed_content(
+                    model="gemini-embedding-001",
+                    contents=semantic_text,
+                    config=types.EmbedContentConfig(output_dimensionality=768)
+                )
+                embedding_vector = result.embeddings[0].values
             except Exception as embed_err:
                  logger.error(f"⚠️ Embedding failed (non-fatal): {embed_err}")
                  embedding_vector = None
@@ -120,13 +197,13 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             logger.info(f"💾 Saving component to DB for user {request.user_id}...")
             component = await db.component.create(data={
                 # Granular classification
-                "category": extracted_component.get("category", "FEATURE"),
-                "layout": extracted_component.get("layout", "CENTER"),
-                "style": extracted_component.get("style", "MINIMAL"),  # Default style
-                "theme": extracted_component.get("theme", "LIGHT"),    # Default theme
+                "category": extracted_component.get("category"),
+                "layout": extracted_component.get("layout"),
+                "style": extracted_component.get("style"),  # Default style
+                "theme": extracted_component.get("theme"),    # Default theme
                 "screenshot": component_data.get("screenshot"),
-                "variantName": extracted_component.get("variant_name", "generated_component"),
-                "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
+                "variantName": extracted_component.get("variant_name"),
+                "visualDensity": extracted_component.get("visual_density"),
                 
                 # Feature Flags
                 "hasImage": extracted_component.get("has_image", False),
@@ -137,10 +214,12 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 # Artifacts
                 "reactCode": extracted_component.get("react_code", "// Code generation failed"),
                 "structureJson": json.dumps(component_data), # Save original payload
-                "propsDefinition": json.dumps(extracted_component.get("props_definition", [])),
+                "propsDefinition": json.dumps(extracted_component.get("props_definition")),
                 
-                "description": extracted_component.get("description", "No description generated"),
-                "tags": extracted_component.get("tags", []),
+                "visualDescription": extracted_component.get("visual_description"),
+                "structureDescription": extracted_component.get("structure_description"),
+                "designTokens": json.dumps(extracted_component.get("design_tokens")),
+                "tags": extracted_component.get("tags"),
             })
             logger.info(f"✅ Component saved successfully! ID: {component.id}")
             

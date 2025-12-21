@@ -1,19 +1,22 @@
 #component-highlight-overlay {
     position: fixed;
-    background-color: rgba(255, 255, 255, 0.08);
-    border: 2px solid rgba(255, 255, 255, 0.3);
+    background-color: rgba(59, 130, 246, 0.08);
+    border: 2px solid rgba(59, 130, 246, 0.8);
     border-radius: 4px;
     pointer-events: none;
     z-index: 2147483640;
     box-sizing: border-box;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
+    /* GPU acceleration for smoother scroll updates */
+    will-change: top, left, width, height;
+    transform: translateZ(0);
 }
 
-/* Depth-based color system - 5 colors that cycle */
+/* All child elements use same blue color with dotted borders */
+/* Depth variations only affect opacity, not color */
 .child-component-highlight-depth-0 {
     position: fixed;
-    background-color: rgba(255, 152, 0, 0.12);
-    border: 1px solid rgba(255, 152, 0, 0.5);
+    background-color: rgba(59, 130, 246, 0.06);
+    border: 1px dotted rgba(59, 130, 246, 0.6);
     border-radius: 2px;
     pointer-events: none;
     z-index: 2147483641;
@@ -22,8 +25,8 @@
 
 .child-component-highlight-depth-1 {
     position: fixed;
-    background-color: rgba(156, 39, 176, 0.12);
-    border: 1px solid rgba(156, 39, 176, 0.5);
+    background-color: rgba(59, 130, 246, 0.05);
+    border: 1px dotted rgba(59, 130, 246, 0.5);
     border-radius: 2px;
     pointer-events: none;
     z-index: 2147483642;
@@ -32,8 +35,8 @@
 
 .child-component-highlight-depth-2 {
     position: fixed;
-    background-color: rgba(0, 150, 136, 0.12);
-    border: 1px solid rgba(0, 150, 136, 0.5);
+    background-color: rgba(59, 130, 246, 0.04);
+    border: 1px dotted rgba(59, 130, 246, 0.4);
     border-radius: 2px;
     pointer-events: none;
     z-index: 2147483643;
@@ -42,8 +45,8 @@
 
 .child-component-highlight-depth-3 {
     position: fixed;
-    background-color: rgba(244, 67, 54, 0.12);
-    border: 1px solid rgba(244, 67, 54, 0.5);
+    background-color: rgba(59, 130, 246, 0.03);
+    border: 1px dotted rgba(59, 130, 246, 0.35);
     border-radius: 2px;
     pointer-events: none;
     z-index: 2147483644;
@@ -52,8 +55,8 @@
 
 .child-component-highlight-depth-4 {
     position: fixed;
-    background-color: rgba(76, 175, 80, 0.12);
-    border: 1px solid rgba(76, 175, 80, 0.5);
+    background-color: rgba(59, 130, 246, 0.02);
+    border: 1px dotted rgba(59, 130, 246, 0.3);
     border-radius: 2px;
     pointer-events: none;
     z-index: 2147483645;
