@@ -67,10 +67,27 @@ export function useFileSystem(
   };
 
   const addFileToTree = (file: { path: string; content: string }) => {
-    const existingFile = getFileById(fileTree, file.path);
-    if (existingFile) {
-      updateFileInTree(file.path, file.content);
-    } else {
+    // IMPORTANT: Use functional state updates.
+    // During streaming, multiple file_create events can arrive before React
+    // commits state updates; reading `fileTree` directly here can be stale and
+    // cause us to rebuild the tree with only the latest file.
+    setFileTree((prevTree) => {
+      const existingFile = getFileById(prevTree, file.path);
+      if (existingFile) {
+        const updateNode = (nodes: FileNode[]): FileNode[] => {
+          return nodes.map((node) => {
+            if (node.path === file.path) {
+              return { ...node, content: file.content };
+            }
+            if (node.children) {
+              return { ...node, children: updateNode(node.children) };
+            }
+            return node;
+          });
+        };
+        return updateNode(prevTree);
+      }
+
       const allFiles: { path: string; content: string }[] = [];
       const collectFiles = (nodes: FileNode[]) => {
         for (const node of nodes) {
@@ -82,14 +99,12 @@ export function useFileSystem(
           }
         }
       };
-      collectFiles(fileTree);
+      collectFiles(prevTree);
       allFiles.push(file);
-      setFileTree(buildFileTree(allFiles));
-    }
+      return buildFileTree(allFiles);
+    });
 
-    if (!openFiles.includes(file.path)) {
-      setOpenFiles((prev) => [...prev, file.path]);
-    }
+    setOpenFiles((prev) => (prev.includes(file.path) ? prev : [...prev, file.path]));
     setActiveFileId(file.path);
   };
 

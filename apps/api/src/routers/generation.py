@@ -25,6 +25,7 @@ class GenerateRequest(BaseModel):
     conversation_history: Optional[List[Dict[str, Any]]] = None
     project_id: Optional[str] = Field(None, max_length=50)
     user_id: Optional[str] = Field(None, max_length=50)
+    selected_components: Optional[List[Dict[str, Any]]] = None
 
 class CreateJobRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
@@ -56,6 +57,35 @@ async def generate(
     # Verify user is generating for themselves
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Can only generate for yourself")
+
+    # INDUSTRY STANDARD PATH: if we have a project, use durable jobs + event log.
+    # This makes refresh/cancel/network failures reliable because streaming is only a viewer.
+    if request.project_id:
+        job = await job_service.create_job(
+            user_id=user_id,
+            project_id=request.project_id,
+            prompt=request.prompt,
+            conversation_history=request.conversation_history,
+            selected_components=request.selected_components,
+        )
+
+        # Start execution in background if this is a newly created job.
+        # If create_job returned an existing running job, execute_job will no-op.
+        asyncio.create_task(job_service.execute_job(job["job_id"]))
+
+        async def job_event_generator():
+            async for event in job_service.stream_job_events(job["job_id"], user_id):
+                yield f'data: {json.dumps(event, default=custom_serializer)}\n\n'
+
+        return StreamingResponse(
+            job_event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
     
     # Get user and check credits
     user = await db.user.find_unique(where={"id": user_id})
@@ -111,7 +141,7 @@ async def generate(
             # Track IDs for checkpoint file sync
             tracked_project_id = None
             tracked_conversation_id = None
-            tracked_message_id = None
+            tracked_assistant_message_id = None
             
             try:
                 # Send initial event with reservation info
@@ -132,8 +162,18 @@ async def generate(
                         tracking_data = event.get("data", {})
                         tracked_project_id = tracking_data.get("project_id")
                         tracked_conversation_id = tracking_data.get("conversation_id")
-                        tracked_message_id = tracking_data.get("user_message_id")
-                        logger.info(f"📍 Tracking IDs: proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id}")
+                        # IMPORTANT:
+                        # Our LangGraph thread_id is built using the *assistant_message_id*
+                        # (see src/functions/generate_v2.py -> get_thread_id(..., assistant_message_id)).
+                        # If we sync using the user message id, we will look up a different (non-existent)
+                        # checkpoint thread and sync 0 files.
+                        tracked_assistant_message_id = (
+                            tracking_data.get("assistant_message_id")
+                            or tracking_data.get("user_message_id")
+                        )
+                        logger.info(
+                            f"📍 Tracking IDs: proj={tracked_project_id}, conv={tracked_conversation_id}, assistant_msg={tracked_assistant_message_id}"
+                        )
                     
                     # Track token usage from events
                     if event.get("type") == "token_usage":
@@ -184,7 +224,7 @@ async def generate(
                 # CHECKPOINT-BASED FILE SYNC (Industry Standard)
                 # After generation completes, sync files from checkpoint to database
                 # This is reliable because checkpoint has complete state
-                if tracked_project_id and tracked_conversation_id and tracked_message_id:
+                if tracked_project_id and tracked_conversation_id and tracked_assistant_message_id:
                     try:
                         from src.database.checkpoint_reader import sync_files_from_checkpoint_to_db
                         logger.info(f"🔄 Starting checkpoint file sync for {tracked_project_id}")
@@ -192,7 +232,7 @@ async def generate(
                         sync_result = await sync_files_from_checkpoint_to_db(
                             project_id=tracked_project_id,
                             conversation_id=tracked_conversation_id,
-                            message_id=tracked_message_id
+                            message_id=tracked_assistant_message_id,
                         )
                         
                         logger.info(f"✅ File sync complete: {sync_result['synced']} files synced, {sync_result['failed']} failed")

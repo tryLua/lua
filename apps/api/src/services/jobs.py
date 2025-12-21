@@ -12,6 +12,7 @@ This allows users to refresh/leave while jobs continue in background.
 
 import asyncio
 import json
+import time
 from datetime import datetime, timezone
 from typing import Optional, AsyncGenerator, Dict, Any, List
 
@@ -224,11 +225,104 @@ class JobService:
             await self._fail_job(job_id, f"Billing error: {str(e)}")
             return
         
-        # Track IDs for checkpoint file sync
+        # Track IDs for checkpoint file sync + message persistence
         tracked_project_id = None
         tracked_conversation_id = None
         tracked_message_id = None
+
+        # Persist partial assistant content during execution so cancel/refresh never loses chat text.
+        partial_assistant_text: str = ""
+        last_persist_at = 0.0
+        last_persist_len = 0
+
+        def _extract_text_from_interaction_log(payload: Dict[str, Any]) -> str:
+            """Extract latest assistant text snapshot from an interaction_log payload."""
+            model_data = (payload or {}).get("model") or {}
+            messages = model_data.get("messages")
+            if not isinstance(messages, list):
+                return ""
+
+            for msg in reversed(messages):
+                if not isinstance(msg, dict):
+                    continue
+                if msg.get("type") != "ai":
+                    continue
+
+                content = msg.get("content")
+                if isinstance(content, str):
+                    return content
+
+                if isinstance(content, list):
+                    text_parts: List[str] = []
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            text_parts.append(str(block.get("text") or ""))
+                        elif isinstance(block, str):
+                            text_parts.append(block)
+                    return "".join(text_parts)
+
+            return ""
+
+        async def _persist_partial_message(force: bool = False) -> None:
+            nonlocal last_persist_at, last_persist_len
+            if not tracked_message_id:
+                return
+            if not partial_assistant_text:
+                return
+
+            now = time.time()
+            # Throttle DB writes: at most once/sec unless forced, and only if content grew.
+            if not force:
+                if now - last_persist_at < 1.0:
+                    return
+                if len(partial_assistant_text) <= last_persist_len:
+                    return
+
+            try:
+                await self.db.message.update(
+                    where={"id": tracked_message_id},
+                    data={"content": partial_assistant_text},
+                )
+                last_persist_at = now
+                last_persist_len = len(partial_assistant_text)
+            except Exception:
+                # Non-fatal: streaming should continue even if a partial write fails.
+                return
+
+        async def _sync_files_with_retry() -> None:
+            """Attempt checkpoint->DB sync with a short retry window to avoid race with last checkpoint write."""
+            if not (tracked_project_id and tracked_conversation_id and tracked_message_id):
+                print(
+                    f"⚠️ Cannot sync files - missing tracking IDs (proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id})"
+                )
+                return
+
+            from src.database.checkpoint_reader import sync_files_from_checkpoint_to_db
+            from src.database.redis import redis_client
+
+            last_err: Optional[Exception] = None
+            for attempt in range(1, 6):
+                try:
+                    sync_result = await sync_files_from_checkpoint_to_db(
+                        project_id=tracked_project_id,
+                        conversation_id=tracked_conversation_id,
+                        message_id=tracked_message_id,
+                    )
+
+                    # Invalidate messages cache after artifact persistence
+                    await redis_client.delete_pattern(f"proj:{tracked_project_id}:msgs:*")
+
+                    await self._publish_event(job_id, "files_synced", sync_result, persist=True)
+                    return
+                except Exception as e:
+                    last_err = e
+                    await asyncio.sleep(min(0.2 * attempt, 1.0))
+
+            print(f"⚠️ File sync error (non-fatal): {last_err}")
+            await self._publish_event(job_id, "files_sync_error", {"error": str(last_err)}, persist=True)
         
+        CANCEL_REQUEST_FLAG = "__CANCEL_REQUESTED__"
+
         try:
             # Run the actual generation
             async for event in generate_code(
@@ -240,12 +334,18 @@ class JobService:
                 selected_components=job.selectedComponents
             ):
                 # Check if job was cancelled (fetch full job, Prisma Python doesn't support select)
-                cancelled_job = await self.db.job.find_unique(
-                    where={"id": job_id}
-                )
-                if cancelled_job and cancelled_job.status == "CANCELLED":
-                    print(f"🛑 Job {job_id} was cancelled, stopping execution")
-                    raise asyncio.CancelledError("Job cancelled by user")
+                cancelled_job = await self.db.job.find_unique(where={"id": job_id})
+                if cancelled_job:
+                    cancel_requested = (
+                        cancelled_job.currentStep == CANCEL_REQUEST_FLAG
+                        or (
+                            cancelled_job.status == "CANCELLED"
+                            and cancelled_job.completedAt is None
+                        )
+                    )
+                    if cancel_requested:
+                        print(f"🛑 Job {job_id} cancel requested, stopping execution")
+                        raise asyncio.CancelledError("Job cancelled by user")
                 
                 # Track IDs for checkpoint sync
                 if event.get("type") == "tracking":
@@ -255,6 +355,16 @@ class JobService:
                     # IMPORTANT: Use assistant_message_id - checkpoint is stored with this ID!
                     tracked_message_id = tracking_data.get("assistant_message_id")
                     print(f"📍 Tracking IDs: proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id}")
+
+                    # Link job -> assistant message for debugging/recovery.
+                    if tracked_message_id:
+                        try:
+                            await self.db.job.update(
+                                where={"id": job_id},
+                                data={"messageId": tracked_message_id},
+                            )
+                        except Exception:
+                            pass
 
                 
                 # Track token usage
@@ -266,6 +376,22 @@ class JobService:
                 # Update progress for certain events
                 if event.get("type") == "todo":
                     await self._update_progress(job_id, event.get("data", {}))
+
+                # Persist partial assistant message content continuously
+                try:
+                    if event.get("type") == "interaction_log":
+                        snapshot = _extract_text_from_interaction_log(event.get("data") or {})
+                        if snapshot:
+                            partial_assistant_text = snapshot
+                            await _persist_partial_message()
+                    elif event.get("type") == "content":
+                        payload = event.get("data") or {}
+                        text_delta = payload.get("text")
+                        if isinstance(text_delta, str) and text_delta:
+                            partial_assistant_text += text_delta
+                            await _persist_partial_message()
+                except Exception:
+                    pass
                 
                 # Serialize event data to ensure it's JSON-compatible
                 event_data = event.get("data", {})
@@ -288,6 +414,13 @@ class JobService:
                 # Publish to subscribers
                 await self._publish_event(job_id, event.get("type"), serialized_data)
             
+            # Ensure latest assistant content is flushed before finalization
+            await _persist_partial_message(force=True)
+
+            # Persist files on successful completion as well.
+            # This makes project artifacts durable even if the client disconnects after completion.
+            await _sync_files_with_retry()
+
             # Job completed successfully
             await self._complete_job(
                 job_id, reservation, ps,
@@ -297,6 +430,9 @@ class JobService:
             )
             
         except asyncio.CancelledError:
+            # Flush partial content + try to persist files even on cancel.
+            await _persist_partial_message(force=True)
+            await _sync_files_with_retry()
             await self._cancel_job(
                 job_id, reservation, ps,
                 total_input_tokens, total_output_tokens,
@@ -305,6 +441,8 @@ class JobService:
             
         except Exception as e:
             print(f"❌ Job {job_id} error: {e}")
+            await _persist_partial_message(force=True)
+            await _sync_files_with_retry()
             await self._fail_job(
                 job_id, str(e), reservation, ps,
                 total_input_tokens, total_output_tokens,
@@ -315,10 +453,38 @@ class JobService:
     # JOB STATUS UPDATES
     # =========================================================================
     
-    async def _publish_event(self, job_id: str, event_type: str, data: Dict[str, Any]) -> None:
-        """Publish event to subscribers and log."""
-        await publish_job_event(job_id, event_type, data)
+    async def _publish_event(
+        self,
+        job_id: str,
+        event_type: str,
+        data: Dict[str, Any],
+        *,
+        persist: bool = False,
+    ) -> None:
+        """Publish event to subscribers and (optionally) persist it for replay."""
+
+        # Normalize to JSON-safe payloads (handles Decimal/datetime/etc via default=str)
+        try:
+            serialized_data = json.loads(json.dumps(data, default=str))
+        except (TypeError, ValueError):
+            serialized_data = {"_raw": str(data)}
+
+        if persist:
+            try:
+                await self.db.jobevent.create(
+                    data={
+                        "jobId": job_id,
+                        "type": event_type,
+                        "data": Json(serialized_data),
+                    }
+                )
+            except Exception:
+                # Non-fatal: streaming should continue even if persistence fails.
+                pass
+
+        await publish_job_event(job_id, event_type, serialized_data)
         print(f"📤 Job {job_id}: {event_type}")
+
     
     async def _update_progress(self, job_id: str, todo_data: Dict[str, Any]) -> None:
         """Update job progress based on todo status."""
@@ -378,40 +544,13 @@ class JobService:
             "credits_charged": credits_used,
             "new_balance": round(float(user.points), 2) if user else 0,
             "tokens_used": {"input": input_tokens, "output": output_tokens}
-        })
+        }, persist=True)
         
-        # CHECKPOINT-BASED FILE SYNC (Industry Standard)
-        # After generation completes, sync files from checkpoint to database
-        if tracked_project_id and tracked_conversation_id and tracked_message_id:
-            try:
-                from src.database.checkpoint_reader import sync_files_from_checkpoint_to_db
-                from src.database.redis import redis_client
-                
-                print(f"🔄 Starting checkpoint file sync for {tracked_project_id}")
-                
-                sync_result = await sync_files_from_checkpoint_to_db(
-                    project_id=tracked_project_id,
-                    conversation_id=tracked_conversation_id,
-                    message_id=tracked_message_id
-                )
-                
-                print(f"✅ File sync complete: {sync_result['synced']} files synced, {sync_result['failed']} failed")
-                
-                # Invalidate messages cache after job completion
-                await redis_client.delete_pattern(f"proj:{tracked_project_id}:msgs:*")
-                
-                # Publish file sync event
-                await self._publish_event(job_id, "files_synced", sync_result)
-                
-            except Exception as sync_err:
-                print(f"⚠️ File sync error (non-fatal): {sync_err}")
-                await self._publish_event(job_id, "files_sync_error", {"error": str(sync_err)})
-        else:
-            print(f"⚠️ Cannot sync files - missing tracking IDs (proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id})")
+        # NOTE: Files are synced during execution finalization (including cancel/fail) in execute_job.
         
         await self._publish_event(job_id, "completed", {
             "credits_used": credits_used
-        })
+        }, persist=True)
         
         print(f"✅ Job {job_id} completed, charged {credits_used:.4f} credits")
     
@@ -450,7 +589,7 @@ class JobService:
             }
         )
         
-        await self._publish_event(job_id, "failed", {"error": error})
+        await self._publish_event(job_id, "failed", {"error": error}, persist=True)
         print(f"❌ Job {job_id} failed: {error[:100]}")
     
     async def _cancel_job(
@@ -484,7 +623,7 @@ class JobService:
             }
         )
         
-        await self._publish_event(job_id, "cancelled", {})
+        await self._publish_event(job_id, "cancelled", {}, persist=True)
         print(f"🛑 Job {job_id} cancelled")
     
     # =========================================================================
@@ -542,15 +681,32 @@ class JobService:
         
         if job.status not in ["PENDING", "RUNNING"]:
             raise ValueError(f"Job cannot be cancelled (status: {job.status})")
-        
-        # Mark as cancelled - the execute loop will pick this up
+
+        CANCEL_REQUEST_FLAG = "__CANCEL_REQUESTED__"
+
+        if job.status == "PENDING":
+            # Job hasn't started; safe to mark terminal immediately.
+            await self.db.job.update(
+                where={"id": job_id},
+                data={
+                    "status": "CANCELLED",
+                    "completedAt": datetime.now(timezone.utc),
+                    "billingStatus": "REFUNDED",
+                },
+            )
+            await self._publish_event(job_id, "cancelled", {}, persist=True)
+            return {"status": "cancelled", "job_id": job_id}
+
+        # RUNNING: request cancellation without emitting terminal state.
+        # The executor will observe the flag, flush persistence, then emit the real terminal 'cancelled'.
         await self.db.job.update(
             where={"id": job_id},
-            data={"status": "CANCELLED"}
+            data={
+                "currentStep": CANCEL_REQUEST_FLAG,
+            },
         )
-        
-        # Publish cancel event
-        await self._publish_event(job_id, "cancelled", {})
+
+        await self._publish_event(job_id, "cancelling", {}, persist=True)
         
         return {"status": "cancelled", "job_id": job_id}
     
@@ -586,7 +742,9 @@ class JobService:
         }
         
         # If job already completed, return stored events
-        if job.status in ["COMPLETED", "FAILED", "CANCELLED"]:
+        # NOTE: status=CANCELLED is terminal only when completedAt is set. During RUNNING cancellation
+        # we request cancel via currentStep flag so the stream stays alive for finalization events.
+        if job.status in ["COMPLETED", "FAILED"] or (job.status == "CANCELLED" and job.completedAt):
             events = await self.db.jobevent.find_many(
                 where={"jobId": job_id},
                 order={"createdAt": "asc"}
