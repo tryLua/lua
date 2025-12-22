@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from e2b_code_interpreter import Sandbox
 
 from src.database.client import db
+from src.database.redis import redis_client
 from src.sandbox.manager import SandboxManager
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,17 @@ async def sync_sandbox_files_to_db(
                 })
         
         logger.info(f"✅ Synced {len([f for f in synced_files if f['status'] == 'synced'])} files to database")
+
+        # Invalidate cached file lists/content for this project.
+        try:
+            await redis_client.delete(f"proj:{project_id}:files:0")
+            await redis_client.delete(f"proj:{project_id}:files:1")
+        except Exception as e:
+            logger.warning(
+                "Failed to invalidate project file cache for project %s: %s",
+                project_id,
+                e,
+            )
         
     except Exception as e:
         logger.error(f"Failed to sync sandbox files: {e}")

@@ -18,6 +18,7 @@ from prisma import Prisma, Json
 from prisma.enums import Plan
 
 from src.config.pricing import get_plans, get_topups
+from src.config.settings import Config
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,19 @@ class PaymentsService:
         else:
             self.client = None
             logger.warning("DODO_API_KEY not set - payment features disabled")
+
+    async def _invalidate_user_payment_caches(self, user_id: str) -> None:
+        """Invalidate Redis keys that reflect plan/subscription/credits state."""
+        try:
+            from src.database.redis import redis_client
+
+            await redis_client.delete(f"user:{user_id}:auth")
+            await redis_client.delete(f"user:{user_id}:subscription")
+            await redis_client.delete(f"user:{user_id}:billing")
+        except Exception as e:
+            # Never fail payments/webhooks due to cache issues.
+            logger.warning("Failed to invalidate user payment caches for user %s: %s", user_id, e)
+            return
     
     def _get_base_url(self) -> str:
         """Get the base URL for return URLs"""
@@ -397,10 +411,9 @@ class PaymentsService:
                 description="Pro subscription activated",
                 payment_id=subscription_id  # Use subscription_id for consistency
             )
-            
-            # Invalidate Auth Cache so user gets Pro features immediately
-            from src.database.redis import redis_client
-            await redis_client.delete(f"user:{user_id}:auth")
+
+            # Invalidate caches so user gets Pro features immediately
+            await self._invalidate_user_payment_caches(user_id)
             
             logger.info(f"User {user_id} upgraded to Pro with subscription {subscription_id}")
             return {
@@ -482,10 +495,9 @@ class PaymentsService:
             description="Pro subscription activated",
             payment_id=subscription_id
         )
-        
-        # Invalidate Auth Cache so user gets Pro features immediately
-        from src.database.redis import redis_client
-        await redis_client.delete(f"user:{user_id}:auth")
+
+        # Invalidate caches so user gets Pro features immediately
+        await self._invalidate_user_payment_caches(user_id)
         
         logger.info(f"User {user_id} upgraded to Pro plan with subscription {subscription_id}")
         return {
@@ -523,10 +535,9 @@ class PaymentsService:
                 "freePointsResetAt": datetime.now(timezone.utc)
             }
         )
-        
-        # Invalidate Auth Cache so user loses Pro features immediately
-        from src.database.redis import redis_client
-        await redis_client.delete(f"user:{user.id}:auth")
+
+        # Invalidate caches so user loses Pro features immediately
+        await self._invalidate_user_payment_caches(user.id)
         
         logger.info(f"User {user.id} downgraded to Free plan (subscription cancelled)")
         return {
@@ -602,6 +613,9 @@ class PaymentsService:
                 "description": f"Pro subscription renewed - credits reset to {pro_plan.credits:.2f}",
             }
         )
+
+        # Invalidate caches so credits/plan are immediately reflected
+        await self._invalidate_user_payment_caches(user.id)
         
         logger.info(f"User {user.id} subscription renewed - credits reset to {pro_plan.credits:.2f}")
         return {
@@ -613,6 +627,15 @@ class PaymentsService:
     
     async def get_subscription_status(self, user_id: str) -> dict:
         """Get user's current subscription status"""
+        try:
+            from src.database.redis import redis_client
+            cache_key = f"user:{user_id}:subscription"
+            cached = await redis_client.get(cache_key)
+            if cached is not None:
+                return cached
+        except Exception:
+            cache_key = None
+
         user = await self.db.user.find_unique(where={"id": user_id})
         if not user:
             raise ValueError(f"User not found: {user_id}")
@@ -621,7 +644,7 @@ class PaymentsService:
         plan_value = user.plan.value if hasattr(user.plan, 'value') else str(user.plan)
         is_pro = plan_value == "PRO"
         
-        return {
+        result = {
             "plan": plan_value,
             "subscription_id": user.subscriptionId,
             "is_active": is_pro and user.subscriptionId is not None,
@@ -631,6 +654,18 @@ class PaymentsService:
             "points": round(float(user.points), 2),
             "points_reset_at": user.freePointsResetAt.isoformat() if user.freePointsResetAt else None
         }
+
+        if cache_key:
+            try:
+                    await redis_client.set(cache_key, result, ex=Config.REDIS_SHORT_TTL_SECONDS)
+            except Exception as e:
+                logger.warning(
+                    "Failed to set subscription status in cache for user %s: %s",
+                    user_id,
+                    e,
+                )
+
+        return result
     
     async def cancel_subscription(self, user_id: str) -> dict:
         """Cancel a user's subscription"""
@@ -653,6 +688,7 @@ class PaymentsService:
         logger.info(f"Cancelled subscription {user.subscriptionId} for user {user_id}")
         
         # Note: Actual downgrade happens via webhook when Dodo confirms cancellation
+        await self._invalidate_user_payment_caches(user_id)
         return {
             "status": "cancellation_requested",
             "subscription_id": user.subscriptionId

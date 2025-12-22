@@ -104,7 +104,9 @@ export function useFileSystem(
       return buildFileTree(allFiles);
     });
 
-    setOpenFiles((prev) => (prev.includes(file.path) ? prev : [...prev, file.path]));
+    setOpenFiles((prev) =>
+      prev.includes(file.path) ? prev : [...prev, file.path],
+    );
     setActiveFileId(file.path);
   };
 
@@ -112,11 +114,13 @@ export function useFileSystem(
     if (newFiles.length > 0) {
       const tree = buildFileTree(newFiles);
       setFileTree(tree);
-      
+
       // Keep currently open files if they still exist
-      const newPaths = newFiles.map(f => f.path);
-      const stillOpenFiles = openFiles.filter(path => newPaths.includes(path));
-      
+      const newPaths = newFiles.map((f) => f.path);
+      const stillOpenFiles = openFiles.filter((path) =>
+        newPaths.includes(path),
+      );
+
       // If active file was closed, switch to first file
       if (stillOpenFiles.length === 0 && newFiles[0]) {
         const firstPath = newFiles[0].path;

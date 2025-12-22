@@ -85,6 +85,7 @@ async def generate_code_v2(
                                 'sandboxExpiresAt': expires_at
                             }
                         )
+                        await redis_client.delete(f"proj:{project_id}:project")
                 
                 # Get or create conversation
                 conversation = await db.conversation.find_first(
@@ -245,6 +246,7 @@ async def generate_code_v2(
                                 'sandboxExpiresAt': sandbox_expires_at
                             }
                         )
+                        await redis_client.delete(f"proj:{project_id}:project")
                         if user_id:
                             await redis_client.delete(f"user:{user_id}:projects")
                     except Exception:

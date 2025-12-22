@@ -21,6 +21,7 @@ import logging
 
 from src.database.checkpointer import get_checkpointer, get_thread_id
 from src.database.client import db
+from src.database.redis import redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -306,6 +307,17 @@ async def sync_files_from_checkpoint_to_db(
                     'status': 'failed',
                     'error': str(e)
                 })
+                    
+            # Invalidate cached file lists/content for this project.
+            try:
+                await redis_client.delete(f"proj:{project_id}:files:0")
+                await redis_client.delete(f"proj:{project_id}:files:1")
+            except Exception as e:
+                logger.warning(
+                    "Failed to invalidate project file cache for project %s: %s",
+                    project_id,
+                    e,
+                )
         
         result = {
             'synced': len(synced_files),

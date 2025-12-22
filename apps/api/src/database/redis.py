@@ -50,8 +50,8 @@ class RedisService:
             logger.error(f"Redis GET error for key {key}: {type(e).__name__} - {e}")
             return None
 
-    async def set(self, key: str, value: Any, ex: int = 300) -> bool:
-        """Set a value in Redis with expiration (default 5 mins)."""
+    async def set(self, key: str, value: Any, ex: int = Config.REDIS_DEFAULT_TTL_SECONDS) -> bool:
+        """Set a value in Redis with expiration (default via REDIS_DEFAULT_TTL_SECONDS)."""
         if not self._client:
             return False
         

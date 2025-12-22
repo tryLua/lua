@@ -31,8 +31,25 @@ class Config:
     # DATABASE & CACHE
     # =========================================================================
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
+    # Prefer this for non-Prisma DB connections (asyncpg/psycopg/etc.).
+    # It should be a clean Postgres URL without Prisma/provider-only query params.
+    DIRECT_URL: str = os.getenv("DIRECT_URL", "")
     UPSTASH_REDIS_REST_URL: str = os.getenv("UPSTASH_REDIS_REST_URL", "")
     UPSTASH_REDIS_REST_TOKEN: str = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
+
+    # Redis TTLs (seconds)
+    # REDIS_DEFAULT_TTL_SECONDS is used when a call site does not provide `ex=`.
+    # REDIS_SHORT_TTL_SECONDS is used for rapidly changing caches (messages/files/etc.).
+    REDIS_DEFAULT_TTL_SECONDS: int = int(os.getenv("REDIS_DEFAULT_TTL_SECONDS", "300"))
+    REDIS_SHORT_TTL_SECONDS: int = int(os.getenv("REDIS_SHORT_TTL_SECONDS", "30"))
+    # REDIS_LONG_TTL_SECONDS is used for relatively stable caches (project lists, etc.).
+    REDIS_LONG_TTL_SECONDS: int = int(os.getenv("REDIS_LONG_TTL_SECONDS", "3600"))
+
+    # Auth/session TTLs (seconds)
+    # Session token -> userId mapping can be long-lived (immutable during session lifetime).
+    REDIS_SESSION_TTL_SECONDS: int = int(os.getenv("REDIS_SESSION_TTL_SECONDS", "3600"))
+    # User auth payload is mutable (plan/credits), so keep it shorter + invalidate on billing events.
+    REDIS_USER_AUTH_TTL_SECONDS: int = int(os.getenv("REDIS_USER_AUTH_TTL_SECONDS", "300"))
     
     # =========================================================================
     # APPLICATION

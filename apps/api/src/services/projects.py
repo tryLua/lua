@@ -1,6 +1,8 @@
 from typing import List, Optional, Dict, Any
+import time
 from src.database.client import db
 from src.database.redis import redis_client
+from src.config.settings import Config
 from src.sandbox.manager import SandboxManager
 from e2b_code_interpreter import Sandbox
 import logging
@@ -25,8 +27,8 @@ class ProjectService:
         )
         result = [p.model_dump() for p in projects]
         
-        # 2. Set Cache (1 hour TTL)
-        await redis_client.set(cache_key, result, ex=3600)
+        # 2. Set Cache (long TTL; configurable)
+        await redis_client.set(cache_key, result, ex=Config.REDIS_LONG_TTL_SECONDS)
         
         return result
 
@@ -69,6 +71,11 @@ class ProjectService:
         Fetch all files for a given project.
         If include_content is False, the content field will be None.
         """
+        cache_key = f"proj:{project_id}:files:{1 if include_content else 0}"
+        cached_files = await redis_client.get(cache_key)
+        if cached_files is not None:
+            return cached_files
+
         files = await db.projectfile.find_many(
             where={'projectId': project_id}
         )
@@ -79,6 +86,9 @@ class ProjectService:
             if not include_content:
                 file_data['content'] = None
             result.append(file_data)
+
+        # Short TTL (configurable): files change during generation/edits.
+        await redis_client.set(cache_key, result, ex=Config.REDIS_SHORT_TTL_SECONDS)
             
         return result
 
@@ -131,6 +141,8 @@ class ProjectService:
                     'sandboxExpiresAt': expires_at
                 }
             )
+            # Invalidate per-project cache used by verify_project_ownership
+            await redis_client.delete(f"proj:{project_id}:project")
             # Invalidate project list cache
             if project.userId:
                 await redis_client.delete(f"user:{project.userId}:projects")
@@ -143,15 +155,20 @@ class ProjectService:
         Fetch all messages for a given project, across all conversations.
         Ordered by creation time.
         """
+        start_total = time.perf_counter()
+
         # 1. Check Cache
         cache_key = f"proj:{project_id}:msgs:{limit}:{offset}"
+        t0 = time.perf_counter()
         cached_msgs = await redis_client.get(cache_key)
+        cache_get_ms = (time.perf_counter() - t0) * 1000.0
         if cached_msgs:
             return cached_msgs
 
         logger.info(f"🔍 Fetching messages for project: {project_id}")
         # Fetch messages where the associated conversation belongs to the project
         # Include conversation to get conversationId for checkpoint lookup
+        t1 = time.perf_counter()
         messages = await db.message.find_many(
             where={
                 'conversation': {
@@ -166,68 +183,36 @@ class ProjectService:
                 'conversation': True
             }
         )
+        query_ms = (time.perf_counter() - t1) * 1000.0
         logger.info(f"✅ Found {len(messages)} messages")
+
+        # Debug logs can be very expensive (stdout I/O). Keep them at DEBUG.
+        if logger.isEnabledFor(logging.DEBUG):
+            for msg in messages:
+                logger.debug(
+                    "Message: id=%s, role=%s, conversationId=%s",
+                    msg.id,
+                    msg.role,
+                    msg.conversationId,
+                )
         
-        # Debug: Log message IDs and roles
-        for msg in messages:
-            logger.info(f"  📨 Message: id={msg.id}, role={msg.role}, conversationId={msg.conversationId}")
-        
-        # PRODUCTION: Load activities from checkpoints (source of truth)
-        # Checkpoints contain ALL activities including file reads
+        # Fast path: use DB activities only.
+        # Activities are persisted during job execution so we avoid expensive per-message checkpoint reads.
         import json
-        from src.database.checkpoint_reader import get_checkpoint_interactions, InteractionType
         
+        t2 = time.perf_counter()
         result = []
+        total_thinking_blocks = 0
+        total_activities = 0
         for msg in messages:
             msg_dict = msg.model_dump()
             
             # Initialize thinking blocks and other activities
             thinking_blocks = []
             other_activities = []
-            
-            # Try to load from checkpoint first (contains file reads)
-            # NOTE: Checkpoints are stored using assistant_message_id, so only lookup for assistant messages
-            conversation_id = msg_dict.get('conversationId')
-            message_id = msg_dict.get('id')
-            role = msg_dict.get('role', 'user')
-            
-            checkpoint_activities = []
-            if conversation_id and message_id and role == 'assistant':
-                try:
-                    checkpoint_data = await get_checkpoint_interactions(project_id, conversation_id, message_id)
-                    if checkpoint_data and checkpoint_data.interactions:
-                        logger.info(f"📦 Loaded {len(checkpoint_data.interactions)} interactions from checkpoint for message {message_id}")
-                        
-                        for interaction in checkpoint_data.interactions:
-                            if interaction.type == InteractionType.THINKING:
-                                thinking_blocks.append({
-                                    'content': interaction.content,
-                                    'timestamp': None,
-                                    'signature': None
-                                })
-                            elif interaction.type == InteractionType.FILE_CREATE and interaction.files:
-                                # Tool call for file creation
-                                checkpoint_activities.append({
-                                    'type': 'tool_call',
-                                    'content': {
-                                        'tool': 'createOrUpdateFiles',
-                                        'files': [{'path': f.path, 'action': 'created'} for f in interaction.files]
-                                    }
-                                })
-                            elif interaction.type == InteractionType.FILE_READ and interaction.paths:
-                                # Tool call for file reading
-                                checkpoint_activities.append({
-                                    'type': 'tool_call',
-                                    'content': {
-                                        'tool': 'readFiles',
-                                        'files': interaction.paths  # Array of file paths
-                                    }
-                                })
-                except Exception as e:
-                    logger.warning(f"Failed to load checkpoint activities for message {message_id}: {e}")
-            
-            # Fallback to database activities if no checkpoint
-            if not checkpoint_activities and msg_dict.get('activities') and len(msg_dict['activities']) > 0:
+
+            # Load from database activities
+            if msg_dict.get('activities') and len(msg_dict['activities']) > 0:
                 for activity in msg_dict['activities']:
                     try:
                         # Content is stored as JSON string, parse it back
@@ -266,31 +251,44 @@ class ProjectService:
                     else:
                         other_activities.append(activity)
             
-            # Use checkpoint activities if available, otherwise use database activities
-            if checkpoint_activities:
-                other_activities = checkpoint_activities
-                logger.info(f"✅ Using checkpoint activities for message {message_id}")
-            
             msg_dict['activities'] = other_activities
             msg_dict['thinkingBlocks'] = thinking_blocks
-            
-            # Debug log with thinking block details
-            logger.info(f"📊 Message {msg_dict.get('id', 'unknown')}: "
-                      f"{len(thinking_blocks)} thinking blocks, "
-                      f"{len(other_activities)} activities")
-            
-            # Log activity details
-            if other_activities:
-                logger.info(f"📋 Activities for message:")
-                for i, act in enumerate(other_activities):
-                    tool = act.get('content', {}).get('tool', 'unknown')
-                    logger.info(f"   [{i+1}] {act.get('type')} - {tool}")
+
+            total_thinking_blocks += len(thinking_blocks)
+            total_activities += len(other_activities)
+
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Message %s: %s thinking blocks, %s activities",
+                    msg_dict.get('id', 'unknown'),
+                    len(thinking_blocks),
+                    len(other_activities),
+                )
             
             result.append(msg_dict)
+
+        shape_ms = (time.perf_counter() - t2) * 1000.0
         
         # 2. Set Cache (short TTL since messages change frequently)
-        # Using 30 seconds TTL to balance performance vs freshness
-        await redis_client.set(cache_key, result, ex=30)
+        # TTL is configurable via REDIS_SHORT_TTL_SECONDS.
+        t3 = time.perf_counter()
+        await redis_client.set(cache_key, result, ex=Config.REDIS_SHORT_TTL_SECONDS)
+        cache_set_ms = (time.perf_counter() - t3) * 1000.0
+
+        total_ms = (time.perf_counter() - start_total) * 1000.0
+        if total_ms >= 250:
+            logger.info(
+                "⏱️  messages(project=%s, n=%s): cache_get=%.1fms query=%.1fms shape=%.1fms cache_set=%.1fms total=%.1fms (thinking=%s activities=%s)",
+                project_id,
+                len(result),
+                cache_get_ms,
+                query_ms,
+                shape_ms,
+                cache_set_ms,
+                total_ms,
+                total_thinking_blocks,
+                total_activities,
+            )
         
         return result
 
@@ -330,6 +328,8 @@ class ProjectService:
                     'sandboxExpiresAt': expires_at
                 }
             )
+            # Invalidate per-project cache used by verify_project_ownership
+            await redis_client.delete(f"proj:{project_id}:project")
 
         # 3. Create archive using tar (available in Next.js sandbox)
         logger.info("Compressing project files...")

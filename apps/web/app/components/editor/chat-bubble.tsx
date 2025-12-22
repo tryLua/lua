@@ -84,10 +84,12 @@ export function ChatBubble({
         ) : (
           <div className="whitespace-pre-wrap">{message.content}</div>
         )}
-        
+
         {/* Show stopped message */}
         {message.status === "stopped" && !message.content && (
-          <div className="text-[10px] text-orange-400">Generation stopped by user</div>
+          <div className="text-[10px] text-orange-400">
+            Generation stopped by user
+          </div>
         )}
 
         {/* File changes badges */}

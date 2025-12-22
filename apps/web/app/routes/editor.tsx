@@ -31,21 +31,6 @@ export default function Editor() {
         try {
           const files = await projectsApi.getFiles(projectId);
           setInitialFiles(files);
-
-          // Start Preview automatically if there are files
-          if (files.length > 0) {
-            setIsLoadingPreview(true);
-            try {
-              const data = await projectsApi.startPreview(projectId);
-              if (data.url) {
-                setSandboxUrl(data.url);
-              }
-            } catch (error) {
-              console.error("Failed to start preview:", error);
-            } finally {
-              setIsLoadingPreview(false);
-            }
-          }
         } catch (error) {
           console.error("Failed to fetch files:", error);
         }
