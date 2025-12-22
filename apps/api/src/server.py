@@ -90,7 +90,6 @@ app.include_router(payments.router)
 app.include_router(generation.router)
 app.include_router(extension.router)
 app.include_router(components.router)
-app.include_router(design_agent.router)
 
 def start_server(host: str = "0.0.0.0", port: int = 8000):
     """Start the FastAPI server"""

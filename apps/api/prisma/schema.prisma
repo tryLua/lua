@@ -349,9 +349,7 @@ model Component {
   reactCode            String
   structureJson        Json
   propsDefinition      Json?
-  visualDescription    String?
-  structureDescription String? @db.Text
-  designTokens         Json?
+  description          String?
   tags                 String[]
   embedding            Unsupported("vector")?
   createdAt            DateTime               @default(now())
@@ -399,7 +397,6 @@ enum ComponentLayout {
   BENTO
   LIST
   MASONRY
-  OTHER
 }
 
 enum VisualDensity {

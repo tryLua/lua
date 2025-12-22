@@ -21,7 +21,7 @@ def load_prompt(filename: str) -> str:
 
 
 # Initialize LLM
-llm = ChatGoogleGenerativeAI(model="gemini-3-flash-preview", temperature=0)
+llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)
 
 # --- Data Models (Pydantic) ---
 
@@ -78,14 +78,8 @@ class ComponentMetadataSchema(BaseModel):
     category: Literal["HERO", "FEATURE", "CTA", "SOCIAL_PROOF", "NAV", "FOOTER", "PRICING", "FAQ"] = Field(
         description="Primary function category of the component"
     )
-    layout: Literal["CENTER", "SPLIT_LEFT", "SPLIT_RIGHT", "GRID_2", "GRID_3", "GRID_4", "BENTO", "LIST", "MASONRY", "OTHER"] = Field(
+    layout: Literal["CENTER", "SPLIT_LEFT", "SPLIT_RIGHT", "GRID_2", "GRID_3", "GRID_4", "BENTO", "LIST", "MASONRY"] = Field(
         description="Layout structure of the component"
-    )
-    style: Literal["MINIMAL", "CORPORATE", "NEOBRUTALISM", "GLASSMORPHIC", "WEB3_FUTURISTIC", "CLASSIC"] = Field(
-        description="Visual style of the component"
-    )
-    theme: Literal["LIGHT", "DARK", "BOTH"] = Field(
-        description="Color theme of the component"
     )
     variant_name: str = Field(
         description="Descriptive snake_case technical name"
@@ -97,11 +91,8 @@ class ComponentMetadataSchema(BaseModel):
     has_video: bool = Field(description="Contains video elements")
     has_form: bool = Field(description="Contains form/input elements")
     has_background_pattern: bool = Field(description="Has decorative background pattern")
-    visual_description: str = Field(
-        description="Strictly visual description focusing on colors, typography, shadows, borders for Style Embedding"
-    )
-    structure_description: str = Field(
-        description="Strictly structural description focusing on DOM hierarchy and spatial arrangement for Layout Search"
+    description: str = Field(
+        description="Detailed semantic + visual description for RAG search"
     )
     props_definition: list[Dict[str, str]] = Field(
         description="List of props (name, type, description)",
@@ -178,16 +169,13 @@ async def extract_component_metadata(screenshot_base64: str, generated_code: str
         return {
             "category": "FEATURE",
             "layout": "CENTER",
-            "style": "MINIMAL",
-            "theme": "DARK",
             "variant_name": "generated_component",
             "visual_density": "MEDIUM",
             "has_image": False,
             "has_video": False,
             "has_form": False,
             "has_background_pattern": False,
-            "visual_description": "Auto-generated from screenshot and code",
-            "structure_description": "Auto-generated from screenshot and code",
+            "description": "Auto-generated from screenshot and code",
             "props_definition": [],
             "tags": []
         }
@@ -235,17 +223,7 @@ async def process_component_capture(raw_html: Optional[str] = None, styles: Opti
     try:
         # Invoke LLM (expecting pure code string result)
         ai_message = await llm.ainvoke(messages)
-        
-        # Handle content - newer Gemini models may return list of parts
-        content = ai_message.content
-        if isinstance(content, list):
-            # Extract text from parts
-            generated_code = "".join(
-                part.get("text", "") if isinstance(part, dict) else str(part)
-                for part in content
-            ).strip()
-        else:
-            generated_code = content.strip()
+        generated_code = ai_message.content.strip()
         
         # Step 2: Extract structured metadata from screenshot + code
         if screenshot_base64:
@@ -255,16 +233,13 @@ async def process_component_capture(raw_html: Optional[str] = None, styles: Opti
             metadata = {
                 "category": "FEATURE",
                 "layout": "CENTER",
-                "style": "MINIMAL",
-                "theme": "DARK",
                 "variant_name": "generated_component",
                 "visual_density": "MEDIUM",
                 "has_image": False,
                 "has_video": False,
                 "has_form": False,
                 "has_background_pattern": False,
-                "visual_description": "Auto-generated from specification",
-                "structure_description": "Auto-generated from specification",
+                "description": "Auto-generated from specification",
                 "props_definition": [],
                 "tags": []
             }
