@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web (format + typecheck)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Prettier check
+        working-directory: apps/web
+        run: npm run -s format:check
+
+      - name: Typecheck
+        working-directory: apps/web
+        run: npm run -s typecheck
+
+  api-python:
+    name: API (python compile + ruff)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: apps/api/requirements.txt
+
+      - name: Install dependencies
+        working-directory: apps/api
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff
+
+      - name: Python syntax check
+        run: python -m compileall -q apps/api/src
+
+      # Keep this rule set intentionally minimal: catches real breakages (syntax/undefined names)
+      - name: Ruff (minimal)
+        working-directory: apps/api
+        run: ruff check src --select E9,F63,F7,F82
+
+  api-prisma:
+    name: API (prisma validate)
+    runs-on: ubuntu-latest
+
+    env:
+      # Prisma schema requires these env vars to exist even for `prisma validate`.
+      # These are dummy values; validation does not connect to the database.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/postgres?sslmode=disable
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/api
+        run: npm ci
+
+      - name: Prisma validate
+        working-directory: apps/api
+        run: npx prisma validate --schema prisma/schema.prisma

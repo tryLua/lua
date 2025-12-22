@@ -32,23 +32,10 @@ class PostgresPubSub:
         if cls._pool is None:
             async with cls._pool_lock:
                 if cls._pool is None:
-                    # Parse DATABASE_URL for asyncpg
-                    # Remove Prisma-specific parameters (schema, connection_limit, etc.)
-                    db_url = Config.DATABASE_URL
-                    
-                    # Strip only Prisma-specific query parameters that asyncpg doesn't recognize
-                    from urllib.parse import urlencode, parse_qsl
-                    if '?' in db_url:
-                        base_url, query_string = db_url.split('?', 1)
-                        parsed_query = parse_qsl(query_string)
-                        
-                        # Remove Prisma-specific params, keep valid asyncpg params
-                        supported_params = [item for item in parsed_query if item[0] not in ['schema', 'connection_limit', 'pool_timeout', 'statement_cache_size']]
-                        
-                        if supported_params:
-                            db_url = f"{base_url}?{urlencode(supported_params)}"
-                        else:
-                            db_url = base_url
+                    # Industry standard:
+                    # - Keep Prisma datasource url (DATABASE_URL) possibly containing schema/search_path params
+                    # - Use a clean direct connection string (DIRECT_URL) for non-Prisma drivers
+                    db_url = Config.DIRECT_URL or Config.DATABASE_URL
                     
                     # asyncpg needs slightly different format for Cloud SQL socket
                     # Standard format: postgresql://user:pass@host:port/db

@@ -91,20 +91,13 @@ async def get_messages(
 @router.get("/{project_id}/active-job")
 async def get_project_active_job(
     project_id: str,
-    current_user: dict = Depends(get_current_user)
+    project: dict = Depends(verify_project_ownership)
 ):
     """
     Get active job for a project (if any).
     
     Used by frontend to resume showing progress after page refresh.
     """
-    # Verify ownership
-    project = await db.project.find_unique(where={"id": project_id})
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    if project.userId != current_user["user_id"]:
-        raise HTTPException(status_code=403, detail="Not your project")
-    
     job = await job_service.get_project_active_job(project_id)
     
     if not job:
@@ -134,6 +127,7 @@ async def update_project_visibility(
         # Invalidate cache
         from src.database.redis import redis_client
         await redis_client.delete(f"user:{current_user['user_id']}:projects")
+        await redis_client.delete(f"proj:{project_id}:project")
         
         return {"visibility": visibility, "is_public": request.is_public}
     except Exception as e:

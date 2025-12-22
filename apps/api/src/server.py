@@ -2,10 +2,12 @@
 FastAPI server for Lua AI Builder
 Provides RESTful API endpoints for the AI agent
 """
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 import os
 import logging
+import time
+import secrets
 from src.database.client import connect_db, disconnect_db
 from src.middleware import SecurityHeadersMiddleware
 from src.routers import health, projects, users, payments, generation, extension, components
@@ -27,6 +29,35 @@ logging.getLogger("watchfiles").setLevel(logging.WARNING)
 logger = logging.getLogger("api")
 
 app = FastAPI(title="Lua AI Builder API", version="1.0.0")
+
+
+@app.middleware("http")
+async def request_timing_middleware(request: Request, call_next):
+    request_id = secrets.token_hex(4)
+    request.state.request_id = request_id
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = (time.perf_counter() - start) * 1000.0
+
+    # Keep this low-noise: only log slower requests.
+    if duration_ms >= 250:
+        logger.info(
+            "⏱️  [%s] %s %s -> %s in %.1fms",
+            request_id,
+            request.method,
+            request.url.path,
+            getattr(response, "status_code", "?"),
+            duration_ms,
+        )
+
+    # Also expose a header so the browser/network tab can show exact server time.
+    try:
+        response.headers["X-Process-Time-ms"] = f"{duration_ms:.1f}"
+        response.headers["X-Request-Id"] = request_id
+    except Exception:
+        pass
+
+    return response
 
 # CORS middleware - use environment variable for allowed origins
 ALLOWED_ORIGINS = os.environ.get(

@@ -12,6 +12,7 @@ This allows users to refresh/leave while jobs continue in background.
 
 import asyncio
 import json
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Optional, AsyncGenerator, Dict, Any, List
@@ -23,6 +24,9 @@ from src.services.points import PointsService, InsufficientCreditsError
 from src.functions.generate_v2 import generate_code
 from src.config.models import get_model_for_user
 from src.config.pricing import calculate_credits
+
+
+logger = logging.getLogger(__name__)
 
 
 class JobService:
@@ -230,6 +234,9 @@ class JobService:
         tracked_conversation_id = None
         tracked_message_id = None
 
+        # Event sequence counter (used for stable unique Activity keys)
+        event_seq = 0
+
         # Persist partial assistant content during execution so cancel/refresh never loses chat text.
         partial_assistant_text: str = ""
         last_persist_at = 0.0
@@ -320,6 +327,98 @@ class JobService:
 
             print(f"⚠️ File sync error (non-fatal): {last_err}")
             await self._publish_event(job_id, "files_sync_error", {"error": str(last_err)}, persist=True)
+
+        async def _upsert_activity(activity_type: str, key: str, content: Dict[str, Any]) -> None:
+            """Persist a message activity in DB (idempotent via unique key)."""
+            if not tracked_message_id:
+                return
+            try:
+                await self.db.activity.upsert(
+                    where={
+                        "messageId_type_key": {
+                            "messageId": tracked_message_id,
+                            "type": activity_type,
+                            "key": key,
+                        }
+                    },
+                    data={
+                        "create": {
+                            "messageId": tracked_message_id,
+                            "type": activity_type,
+                            "key": key,
+                            "content": Json(content),
+                        },
+                        "update": {
+                            "content": Json(content),
+                        },
+                    },
+                )
+            except Exception as e:
+                # Non-fatal: generation must continue even if activity persistence fails.
+                logger.warning(
+                    "[Job %s] Failed to upsert activity (type=%s key=%s): %s",
+                    job_id,
+                    activity_type,
+                    key,
+                    e,
+                )
+                return
+
+        async def _persist_activity_from_event(event_type: str, payload: Dict[str, Any]) -> None:
+            """Map streaming events into DB Activity rows for fast reload."""
+            nonlocal event_seq
+            if not tracked_message_id:
+                return
+
+            # Keep keys stable and deterministic where possible.
+            if event_type == "thinking":
+                event_seq += 1
+                await _upsert_activity(
+                    "thinking",
+                    f"thinking:{job_id}:{event_seq}",
+                    {
+                        "content": str((payload or {}).get("content") or ""),
+                        "timestamp": (payload or {}).get("timestamp"),
+                        "signature": (payload or {}).get("signature"),
+                    },
+                )
+            elif event_type == "todo":
+                await _upsert_activity(
+                    "todo",
+                    "latest",
+                    {
+                        "todos": (payload or {}).get("todos") or [],
+                    },
+                )
+            elif event_type == "file_create":
+                path = (payload or {}).get("path")
+                if not path:
+                    return
+                await _upsert_activity(
+                    "tool_call",
+                    f"file_create:{path}",
+                    {
+                        "tool": "createOrUpdateFiles",
+                        "files": [
+                            {
+                                "path": path,
+                                "action": str((payload or {}).get("action") or "created"),
+                            }
+                        ],
+                    },
+                )
+            elif event_type == "file_read":
+                path = (payload or {}).get("path")
+                if not path:
+                    return
+                await _upsert_activity(
+                    "tool_call",
+                    f"file_read:{path}",
+                    {
+                        "tool": "readFiles",
+                        "files": [path],
+                    },
+                )
         
         CANCEL_REQUEST_FLAG = "__CANCEL_REQUESTED__"
 
@@ -377,6 +476,18 @@ class JobService:
                 if event.get("type") == "todo":
                     await self._update_progress(job_id, event.get("data", {}))
 
+                # Persist activities for fast message reload (no checkpoints on read path)
+                try:
+                    await _persist_activity_from_event(event.get("type"), event.get("data") or {})
+                except Exception as e:
+                    # Non-fatal: generation must continue even if activity persistence fails.
+                    logger.warning(
+                        "[Job %s] Failed to persist activity from event (type=%s): %s",
+                        job_id,
+                        event.get("type"),
+                        e,
+                    )
+
                 # Persist partial assistant message content continuously
                 try:
                     if event.get("type") == "interaction_log":
@@ -416,6 +527,14 @@ class JobService:
             
             # Ensure latest assistant content is flushed before finalization
             await _persist_partial_message(force=True)
+
+            # Invalidate project message caches once at finalization (activities/content may have changed).
+            if tracked_project_id:
+                try:
+                    from src.database.redis import redis_client
+                    await redis_client.delete_pattern(f"proj:{tracked_project_id}:msgs:*")
+                except Exception:
+                    pass
 
             # Persist files on successful completion as well.
             # This makes project artifacts durable even if the client disconnects after completion.

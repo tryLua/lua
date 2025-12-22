@@ -24,6 +24,7 @@ from src.config.pricing import (
 )
 from src.config.models import get_model_for_user
 from src.database.redis import redis_client
+from src.config.settings import Config
 
 
 class InsufficientCreditsError(Exception):
@@ -145,6 +146,7 @@ class PointsService:
         
         # Invalidate cache
         await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
         
         return {
             "transaction_id": transaction.id,
@@ -225,6 +227,7 @@ class PointsService:
         
         # Invalidate cache
         await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
         
         return actual_credits
     
@@ -298,6 +301,7 @@ class PointsService:
         
         # Invalidate cache
         await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
         
         return reserved
     
@@ -410,8 +414,8 @@ class PointsService:
             "next_reset": user.freePointsResetAt if user.plan == "FREE" else None,
         }
         
-        # 2. Set Cache (10 minutes TTL)
-        await redis_client.set(cache_key, info, ex=600)
+        # 2. Set Cache (default TTL class; configurable)
+        await redis_client.set(cache_key, info, ex=Config.REDIS_DEFAULT_TTL_SECONDS)
         
         return info
     
@@ -456,9 +460,11 @@ class PointsService:
         
         # Invalidate cache
         await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
         # Also invalidate auth cache in case plan changed (though add_credits doesn't change plan directly, 
         # it's often called alongside plan changes)
         await redis_client.delete(f"user:{user_id}:auth")
+        await redis_client.delete(f"user:{user_id}:subscription")
         
         return new_balance
     

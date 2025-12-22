@@ -16,7 +16,7 @@ export function ThinkingBlock({ blocks }: ThinkingBlockProps) {
       {/* Header - Clickable to expand/collapse */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
-        className="w-full flex items-center justify-between p-2 hover:bg-neutral-900/50 transition-colors"
+        className="flex w-full items-center justify-between p-2 transition-colors hover:bg-neutral-900/50"
         type="button"
       >
         <div className="flex items-center gap-1.5 text-[9px] font-bold tracking-wider text-neutral-600 uppercase">
@@ -32,7 +32,7 @@ export function ThinkingBlock({ blocks }: ThinkingBlockProps) {
 
       {/* Content - Collapsible with fixed height scrolling */}
       {isExpanded && (
-        <div className="border-t border-neutral-800 p-2 max-h-[200px] overflow-y-auto">
+        <div className="max-h-[200px] overflow-y-auto border-t border-neutral-800 p-2">
           <div className="space-y-2">
             {blocks.map((block, index) => (
               <div
@@ -41,12 +41,12 @@ export function ThinkingBlock({ blocks }: ThinkingBlockProps) {
               >
                 {/* Timestamp */}
                 {block.timestamp && (
-                  <div className="text-[8px] text-neutral-700 mb-1">
+                  <div className="mb-1 text-[8px] text-neutral-700">
                     {new Date(block.timestamp).toLocaleTimeString()}
                   </div>
                 )}
                 {/* Thinking content */}
-                <div className="font-mono text-[10px] leading-relaxed text-neutral-500 whitespace-pre-wrap">
+                <div className="font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-neutral-500">
                   {block.content}
                 </div>
               </div>

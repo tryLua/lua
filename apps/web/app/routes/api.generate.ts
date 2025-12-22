@@ -70,13 +70,16 @@ export async function action({ request }: ActionFunctionArgs) {
     const job = (await jobRes.json()) as { job_id: string };
 
     // 3) Stream job events directly (no local parsing)
-    const streamRes = await fetch(`${engineUrl}/api/jobs/${job.job_id}/stream`, {
-      method: "GET",
-      headers: {
-        ...(cookie ? { cookie } : {}),
-        ...(authorization ? { authorization } : {}),
+    const streamRes = await fetch(
+      `${engineUrl}/api/jobs/${job.job_id}/stream`,
+      {
+        method: "GET",
+        headers: {
+          ...(cookie ? { cookie } : {}),
+          ...(authorization ? { authorization } : {}),
+        },
       },
-    });
+    );
 
     if (!streamRes.body) {
       throw new Error("No response body from engine stream");

@@ -140,8 +140,8 @@ export function EditorNavbar({
       console.error("Failed to delete project:", error);
       toast({
         title: "Error",
-        description: "Failed to delete project. Please try again.",
-        variant: "destructive",
+        message: "Failed to delete project. Please try again.",
+        variant: "error",
       });
       setIsDeleting(false);
     }

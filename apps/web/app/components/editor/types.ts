@@ -1,9 +1,9 @@
 export type ViewMode = "code" | "preview";
 
-export type ActivityType = 
-  | "todo" 
-  | "tool_call" 
-  | "task_summary" 
+export type ActivityType =
+  | "todo"
+  | "tool_call"
+  | "task_summary"
   | "thinking"
   | "file_create"
   | "file_read"

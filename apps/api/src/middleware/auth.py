@@ -8,9 +8,11 @@ from typing import Optional
 from urllib.parse import unquote
 from fastapi import Request, HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import time
 
 from src.database.client import db
 from src.database.redis import redis_client
+from src.config.settings import Config
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +20,7 @@ logger = logging.getLogger(__name__)
 security = HTTPBearer(auto_error=False)
 
 
-async def verify_session(session_token: str) -> Optional[dict]:
+async def verify_session(session_token: str, request_id: Optional[str] = None) -> Optional[dict]:
     """
     Verify a session token against the database.
     Returns user data if valid, None otherwise.
@@ -27,6 +29,7 @@ async def verify_session(session_token: str) -> Optional[dict]:
     We need to match just the token part.
     """
     try:
+        start_total = time.perf_counter()
         # Better Auth token format: token.signature - we need the full thing
         # But the token stored in DB is just the token part
         token_part = session_token.split(".")[0] if "." in session_token else session_token
@@ -36,14 +39,18 @@ async def verify_session(session_token: str) -> Optional[dict]:
         # - Session->UserID (Immutable, long TTL)
         # - UserID->UserData (Mutable, short TTL, invalidatable)
         session_cache_key = f"session:{token_part}"
+        t0 = time.perf_counter()
         user_id = await redis_client.get(session_cache_key)
-        
+        redis_session_get_ms = (time.perf_counter() - t0) * 1000.0
+
         if not user_id:
             logger.debug(f"Looking up session token: {token_part[:10]}...")
+            t1 = time.perf_counter()
             session = await db.session.find_first(
                 where={"token": token_part},
                 include={"user": False} # Optimization: Don't fetch user yet
             )
+            db_session_ms = (time.perf_counter() - t1) * 1000.0
             
             if not session:
                 logger.debug(f"No session found for token")
@@ -56,18 +63,37 @@ async def verify_session(session_token: str) -> Optional[dict]:
                 return None
             
             user_id = session.userId
-            # Cache Token -> UserID (1 hour TTL)
-            await redis_client.set(session_cache_key, user_id, ex=3600)
+            # Cache Token -> UserID (long TTL; configurable)
+            t2 = time.perf_counter()
+            await redis_client.set(session_cache_key, user_id, ex=Config.REDIS_SESSION_TTL_SECONDS)
+            redis_session_set_ms = (time.perf_counter() - t2) * 1000.0
+        else:
+            db_session_ms = 0.0
+            redis_session_set_ms = 0.0
 
         # 2. Check User Data Cache (UserID -> Plan/Details)
         user_cache_key = f"user:{user_id}:auth"
+        t3 = time.perf_counter()
         cached_user_data = await redis_client.get(user_cache_key)
-        
+        redis_user_get_ms = (time.perf_counter() - t3) * 1000.0
+
         if cached_user_data:
+            total_ms = (time.perf_counter() - start_total) * 1000.0
+            if total_ms >= 250:
+                rid = request_id or "-"
+                logger.info(
+                    "⏱️  [%s] auth.verify_session(cache_hit): redis_session_get=%.1fms redis_user_get=%.1fms total=%.1fms",
+                    rid,
+                    redis_session_get_ms,
+                    redis_user_get_ms,
+                    total_ms,
+                )
             return cached_user_data
 
         # DB Lookup for User Details
+        t4 = time.perf_counter()
         user = await db.user.find_unique(where={"id": user_id})
+        db_user_ms = (time.perf_counter() - t4) * 1000.0
         if not user:
             return None
             
@@ -78,8 +104,25 @@ async def verify_session(session_token: str) -> Optional[dict]:
             "plan": user.plan
         }
         
-        # Cache User Data (5 minutes TTL)
-        await redis_client.set(user_cache_key, user_data, ex=300)
+        # Cache User Data (shorter TTL; configurable)
+        t5 = time.perf_counter()
+        await redis_client.set(user_cache_key, user_data, ex=Config.REDIS_USER_AUTH_TTL_SECONDS)
+        redis_user_set_ms = (time.perf_counter() - t5) * 1000.0
+
+        total_ms = (time.perf_counter() - start_total) * 1000.0
+        if total_ms >= 250:
+            rid = request_id or "-"
+            logger.info(
+                "⏱️  [%s] auth.verify_session(cache_miss): redis_session_get=%.1fms db_session=%.1fms redis_session_set=%.1fms redis_user_get=%.1fms db_user=%.1fms redis_user_set=%.1fms total=%.1fms",
+                rid,
+                redis_session_get_ms,
+                db_session_ms,
+                redis_session_set_ms,
+                redis_user_get_ms,
+                db_user_ms,
+                redis_user_set_ms,
+                total_ms,
+            )
         
         return user_data
     except Exception as e:
@@ -121,7 +164,13 @@ async def get_current_user(
             detail="Not authenticated"
         )
     
-    user_data = await verify_session(token)
+    request_id = getattr(getattr(request, "state", None), "request_id", None)
+    start = time.perf_counter()
+    user_data = await verify_session(token, request_id=request_id)
+    total_ms = (time.perf_counter() - start) * 1000.0
+    if total_ms >= 250:
+        rid = request_id or "-"
+        logger.info("⏱️  [%s] auth.get_current_user: total=%.1fms", rid, total_ms)
     
     if not user_data:
         raise HTTPException(
@@ -177,6 +226,7 @@ def require_ownership(user_id_param: str = "user_id"):
 
 
 async def verify_project_ownership(
+    request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user)
 ) -> dict:
@@ -187,20 +237,58 @@ async def verify_project_ownership(
     Note: This is for WRITE operations (edit, generate).
     For READ-ONLY operations on public projects, use verify_project_access instead.
     """
-    project = await db.project.find_unique(
-        where={"id": project_id}
-    )
-    
+    request_id = getattr(getattr(request, "state", None), "request_id", None)
+
+    # Redis cache: avoid repeated DB lookups across parallel refresh calls.
+    # Cache stores the project dict including userId; we enforce ownership on read.
+    cache_key = f"proj:{project_id}:project"
+    try:
+        t0 = time.perf_counter()
+        cached_project = await redis_client.get(cache_key)
+        cache_get_ms = (time.perf_counter() - t0) * 1000.0
+    except Exception as e:
+        logger.warning("Failed to get project from cache for project %s: %s", project_id, e)
+        cached_project = None
+        cache_get_ms = 0.0
+
+    if cached_project is not None:
+        owner_id = cached_project.get("userId") if isinstance(cached_project, dict) else None
+        if owner_id != current_user.get("user_id"):
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to access this project",
+            )
+        # Only log slow cache hits
+        if cache_get_ms >= 250:
+            rid = request_id or "-"
+            logger.info("⏱️  [%s] auth.verify_project_ownership(cache_hit): redis_get=%.1fms", rid, cache_get_ms)
+        return cached_project
+
+    start = time.perf_counter()
+    project = await db.project.find_unique(where={"id": project_id})
+    db_ms = (time.perf_counter() - start) * 1000.0
+    if db_ms >= 250:
+        rid = request_id or "-"
+        logger.info("⏱️  [%s] auth.verify_project_ownership: db=%.1fms", rid, db_ms)
+
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
     if project.userId != current_user["user_id"]:
         raise HTTPException(
             status_code=403,
-            detail="You don't have permission to access this project"
+            detail="You don't have permission to access this project",
         )
-    
-    return project.model_dump()
+
+    project_dict = project.model_dump()
+    try:
+        # Short TTL (configurable) + invalidated explicitly on project updates.
+        await redis_client.set(cache_key, project_dict, ex=Config.REDIS_SHORT_TTL_SECONDS)
+    except Exception as e:
+        logger.warning("Failed to set project cache for project %s: %s", project_id, e)
+
+    return project_dict
+
 
 
 async def verify_project_access(

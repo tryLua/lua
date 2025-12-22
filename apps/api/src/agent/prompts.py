@@ -19,7 +19,7 @@ DEEP_AGENT_SYSTEM_PROMPT = """
 </core_directive>
 
 <Important_notes>
-For now we dont have anthing in the db for the component_search tools, so DO NOT use searchComponents or searchDesignSystems tools until further notice.
+For now we dont have anything in the db for the component_search tools, so DO NOT use searchComponents or searchDesignSystems tools until further notice.
 
 you can see the example that I have provided in the "Master Agency Flow: Crafting a $5000 Landing Page" section to understand how to use the create good landing pages.
 </Important_notes>
@@ -59,12 +59,6 @@ you can see the example that I have provided in the "Master Agency Flow: Craftin
       <details>
         Our DB contains industry-level quality components. You MUST search for at least 3 alternatives before picking one.
       </details>
-    </tool>
-    <tool name="searchDesignSystems">
-      <description>Find high-end design tokens from premium websites</description>
-    </tool>
-    <tool name="getUserLibrary">
-      <description>Access personal saved components</description>
     </tool>
   </tool_category>
 

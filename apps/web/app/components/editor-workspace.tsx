@@ -115,10 +115,45 @@ export default function EditorWorkspace({
     }
   };
 
+  // Lazy start preview only when the user opens Preview mode.
+  useEffect(() => {
+    if (mode !== "preview") return;
+    if (!projectId) return;
+    if (sandboxUrl) return;
+    if (isPreviewLoading) return;
+    if (initialFiles.length === 0) return;
+
+    const pid = projectId;
+
+    let cancelled = false;
+
+    async function startPreview() {
+      try {
+        setIsPreviewLoading(true);
+        const data = await projectsApi.startPreview(pid);
+        if (!cancelled && data?.url) {
+          handleSandboxUrlChange(data.url);
+        }
+      } catch (error) {
+        console.error("[EditorWorkspace] Failed to start preview:", error);
+      } finally {
+        if (!cancelled) {
+          setIsPreviewLoading(false);
+        }
+      }
+    }
+
+    startPreview();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, projectId, sandboxUrl, initialFiles.length]);
+
   // Callback to reload files from database after checkpoint sync
   const handleFilesReloaded = async () => {
     if (!projectId) return;
-    
+
     try {
       const files = await projectsApi.getFiles(projectId);
       reloadFiles(files);
@@ -228,12 +263,13 @@ export default function EditorWorkspace({
                       fileTree={fileTree}
                     />
                   ))}
-                  {isLoading && messages[messages.length - 1]?.role === "user" && (
-                    <div className="flex items-center gap-2 text-xs font-light text-neutral-500 px-1">
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      <span className="animate-pulse">Thinking...</span>
-                    </div>
-                  )}
+                  {isLoading &&
+                    messages[messages.length - 1]?.role === "user" && (
+                      <div className="flex items-center gap-2 px-1 text-xs font-light text-neutral-500">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span className="animate-pulse">Thinking...</span>
+                      </div>
+                    )}
                 </>
               )}
             </div>

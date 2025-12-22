@@ -305,6 +305,16 @@ class DeepAgentWrapper:
                                                     "content": f.get('content', ''),
                                                     "action": "created"
                                                 })
+
+                                    # Extract and emit file reads from readFiles tool
+                                    if tc_name == 'readFiles' and tc_args.get('paths'):
+                                        paths = tc_args.get('paths')
+                                        if isinstance(paths, list):
+                                            for p in paths:
+                                                if p:
+                                                    yield ("file_read", {
+                                                        "path": str(p)
+                                                    })
                                     
                                     # Extract and emit todo events from write_todos tool
                                     if tc_name == 'write_todos' and tc_args.get('todos'):
