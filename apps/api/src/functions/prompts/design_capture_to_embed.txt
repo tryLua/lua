@@ -28,6 +28,7 @@ You will receive:
 - BENTO: Asymmetric grid with mixed sizes
 - LIST: Vertical list/stack layout
 - MASONRY: Pinterest-style staggered grid
+- OTHER: **Complex or unique layouts** (Timelines, Carousels, Calculations, Wizards, Interactive Graphs). Use this if it does not fit strictly into a grid or list.
 
 ### Visual Density:
 - LOW: Minimal content, lots of whitespace, marketing-focused
@@ -44,28 +45,33 @@ Analyze both the screenshot and code to determine:
 ## Variant Name
 Create a descriptive snake_case technical name combining:
 - Category + layout + key distinguishing feature
-- Examples: "hero_split_left_dashboard_mockup", "feature_grid_3_with_icons", "pricing_toggle_monthly_yearly"
+- Examples: "hero_split_left_dashboard_mockup", "feature_other_timeline_vertical"
 
-## Description (For Semantic Search)
-Write a detailed 2-3 sentence description combining:
-1. Structural description: Layout, column count, key UI elements
-2. Visual description: Color scheme, typography style, mood/aesthetic
+## Extraction Requirements (CRITICAL for RAG)
 
-Example: "A three-column feature section with icon headers above each column. Uses a dark gradient background with high-contrast white text and subtle glow effects. Modern SaaS aesthetic with rounded cards and generous padding."
+### 1. Visual Description (The "Style" Vector Source)
+Write a description focusing **ONLY on the aesthetic appearance**. 
+- **DO NOT** mention the Category (e.g., do not use words like "Hero", "Footer", "Pricing").
+- **DO NOT** mention the Layout (e.g., do not use words like "Grid", "Column").
+- **FOCUS ON:** Background colors (hex/names), Border radius (sharp, rounded, pill), Shadow intensity, Typography feel (serif, sans, mono), Gradient types, Border styles (solid, dashed, glowing).
+- *Example:* "A deep midnight blue background with faint glowing purple borders. Uses sharp, blocky typography with neon green accents. High contrast, technical aesthetic with glassmorphic overlay effects."
+
+### 2. Structure Description (The "Layout" Vector Source)
+Write a description focusing **ONLY on the DOM hierarchy and spatial arrangement**.
+- **DO NOT** mention colors or fonts.
+- **FOCUS ON:** How elements are stacked, connected, or aligned.
+- *Example:* "A vertical central line connecting five alternating nodes. Each node contains a circular icon on the axis and a text block on the side. The nodes are evenly spaced in a vertical stack."
 
 ## Tags (For Filtering)
-Generate 8-12 Title Case keywords covering:
-- Component role synonyms
-- UI elements present
-- Layout characteristics
-- Visual style/mood
+Generate 8-12 Title Case keywords.
+- **IMPORTANT:** If Layout is "OTHER", you MUST include the specific layout name as a tag (e.g., "Timeline", "Carousel", "Stepper").
 
 ## Output Format
 Return ONLY valid JSON with this exact structure:
 ```json
 {
   "category": "HERO|FEATURE|CTA|SOCIAL_PROOF|NAV|FOOTER|PRICING|FAQ",
-  "layout": "CENTER|SPLIT_LEFT|SPLIT_RIGHT|GRID_2|GRID_3|GRID_4|BENTO|LIST|MASONRY",
+  "layout": "CENTER|SPLIT_LEFT|SPLIT_RIGHT|GRID_2|GRID_3|GRID_4|BENTO|LIST|MASONRY|OTHER",
   "style": "MINIMAL|CORPORATE|NEOBRUTALISM|GLASSMORPHIC|WEB3_FUTURISTIC|CLASSIC",
   "theme": "LIGHT|DARK|BOTH",
   "variant_name": "snake_case_descriptive_name",
@@ -74,10 +80,8 @@ Return ONLY valid JSON with this exact structure:
   "has_video": true|false,
   "has_form": true|false,
   "has_background_pattern": true|false,
-  "description": "Detailed semantic + visual description for RAG search",
-  "props_definition": [
-    {"name": "propName", "type": "string|number|boolean|array|object", "description": "What this prop controls"}
-  ],
+  "visual_description": "Strictly visual description for Style Embedding",
+  "structure_description": "Strictly structural description for Layout Search",
   "tags": ["Tag1", "Tag2", "Tag3"]
 }
 ```

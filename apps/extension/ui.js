@@ -599,14 +599,17 @@ export const uiManager = {
             const componentName = document.getElementById('cc-component-name').value || 'GeneratedComponent';
 
             if (!this.capturedBlueprint) {
-                this.showStatus("No component captured to save.", true);
+                this.showStatus("Please capture a component first.", true);
                 return;
             }
 
             const saveBtn = document.getElementById('cc-save-btn');
             const originalText = saveBtn.textContent;
-            saveBtn.textContent = 'Saving...';
+            saveBtn.textContent = 'Sending...';
             saveBtn.disabled = true;
+
+            // Show immediate feedback
+            this.showStatus("Sending request...", false);
 
             // Generate code automatically
             const payload = {

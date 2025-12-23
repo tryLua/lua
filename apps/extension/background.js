@@ -56,6 +56,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         case "takeScreenshot":
             handleTakeScreenshot(request, sender, sendResponse);
             return true;
+        case "takeCDPScreenshot":
+            handleCDPScreenshot(request, sender, sendResponse);
+            return true;
         default:
             return false;
     }
@@ -300,6 +303,106 @@ function handleTakeScreenshot(request, sender, sendResponse) {
 
     // Asynchronous response
     return true;
+}
+
+/**
+ * Handle CDP-based screenshot using chrome.debugger API.
+ * This captures a specific region of the page using Chrome DevTools Protocol.
+ */
+async function handleCDPScreenshot(request, sender, sendResponse) {
+    const tabId = sender.tab?.id;
+    if (!tabId) {
+        sendResponse({ error: "No tab ID" });
+        return;
+    }
+
+    const { clip, devicePixelRatio = 1 } = request;
+    const debuggeeId = { tabId: tabId };
+
+    console.log("📸 CDP request received:", { tabId, clip, devicePixelRatio });
+
+    try {
+        // Attach debugger to the tab
+        await new Promise((resolve, reject) => {
+            chrome.debugger.attach(debuggeeId, "1.3", () => {
+                if (chrome.runtime.lastError) {
+                    reject(new Error(chrome.runtime.lastError.message));
+                } else {
+                    resolve();
+                }
+            });
+        });
+
+        console.log("📸 CDP: Debugger attached to tab", tabId);
+
+        // Take screenshot with clip region
+        // Note: clip coordinates are viewport-relative (from getBoundingClientRect)
+        const screenshotParams = {
+            format: "png",
+            quality: 100,
+            clip: {
+                x: Math.max(0, clip.x),  // Ensure non-negative
+                y: Math.max(0, clip.y),  // Ensure non-negative
+                width: clip.width,
+                height: clip.height,
+                scale: 1
+            },
+            // Enable captureBeyondViewport to ensure we capture the full element
+            // even if part of it extends beyond the current viewport
+            captureBeyondViewport: true,
+            // Optimize for quality
+            optimizeForSpeed: false
+        };
+        
+        console.log("📸 CDP: Taking screenshot with params:", JSON.stringify(screenshotParams, null, 2));
+
+        const result = await new Promise((resolve, reject) => {
+            chrome.debugger.sendCommand(
+                debuggeeId,
+                "Page.captureScreenshot",
+                screenshotParams,
+                (response) => {
+                    if (chrome.runtime.lastError) {
+                        reject(new Error(chrome.runtime.lastError.message));
+                    } else if (response && response.data) {
+                        resolve(response.data);
+                    } else {
+                        reject(new Error("No screenshot data in CDP response"));
+                    }
+                }
+            );
+        });
+
+        console.log("✅ CDP: Screenshot captured");
+
+        // Detach debugger
+        await new Promise((resolve) => {
+            chrome.debugger.detach(debuggeeId, () => {
+                if (chrome.runtime.lastError) {
+                    console.warn("CDP detach warning:", chrome.runtime.lastError.message);
+                }
+                resolve();
+            });
+        });
+
+        // Convert base64 to data URL
+        const dataUrl = `data:image/png;base64,${result}`;
+        sendResponse({ dataUrl: dataUrl });
+
+    } catch (error) {
+        console.error("❌ CDP screenshot error:", error);
+
+        // Try to detach debugger on error
+        try {
+            await new Promise((resolve) => {
+                chrome.debugger.detach(debuggeeId, () => resolve());
+            });
+        } catch (detachError) {
+            // Ignore detach errors
+        }
+
+        sendResponse({ error: error.message });
+    }
 }
 
 // Helper function to send message with retry logic
