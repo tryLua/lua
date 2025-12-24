@@ -67,6 +67,19 @@ const panelHTML = `
                 </div>
             </div>
             <div id="cc-status-message" class="cc-status"></div>
+            <div id="cc-queue-container" class="cc-queue-container hidden">
+                <div class="cc-queue-info">
+                    <div class="cc-queue-text">
+                        <span id="cc-queue-count">0</span> pending
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span id="cc-queue-processing" class="cc-processing-badge hidden">
+                            <span class="cc-dot"></span> Processing
+                        </span>
+                        <button id="cc-queue-close-btn" class="cc-queue-close">&times;</button>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 `;
@@ -383,7 +396,98 @@ const panelCSS = `
     .cc-status:not(:empty) {
         background: rgba(255, 255, 255, 0.05);
     }
+
+    /* Queue Status */
+    .cc-queue-container {
+        margin-top: 16px;
+        padding: 8px 12px;
+        background: rgba(255, 255, 255, 0.05); /* Match user-info */
+        border-radius: 12px; /* Match user-info */
+        font-size: 13px;
+    }
+
+    .cc-queue-info {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        color: rgba(255, 255, 255, 0.9);
+        gap: 10px;
+    }
     
+    .cc-queue-text {
+        color: rgba(255, 255, 255, 0.6);
+    }
+    
+    #cc-queue-count {
+        color: #ffffff;
+        font-weight: 600;
+    }
+
+    .cc-processing-badge {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 500;
+        background: rgba(33, 150, 243, 0.2);
+        padding: 4px 8px;
+        border-radius: 99px;
+        border: 1px solid rgba(33, 150, 243, 0.4);
+    }
+    
+    .cc-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: #2196f3;
+        box-shadow: 0 0 8px rgba(33, 150, 243, 0.8);
+        animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+        0% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.5; transform: scale(0.9); }
+        100% { opacity: 1; transform: scale(1); }
+    }
+    
+    #cc-status-message .cc-status-content {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    
+    #cc-status-message .cc-status-close {
+        background: none;
+        border: none;
+        color: inherit;
+        cursor: pointer;
+        padding: 0 4px;
+        font-size: 16px;
+        opacity: 0.7;
+        line-height: 1;
+    }
+    
+    #cc-status-message .cc-status-close:hover {
+        opacity: 1;
+    }
+
+    .cc-queue-close {
+        background: none;
+        border: none;
+        color: rgba(255, 255, 255, 0.6);
+        cursor: pointer;
+        padding: 0 4px;
+        font-size: 16px;
+        line-height: 1;
+        transition: color 0.2s;
+    }
+
+    .cc-queue-close:hover {
+        color: #ffffff;
+    }
+
     #component-capture-panel .hidden {
         display: none;
     }
@@ -450,6 +554,28 @@ export const uiManager = {
         // document.getElementById('cc-create-folder-btn').addEventListener('click', () => this.createFolder());
         document.getElementById('cc-save-btn').addEventListener('click', () => this.save());
         document.getElementById('cc-reset-btn').addEventListener('click', () => this.reset());
+
+        // Listen for Queue Updates
+        if (!this._hasMessageListener) {
+            chrome.runtime.onMessage.addListener((message) => {
+                if (message.action === "QUEUE_UPDATE") {
+                    this.updateQueueStatus(message);
+                } else if (message.action === "TASK_COMPLETE") {
+                    this.showStatus(`✅ Saved: ${message.data.type || 'Component'}`, false);
+                } else if (message.action === "TASK_ERROR") {
+                    this.showStatus(`❌ Error: ${message.error}`, true);
+                }
+            });
+            this._hasMessageListener = true;
+        }
+
+        // Queue close button
+        const queueCloseBtn = document.getElementById('cc-queue-close-btn');
+        if (queueCloseBtn) {
+            queueCloseBtn.addEventListener('click', () => {
+                document.getElementById('cc-queue-container').classList.add('hidden');
+            });
+        }
     },
 
     checkAuth() {
@@ -604,12 +730,9 @@ export const uiManager = {
             }
 
             const saveBtn = document.getElementById('cc-save-btn');
-            const originalText = saveBtn.textContent;
-            saveBtn.textContent = 'Sending...';
-            saveBtn.disabled = true;
-
-            // Show immediate feedback
-            this.showStatus("Sending request...", false);
+            // const originalText = saveBtn.textContent;
+            // saveBtn.textContent = 'Queuing...';
+            // saveBtn.disabled = true;
 
             // Generate code automatically
             const payload = {
@@ -624,9 +747,8 @@ export const uiManager = {
                 action: "saveComponent",
                 payload: payload
             }, (response) => {
-                // Reset button
-                saveBtn.textContent = originalText;
-                saveBtn.disabled = false;
+                // saveBtn.textContent = originalText;
+                // saveBtn.disabled = false;
 
                 if (chrome.runtime.lastError) {
                     console.error("Save error:", chrome.runtime.lastError.message);
@@ -635,9 +757,17 @@ export const uiManager = {
                 }
 
                 console.log("Save response:", response);
+
                 if (response && response.success) {
-                    this.showStatus("Component saved!", false);
-                    setTimeout(() => this.reset(), 2000);
+                    if (response.status === 'queued') {
+                        this.showStatus("Component queued for processing!", false);
+                        // Don't reset immediately for queued items so user sees the message
+                        setTimeout(() => this.reset(), 2000);
+                    } else {
+                        // Fallback for immediate save (legacy or if queue logic changes)
+                        this.showStatus("Component saved!", false);
+                        setTimeout(() => this.reset(), 2000);
+                    }
                 } else {
                     this.showStatus(response.error || "Failed to save component.", true);
                 }
@@ -646,6 +776,39 @@ export const uiManager = {
         } catch (e) {
             console.error("Save exception:", e);
             this.showStatus("Error saving. Please reload page.", true);
+        }
+    },
+
+    updateQueueStatus(status) {
+        const container = document.getElementById('cc-queue-container');
+        const countEl = document.getElementById('cc-queue-count');
+        const processingBadge = document.getElementById('cc-queue-processing');
+
+        if (!container) return;
+
+        // Always update the count and badge state, regardless of whether we are hiding or showing
+        countEl.textContent = status.count;
+
+        if (status.isProcessing) {
+            processingBadge.classList.remove('hidden');
+        } else {
+            processingBadge.classList.add('hidden');
+        }
+
+        // Show container if there is activity, or if we want it to persist
+        // Since we want it persistent, we just remove hidden if it was ever active?
+        // Actually, logic is: if activity, show.
+        // If no activity, we keep it shown (per user request) but state is updated above.
+
+        if (status.count > 0 || status.isProcessing) {
+            container.classList.remove('hidden');
+        } else {
+            // Queue is empty and idle.
+            // We keep it visible so user sees it is done, until they close it.
+            // Optional: Change text to "All caught up" or similar?
+            if (countEl.textContent === '0') {
+                // It is 0 pending
+            }
         }
     },
 
@@ -667,14 +830,39 @@ export const uiManager = {
 
     showStatus(message, isError) {
         const statusEl = document.getElementById('cc-status-message');
-        statusEl.textContent = message;
-        statusEl.style.color = isError ? '#ff4444' : '#00C851';
-
-        if (message) {
-            setTimeout(() => {
-                statusEl.textContent = '';
-            }, 3000);
+        if (!message) {
+            statusEl.innerHTML = ''; // Safe to clear
+            return;
         }
+
+        const color = isError ? '#ff4444' : '#00C851';
+        statusEl.style.color = color;
+
+        // Clear previous content safely
+        statusEl.innerHTML = '';
+
+        // Create container
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'cc-status-content';
+
+        // Create message span
+        const messageSpan = document.createElement('span');
+        messageSpan.textContent = message; // Safe text insertion
+
+        // Create close button
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'cc-status-close';
+        closeBtn.innerHTML = '&times;'; // Safe entity
+
+        // Assemble
+        contentDiv.appendChild(messageSpan);
+        contentDiv.appendChild(closeBtn);
+        statusEl.appendChild(contentDiv);
+
+        // Add close listener
+        closeBtn.addEventListener('click', () => {
+            statusEl.innerHTML = '';
+        });
     },
 
     handleGlobalScan() {

@@ -1,5 +1,186 @@
 importScripts('config.js');
 
+// Queue Management
+// Queue Management
+class RequestQueue {
+    constructor() {
+        this.queue = [];
+        this.isProcessing = false;
+        this.loadQueue(); // Restore from storage on init
+    }
+
+    async loadQueue() {
+        const result = await chrome.storage.local.get(['requestQueue']);
+        this.queue = result.requestQueue || [];
+        this.isProcessing = false; // Always reset processing state on load
+
+        // If there are tasks, try to process them.
+        if (this.queue.length > 0) {
+            console.log(`[Queue] Restored ${this.queue.length} tasks from storage. Retrying first task if needed.`);
+            this.processNext();
+        }
+    }
+
+    async saveQueue() {
+        await chrome.storage.local.set({
+            requestQueue: this.queue,
+            isProcessing: this.isProcessing
+        });
+        this.broadcastStatus();
+    }
+
+    enqueue(taskData) {
+        // limit queue size
+        if (this.queue.length > 10) {
+            throw new Error("Queue is full");
+        }
+
+        const id = crypto.randomUUID();
+        const queueItem = {
+            id,
+            data: taskData, // Use 'data' to store the payload needed for reconstruction
+            status: 'pending',
+            timestamp: Date.now()
+        };
+
+        this.queue.push(queueItem);
+        this.saveQueue();
+
+        console.log(`[Queue] Added task ${id}. Queue length: ${this.queue.length}`);
+        this.processNext();
+        return id;
+    }
+
+    async processNext() {
+        if (this.isProcessing || this.queue.length === 0) {
+            return;
+        }
+
+        this.isProcessing = true;
+        await this.saveQueue(); // persist processing state
+
+        const currentTask = this.queue[0];
+        console.log(`[Queue] Processing task ${currentTask.id}...`);
+
+        try {
+            // Reconstruct the action here since functions can't be stored in storage
+            await this.performTask(currentTask);
+
+            console.log(`[Queue] Task ${currentTask.id} completed successfully.`);
+
+            // Notify UI of success
+            this.broadcastMessage({
+                action: "TASK_COMPLETE",
+                taskId: currentTask.id,
+                data: currentTask.data
+            });
+
+        } catch (error) {
+            console.error(`[Queue] Task ${currentTask.id} failed:`, error);
+
+            // Notify UI of failure
+            this.broadcastMessage({
+                action: "TASK_ERROR",
+                taskId: currentTask.id,
+                error: error.message
+            });
+        } finally {
+            // Remove processed task
+            this.queue.shift();
+            this.isProcessing = false;
+            await this.saveQueue();
+
+            // Process next
+            if (this.queue.length > 0) {
+                this.processNext();
+            }
+        }
+    }
+
+    // The actual API call logic, separated from the queue object structure
+    async performTask(taskItem) {
+        const payload = taskItem.data;
+
+        // Get fresh auth token
+        const auth = await chrome.storage.local.get(["user", "sessionToken"]);
+        if (!auth.user || !auth.sessionToken) {
+            throw new Error("User not authenticated");
+        }
+
+        const restructuredComponent = {
+            screenshot: payload.data.screenshot,
+            formattedSpec: payload.data.formattedSpec
+        };
+
+        const apiPayload = {
+            type: "COMPONENT_CAPTURE",
+            data: {
+                component: restructuredComponent,
+                meta: {
+                    folder: payload.folder,
+                    name: payload.name,
+                    timestamp: payload.timestamp
+                }
+            },
+            user_id: auth.user.id || "unknown",
+            url: "extension-capture"
+        };
+
+        try {
+            const response = await fetch(`${config.API_URL}/api/extension/capture`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${auth.sessionToken}`
+                },
+                body: JSON.stringify(apiPayload)
+            });
+
+            if (!response.ok) {
+                const text = await response.text();
+                let errorMessage = text || response.statusText;
+
+                try {
+                    const jsonError = JSON.parse(text);
+                    if (jsonError.detail) {
+                        errorMessage = jsonError.detail;
+                        // Handle formatting for known specific errors
+                        if (typeof errorMessage === 'string' && errorMessage.includes('429')) {
+                            errorMessage = "Server is busy. Please try again later.";
+                        }
+                    }
+                } catch (e) {
+                    // Not JSON, stick with text
+                }
+
+                throw new Error(errorMessage);
+            }
+
+            return await response.json();
+        } catch (err) {
+            throw err;
+        }
+    }
+
+    broadcastStatus() {
+        this.broadcastMessage({
+            action: "QUEUE_UPDATE",
+            count: this.queue.length,
+            isProcessing: this.isProcessing
+        });
+    }
+
+    broadcastMessage(message) {
+        chrome.tabs.query({}, (tabs) => {
+            for (const tab of tabs) {
+                chrome.tabs.sendMessage(tab.id, message).catch(() => { });
+            }
+        });
+    }
+}
+
+const requestQueue = new RequestQueue();
+
 chrome.action.onClicked.addListener(async (tab) => {
     if (!tab.id) return;
 
@@ -145,11 +326,8 @@ function handleSaveComponent(request, sender, sendResponse) {
     console.log("📥 BACKGROUND: Received Component Data");
     console.log("--------------------------------------------------");
     console.log("Name:", request.payload.name);
-    console.log("Folder:", request.payload.folder);
-    console.log("Generated Code Preview:", request.payload.generatedCode ? request.payload.generatedCode.substring(0, 100) + "..." : "None");
-    console.log("Full Payload:", request.payload);
-    console.log("--------------------------------------------------");
 
+    // Get auth data from storage
     // Get auth data from storage
     chrome.storage.local.get(["user", "sessionToken"], async (result) => {
         const user = result.user;
@@ -161,74 +339,41 @@ function handleSaveComponent(request, sender, sendResponse) {
             return;
         }
 
+        // 1. Pre-Check Limits
         try {
-            // Construct payload for API
-            // API expects: { type: "COMPONENT_CAPTURE", data: { component: { html: ..., structure: { styles: ... } } }, user_id: ..., url: ... }
-
-            // The blueprint from ui.js has styles at the root. We need to restructure it.
-            // The blueprint from ui.js has styles at the root. We need to restructure it.
-            const blueprint = request.payload.data;
-
-            // Simplified Payload: We prioritize screenshot and formattedSpec text.
-            const restructuredComponent = {
-                screenshot: blueprint.screenshot,
-                formattedSpec: blueprint.formattedSpec
-            };
-
-            const apiPayload = {
-                type: "COMPONENT_CAPTURE",
-                data: {
-                    component: restructuredComponent,
-                    meta: {
-                        folder: request.payload.folder,
-                        name: request.payload.name,
-                        timestamp: request.payload.timestamp
-                    }
-                },
-                user_id: user.id || "unknown",
-                url: sender.tab.url
-            };
-
-            console.log("🚀 Sending to API:", apiPayload);
-
-            const response = await fetch(`${config.API_URL}/api/extension/capture`, {
-                method: "POST",
+            const usageResponse = await fetch(`${config.API_URL}/api/extension/user/usage?user_id=${user.id}`, {
+                method: "GET",
                 headers: {
                     "Content-Type": "application/json",
                     "Authorization": `Bearer ${sessionToken}`
-                },
-                body: JSON.stringify(apiPayload)
+                }
             });
 
-            if (!response.ok) {
-                const errorText = await response.text();
-                let errorMessage = errorText;
-                try {
-                    const errorJson = JSON.parse(errorText);
-                    if (errorJson.detail) errorMessage = errorJson.detail;
-                } catch (e) {
-                    // Not JSON, keep original text
+            if (usageResponse.ok) {
+                const usageData = await usageResponse.json();
+                if (usageData.is_limit_reached) {
+                    console.warn("⛔️ Pre-queue check: Limit reached");
+                    sendResponse({
+                        success: false,
+                        error: `Free limit reached (${usageData.usage}/${usageData.limit}). Upgrade to Pro.`
+                    });
+                    return;
                 }
-                throw new Error(errorMessage);
             }
+        } catch (err) {
+            console.warn("⚠️ Failed to check limit before queueing, proceeding anyway:", err);
+            // We proceed if the check fails (network error etc), letting the queue handle it later if needed
+            // or we could fail safe. Let's proceed to not block offline-ish scenarios too hard.
+        }
 
-            const responseData = await response.json();
-            console.log("✅ Component saved successfully:", responseData);
-            sendResponse({ success: true, data: responseData });
-
-        } catch (error) {
-            console.error("❌ Save failed:", error);
-            console.error("Error name:", error.name);
-            console.error("Error message:", error.message);
-            console.error("API URL:", config.API_URL);
-
-            // Provide more helpful error message
-            let userMessage = error.message;
-            if (error.name === "TypeError" && error.message.includes("fetch")) {
-                userMessage = `Cannot connect to API server at ${config.API_URL}. Please ensure the API is running.`;
-            }
-
-            sendResponse({ success: false, error: userMessage });
+        // Add to Queue immediately
+        try {
+            const taskId = requestQueue.enqueue(request.payload);
+            // Respond immediately that it's queued
+            sendResponse({ success: true, status: "queued", taskId: taskId });
+        } catch (e) {
+            console.error("Queue error:", e);
+            sendResponse({ success: false, error: e.message });
         }
     });
 }
@@ -353,7 +498,7 @@ async function handleCDPScreenshot(request, sender, sendResponse) {
             // Optimize for quality
             optimizeForSpeed: false
         };
-        
+
         console.log("📸 CDP: Taking screenshot with params:", JSON.stringify(screenshotParams, null, 2));
 
         const result = await new Promise((resolve, reject) => {
