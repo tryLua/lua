@@ -79,6 +79,7 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
     Handle data captured from the Chrome Extension.
     """
     try:
+        uploaded_blob_name = None
         logger.info(f"📥 Received Extension Capture: {request.type} from {request.url}")
         
         # 1. Ensure Website exists
@@ -138,9 +139,10 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
 
             # Upload to GCP if enabled
             from src.services.storage import storage_service
+            
             if storage_service.is_gcp_enabled() and screenshot:
                 logger.info("Uploading screenshot to GCP...")
-                screenshot_url = storage_service.upload_screenshot(screenshot)
+                screenshot_url, uploaded_blob_name = storage_service.upload_screenshot(screenshot)
                 if screenshot_url:
                     # Replace base64 with URL in the data to be saved
                     component_data["screenshot"] = screenshot_url
@@ -245,4 +247,45 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
 
     except Exception as e:
         logger.error(f"❌ Error processing capture: {e}\n{traceback.format_exc()}")
+        
+        # Cleanup uploaded screenshot if it exists and we failed
+        if uploaded_blob_name:
+            logger.info(f"🧹 Cleaning up orphan screenshot: {uploaded_blob_name}")
+            try:
+                storage_service.delete_file(uploaded_blob_name)
+            except Exception as del_err:
+                logger.error(f"Failed to cleanup screenshot: {del_err}")
+                
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/api/extension/user/usage")
+async def check_user_usage(user_id: str):
+    """
+    Check user's current usage and plan limits.
+    """
+    try:
+        user = await db.user.find_unique(where={"id": user_id})
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+            
+        plan_value = user.plan.value if hasattr(user.plan, 'value') else str(user.plan)
+        
+        # Get Limit
+        limit = -1 # Unlimited
+        if plan_value == "FREE":
+            from src.config.pricing import FREE_COMPONENT_CAPTURE_LIMIT
+            limit = FREE_COMPONENT_CAPTURE_LIMIT
+            
+        current_count = await db.user_components.count(where={"userId": user_id})
+        
+        return {
+            "status": "success",
+            "plan": plan_value,
+            "usage": current_count,
+            "limit": limit,
+            "is_limit_reached": (limit != -1 and current_count >= limit)
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Error checking usage: {e}")
         raise HTTPException(status_code=500, detail=str(e))

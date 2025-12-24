@@ -135,11 +135,28 @@ class StorageService:
             )
             
             logger.info(f"Signed URL generated: {url}")
-            return url
+            return url, filename
 
         except Exception as e:
             logger.error(f"Error uploading screenshot to GCS: {e}")
-            return None
+            return None, None
+
+    def delete_file(self, blob_name: str) -> bool:
+        """
+        Deletes a file from GCS bucket.
+        """
+        if not self.is_gcp_enabled() or not blob_name:
+            return False
+            
+        try:
+            bucket = self.client.bucket(self.bucket_name)
+            blob = bucket.blob(blob_name)
+            blob.delete()
+            logger.info(f"🗑️ Deleted file from GCS: {blob_name}")
+            return True
+        except Exception as e:
+            logger.error(f"❌ Error deleting file {blob_name}: {e}")
+            return False
 
 # Singleton instance
 storage_service = StorageService()
