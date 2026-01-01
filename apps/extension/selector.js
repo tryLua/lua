@@ -53,34 +53,119 @@ function buildNodeBlueprint(element) {
     return blueprint;
 }
 
-async function createComponentBlueprint(element, screenshotDataUrl) {
-    const rootBlueprint = buildNodeBlueprint(element);
-
-    let formattedSpec = null;
+function absolutizeUrlMaybe(url) {
+    if (!url || typeof url !== 'string') return url;
     try {
-        const converterSrc = chrome.runtime.getURL('jsx-converter.js');
-        const converter = await import(converterSrc);
-        formattedSpec = converter.generateComponentOutput(element, 'CapturedComponent');
-        console.log("✨ GENERATED TEXT SPEC ✨");
-        console.log(formattedSpec);
-
-        // Auto-copy to clipboard for user convenience
-        try {
-            await navigator.clipboard.writeText(formattedSpec);
-            console.log("📋 Text Spec copied to clipboard!");
-        } catch (clipErr) {
-            console.warn("Could not copy to clipboard:", clipErr);
-        }
-
-    } catch (e) {
-        console.error("Failed to generate text spec:", e);
+        return new URL(url, document.baseURI).href;
+    } catch {
+        return url;
     }
+}
 
+function absolutizeSrcset(srcset) {
+    if (!srcset || typeof srcset !== 'string') return srcset;
+    // srcset format: "url1 1x, url2 2x" or "url 400w"
+    return srcset
+        .split(',')
+        .map(part => part.trim())
+        .filter(Boolean)
+        .map(part => {
+            const pieces = part.split(/\s+/);
+            const url = pieces[0];
+            const descriptor = pieces.slice(1).join(' ');
+            const abs = absolutizeUrlMaybe(url);
+            return descriptor ? `${abs} ${descriptor}` : abs;
+        })
+        .join(', ');
+}
+
+function inlineComputedStylesIntoClone(originalRoot, cloneRoot) {
+    const walkerOriginal = document.createTreeWalker(originalRoot, NodeFilter.SHOW_ELEMENT);
+    const walkerClone = document.createTreeWalker(cloneRoot, NodeFilter.SHOW_ELEMENT);
+
+    // Apply styles to root first
+    const apply = (orig, cloned) => {
+        const computed = window.getComputedStyle(orig);
+        let styleText = '';
+        for (let i = 0; i < computed.length; i++) {
+            const prop = computed[i];
+            const value = computed.getPropertyValue(prop);
+            if (!value) continue;
+            styleText += `${prop}:${value};`;
+        }
+        // Preserve existing inline styles if any, but put computed first for fidelity
+        const existing = cloned.getAttribute('style');
+        cloned.setAttribute('style', existing ? `${styleText}${existing}` : styleText);
+    };
+
+    apply(originalRoot, cloneRoot);
+
+    while (walkerOriginal.nextNode() && walkerClone.nextNode()) {
+        apply(walkerOriginal.currentNode, walkerClone.currentNode);
+    }
+}
+
+function absolutizeAttributes(root) {
+    const all = [root, ...root.querySelectorAll('*')];
+    for (const el of all) {
+        if (!(el instanceof Element)) continue;
+
+        // Common resource attributes
+        if (el.hasAttribute('href')) {
+            const href = el.getAttribute('href');
+            // Avoid rewriting in-page anchors
+            if (href && !href.startsWith('#') && !href.startsWith('javascript:')) {
+                el.setAttribute('href', absolutizeUrlMaybe(href));
+            }
+        }
+        if (el.hasAttribute('src')) {
+            const src = el.getAttribute('src');
+            if (src && !src.startsWith('data:')) {
+                el.setAttribute('src', absolutizeUrlMaybe(src));
+            }
+        }
+        if (el.hasAttribute('srcset')) {
+            el.setAttribute('srcset', absolutizeSrcset(el.getAttribute('srcset')));
+        }
+        if (el.hasAttribute('poster')) {
+            el.setAttribute('poster', absolutizeUrlMaybe(el.getAttribute('poster')));
+        }
+    }
+}
+
+function generateOfflineSingleHTML(element) {
+    const clone = element.cloneNode(true);
+
+    // Inline computed styles for fidelity
+    inlineComputedStylesIntoClone(element, clone);
+
+    // Make URLs absolute so the doc can resolve resources
+    absolutizeAttributes(clone);
+
+    const title = document.title || 'Captured Component';
+    const baseHref = document.baseURI || window.location.href;
+
+    return [
+        '<!doctype html>',
+        '<html>',
+        '<head>',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        `<base href="${baseHref}">`,
+        `<title>${title}</title>`,
+        '<style>html,body{margin:0;padding:0;}*{box-sizing:border-box;}</style>',
+        '</head>',
+        '<body>',
+        clone.outerHTML,
+        '</body>',
+        '</html>'
+    ].join('');
+}
+
+async function createComponentBlueprint(element, screenshotDataUrl) {
     return {
-        // html: element.outerHTML,
-        // ...rootBlueprint,
         screenshot: screenshotDataUrl,
-        formattedSpec: formattedSpec
+        offlineHtml: generateOfflineSingleHTML(element)
     };
 }
 

@@ -10,7 +10,11 @@ const panelHTML = `
         <div class="cc-panel-body">
             <!-- Auth Section -->
             <div id="cc-auth-section" class="cc-auth-section">
-                <button id="cc-login-btn" class="cc-btn-login">Login to Lua</button>
+                <div id="cc-auth-loading" class="cc-auth-loading">
+                    <span class="cc-spinner" aria-hidden="true"></span>
+                    <span>Checking session…</span>
+                </div>
+                <button id="cc-login-btn" class="cc-btn-login hidden">Login</button>
                 <div id="cc-user-info" class="cc-user-info hidden">
                     <div class="cc-user-avatar">
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -19,7 +23,6 @@ const panelHTML = `
                         </svg>
                     </div>
                     <span class="cc-user-status">User</span>
-                    <button id="cc-logout-btn" class="cc-btn-logout">Logout</button>
                 </div>
             </div>
 
@@ -27,7 +30,7 @@ const panelHTML = `
             <div id="cc-main-content" class="hidden">
                 <!-- Help section for keyboard navigation -->
                 <div class="cc-help-section">
-                    <div class="cc-help-title">⌨️ Keyboard Navigation</div>
+                    <div class="cc-help-title">Keyboard shortcuts</div>
                     <div class="cc-help-content">
                         <div class="cc-help-item">
                             <span class="cc-key">↑</span> <strong>Up:</strong> Select parent
@@ -49,8 +52,6 @@ const panelHTML = `
                         <input type="text" id="cc-component-name" placeholder="e.g., 'Primary Button'">
                     </div>
                     <button id="cc-select-component-btn" class="cc-btn-primary">Select Component</button>
-                    <button id="cc-global-scan-btn" class="cc-btn-secondary" style="margin-top: 10px; width: 100%;">Global Scan</button>
-                    <button id="cc-save-scan-btn" class="cc-btn-primary hidden" style="margin-top: 10px; width: 100%;">Save Design System</button>
                 </div>
                 
                 <!-- View after a component has been captured -->
@@ -67,37 +68,34 @@ const panelHTML = `
                 </div>
             </div>
             <div id="cc-status-message" class="cc-status"></div>
-            <div id="cc-queue-container" class="cc-queue-container hidden">
-                <div class="cc-queue-info">
-                    <div class="cc-queue-text">
-                        <span id="cc-queue-count">0</span> pending
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span id="cc-queue-processing" class="cc-processing-badge hidden">
-                            <span class="cc-dot"></span> Processing
-                        </span>
-                        <button id="cc-queue-close-btn" class="cc-queue-close">&times;</button>
-                    </div>
-                </div>
-            </div>
         </div>
     </div>
 `;
 
 // CSS for the UI panel
 const panelCSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Instrument+Serif&display=swap');
     
     #component-capture-panel {
         position: fixed;
         top: 20px;
         right: 20px;
         width: 360px;
-        background: #0a0a0a;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 16px;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
-        backdrop-filter: blur(20px);
+        background: #000000;
+        border: 1px solid rgb(38 38 38);
+        border-radius: 0px;
+        clip-path: polygon(
+            12px 0,
+            calc(100% - 12px) 0,
+            100% 12px,
+            100% calc(100% - 12px),
+            calc(100% - 12px) 100%,
+            12px 100%,
+            0 calc(100% - 12px),
+            0 12px
+        );
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+        backdrop-filter: blur(12px);
         z-index: 2147483647;
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
@@ -111,7 +109,7 @@ const panelCSS = `
         justify-content: space-between;
         align-items: center;
         padding: 16px 20px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        border-bottom: 1px solid rgb(38 38 38);
     }
     
     .cc-logo {
@@ -149,7 +147,36 @@ const panelCSS = `
     .cc-auth-section {
         margin-bottom: 20px;
         padding-bottom: 20px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        border-bottom: 1px solid rgb(38 38 38);
+    }
+
+    .cc-auth-loading {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        width: 100%;
+        padding: 12px 12px;
+        background: rgb(10 10 10);
+        border: 1px solid rgb(38 38 38);
+        border-radius: 0px;
+        color: rgba(255, 255, 255, 0.8);
+        font-size: 13px;
+        font-weight: 300;
+    }
+
+    .cc-spinner {
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        border: 2px solid rgba(255, 255, 255, 0.18);
+        border-top-color: rgba(255, 255, 255, 0.75);
+        animation: cc-spin 0.8s linear infinite;
+        flex: 0 0 auto;
+    }
+
+    @keyframes cc-spin {
+        to { transform: rotate(360deg); }
     }
     
     .cc-btn-login {
@@ -158,8 +185,8 @@ const panelCSS = `
         background: #ffffff;
         color: #000000;
         border: none;
-        border-radius: 9999px;
-        font-weight: 600;
+        border-radius: 10px;
+        font-weight: 500;
         font-size: 14px;
         cursor: pointer;
         transition: all 0.2s;
@@ -173,8 +200,9 @@ const panelCSS = `
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 8px 12px;
-        background: rgba(255, 255, 255, 0.05);
+        padding: 10px 12px;
+        background: rgb(10 10 10);
+        border: 1px solid rgb(38 38 38);
         border-radius: 12px;
     }
     
@@ -182,7 +210,7 @@ const panelCSS = `
         width: 32px;
         height: 32px;
         border-radius: 50%;
-        background: rgba(255, 255, 255, 0.1);
+        background: rgb(23 23 23);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -191,42 +219,27 @@ const panelCSS = `
     
     .cc-user-status {
         flex: 1;
-        font-weight: 500;
+        font-weight: 300;
         font-size: 14px;
         color: #ffffff;
     }
     
-    .cc-btn-logout {
-        background: none;
-        border: none;
-        color: rgba(255, 255, 255, 0.6);
-        cursor: pointer;
-        font-size: 13px;
-        font-weight: 500;
-        padding: 4px 8px;
-        border-radius: 6px;
-        transition: all 0.2s;
-    }
-    
-    .cc-btn-logout:hover {
-        color: #ffffff;
-        background: rgba(255, 255, 255, 0.1);
-    }
-    
     /* Help Section */
     .cc-help-section {
-        background: linear-gradient(135deg, rgba(102, 126, 234, 0.15) 0%, rgba(118, 75, 162, 0.15) 100%);
-        border: 1px solid rgba(102, 126, 234, 0.2);
+        background: rgb(10 10 10);
+        border: 1px solid rgb(38 38 38);
         border-radius: 12px;
         padding: 14px;
         margin-bottom: 20px;
     }
     
     .cc-help-title {
-        font-weight: 600;
-        font-size: 13px;
+        font-weight: 500;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
         margin-bottom: 10px;
-        color: rgba(255, 255, 255, 0.9);
+        color: rgba(255, 255, 255, 0.75);
     }
     
     .cc-help-content {
@@ -245,8 +258,8 @@ const panelCSS = `
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: rgb(23 23 23);
+        border: 1px solid rgb(38 38 38);
         border-radius: 4px;
         padding: 2px 8px;
         font-size: 11px;
@@ -263,7 +276,7 @@ const panelCSS = `
     .cc-form-group label {
         display: block;
         margin-bottom: 8px;
-        font-weight: 500;
+        font-weight: 300;
         font-size: 13px;
         color: rgba(255, 255, 255, 0.7);
     }
@@ -272,8 +285,8 @@ const panelCSS = `
     #component-capture-panel select {
         width: 100%;
         padding: 10px 14px;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgb(0 0 0);
+        border: 1px solid rgb(38 38 38);
         border-radius: 8px;
         box-sizing: border-box;
         color: #ffffff;
@@ -285,8 +298,8 @@ const panelCSS = `
     #component-capture-panel input[type="text"]:focus,
     #component-capture-panel select:focus {
         outline: none;
-        border-color: rgba(255, 255, 255, 0.3);
-        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.25);
+        background: rgb(0 0 0);
     }
     
     #component-capture-panel input::placeholder {
@@ -312,7 +325,7 @@ const panelCSS = `
         padding: 10px 16px;
         border: none;
         border-radius: 8px;
-        font-weight: 600;
+        font-weight: 500;
         font-size: 14px;
         transition: all 0.2s;
         font-family: inherit;
@@ -328,17 +341,16 @@ const panelCSS = `
     
     .cc-btn-primary:hover {
         background: rgba(255, 255, 255, 0.9);
-        transform: translateY(-1px);
     }
     
     .cc-btn-secondary {
-        background: rgba(255, 255, 255, 0.1);
+        background: rgb(10 10 10);
         color: #ffffff;
-        border: 1px solid rgba(255, 255, 255, 0.2);
+        border: 1px solid rgb(38 38 38);
     }
     
     .cc-btn-secondary:hover {
-        background: rgba(255, 255, 255, 0.15);
+        border-color: rgba(255, 255, 255, 0.25);
     }
     
     .cc-button-group {
@@ -373,9 +385,9 @@ const panelCSS = `
         max-height: 200px;
         overflow-y: auto;
         overflow-x: hidden;
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        border: 1px solid rgb(38 38 38);
         border-radius: 8px;
-        background: rgba(255, 255, 255, 0.02);
+        background: rgb(0 0 0);
         display: block;
     }
     
@@ -391,103 +403,23 @@ const panelCSS = `
         font-size: 13px;
         padding: 8px;
         border-radius: 6px;
+        color: rgba(255, 255, 255, 0.85);
     }
     
     .cc-status:not(:empty) {
-        background: rgba(255, 255, 255, 0.05);
+        background: rgb(10 10 10);
+        border: 1px solid rgb(38 38 38);
     }
 
-    /* Queue Status */
-    .cc-queue-container {
-        margin-top: 16px;
-        padding: 8px 12px;
-        background: rgba(255, 255, 255, 0.05); /* Match user-info */
-        border-radius: 12px; /* Match user-info */
-        font-size: 13px;
+    .cc-status.cc-status--error {
+        color: rgba(255, 255, 255, 0.95);
+        border-color: rgba(255, 255, 255, 0.22);
     }
 
-    .cc-queue-info {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        color: rgba(255, 255, 255, 0.9);
-        gap: 10px;
+    .cc-status.cc-status--ok {
+        color: rgba(255, 255, 255, 0.95);
     }
     
-    .cc-queue-text {
-        color: rgba(255, 255, 255, 0.6);
-    }
-    
-    #cc-queue-count {
-        color: #ffffff;
-        font-weight: 600;
-    }
-
-    .cc-processing-badge {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        color: #ffffff;
-        font-size: 12px;
-        font-weight: 500;
-        background: rgba(33, 150, 243, 0.2);
-        padding: 4px 8px;
-        border-radius: 99px;
-        border: 1px solid rgba(33, 150, 243, 0.4);
-    }
-    
-    .cc-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background-color: #2196f3;
-        box-shadow: 0 0 8px rgba(33, 150, 243, 0.8);
-        animation: pulse 1.5s infinite;
-    }
-
-    @keyframes pulse {
-        0% { opacity: 1; transform: scale(1); }
-        50% { opacity: 0.5; transform: scale(0.9); }
-        100% { opacity: 1; transform: scale(1); }
-    }
-    
-    #cc-status-message .cc-status-content {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-    }
-    
-    #cc-status-message .cc-status-close {
-        background: none;
-        border: none;
-        color: inherit;
-        cursor: pointer;
-        padding: 0 4px;
-        font-size: 16px;
-        opacity: 0.7;
-        line-height: 1;
-    }
-    
-    #cc-status-message .cc-status-close:hover {
-        opacity: 1;
-    }
-
-    .cc-queue-close {
-        background: none;
-        border: none;
-        color: rgba(255, 255, 255, 0.6);
-        cursor: pointer;
-        padding: 0 4px;
-        font-size: 16px;
-        line-height: 1;
-        transition: color 0.2s;
-    }
-
-    .cc-queue-close:hover {
-        color: #ffffff;
-    }
-
     #component-capture-panel .hidden {
         display: none;
     }
@@ -497,11 +429,26 @@ export const uiManager = {
     panel: null,
     capturedBlueprint: null,
     isPanelVisible: false,
+    authChecking: false,
 
     createPanel() {
         const existingPanel = document.getElementById('component-capture-panel');
         if (existingPanel) {
-            this.panel = existingPanel;
+            // If the DOM panel persists across extension reloads, it may not match the current
+            // template (or may be partially removed). Recreate it if required elements are missing.
+            const hasRequiredElements = Boolean(
+                existingPanel.querySelector('#cc-close-btn') &&
+                existingPanel.querySelector('#cc-auth-loading') &&
+                existingPanel.querySelector('#cc-login-btn') &&
+                existingPanel.querySelector('#cc-select-component-btn') &&
+                existingPanel.querySelector('#cc-save-btn') &&
+                existingPanel.querySelector('#cc-reset-btn')
+            );
+
+            if (!hasRequiredElements) {
+                try { existingPanel.remove(); } catch (_) {}
+            } else {
+                this.panel = existingPanel;
             // Re-attach listeners just in case, though usually not needed if element persisted
             // But if the script was reloaded, the old listeners are gone (attached to old script context? no, DOM listeners persist if element persists, but the callbacks are gone if the script context is gone)
             // Actually, if the extension reloads, the content script is re-injected. The old DOM element is there.
@@ -513,6 +460,7 @@ export const uiManager = {
             this.addEventListeners();
             this.checkAuth();
             return;
+            }
         }
 
         // Inject CSS
@@ -531,6 +479,26 @@ export const uiManager = {
         this.checkAuth();
     },
 
+    setAuthCheckingState(isChecking) {
+        this.authChecking = Boolean(isChecking);
+
+        const root = this.panel || document;
+        const authLoading = root.querySelector('#cc-auth-loading');
+        const mainContent = root.querySelector('#cc-main-content');
+        const loginBtn = root.querySelector('#cc-login-btn');
+        const userInfo = root.querySelector('#cc-user-info');
+
+        if (!authLoading || !mainContent || !loginBtn || !userInfo) return;
+
+        authLoading.classList.toggle('hidden', !this.authChecking);
+
+        if (this.authChecking) {
+            loginBtn.classList.add('hidden');
+            userInfo.classList.add('hidden');
+            mainContent.classList.add('hidden');
+        }
+    },
+
     togglePanel() {
         if (!this.panel) this.createPanel();
         this.isPanelVisible = !this.isPanelVisible;
@@ -538,56 +506,43 @@ export const uiManager = {
     },
 
     addEventListeners() {
+        const root = this.panel || document;
+        const get = (id) => root.querySelector(`#${id}`);
+        const bind = (id, event, handler) => {
+            const el = get(id);
+            if (!el) {
+                console.warn(`UI panel missing #${id}; skipping listener.`);
+                return;
+            }
+            el.addEventListener(event, handler);
+        };
+
         // Main actions
-        document.getElementById('cc-select-component-btn').addEventListener('click', () => this.startSelection());
-        document.getElementById('cc-global-scan-btn').addEventListener('click', () => this.handleGlobalScan());
-        document.getElementById('cc-save-scan-btn').addEventListener('click', () => this.saveGlobalScan());
-        document.getElementById('cc-close-btn').addEventListener('click', () => this.togglePanel());
+        bind('cc-select-component-btn', 'click', () => this.startSelection());
+        bind('cc-close-btn', 'click', () => this.togglePanel());
 
         // Auth actions
-        document.getElementById('cc-login-btn').addEventListener('click', () => this.login());
-        document.getElementById('cc-logout-btn').addEventListener('click', () => this.logout());
+        bind('cc-login-btn', 'click', () => this.login());
 
-        // Dummy actions
-        // Dummy actions
-        // Dummy actions
-        // document.getElementById('cc-create-folder-btn').addEventListener('click', () => this.createFolder());
-        document.getElementById('cc-save-btn').addEventListener('click', () => this.save());
-        document.getElementById('cc-reset-btn').addEventListener('click', () => this.reset());
-
-        // Listen for Queue Updates
-        if (!this._hasMessageListener) {
-            chrome.runtime.onMessage.addListener((message) => {
-                if (message.action === "QUEUE_UPDATE") {
-                    this.updateQueueStatus(message);
-                } else if (message.action === "TASK_COMPLETE") {
-                    this.showStatus(`✅ Saved: ${message.data.type || 'Component'}`, false);
-                } else if (message.action === "TASK_ERROR") {
-                    this.showStatus(`❌ Error: ${message.error}`, true);
-                }
-            });
-            this._hasMessageListener = true;
-        }
-
-        // Queue close button
-        const queueCloseBtn = document.getElementById('cc-queue-close-btn');
-        if (queueCloseBtn) {
-            queueCloseBtn.addEventListener('click', () => {
-                document.getElementById('cc-queue-container').classList.add('hidden');
-            });
-        }
+        // Capture actions
+        bind('cc-save-btn', 'click', () => this.save());
+        bind('cc-reset-btn', 'click', () => this.reset());
     },
 
     checkAuth() {
+        this.setAuthCheckingState(true);
         try {
             chrome.runtime.sendMessage({ action: "checkAuth" }, (response) => {
                 if (chrome.runtime.lastError) {
                     console.log("Check auth error:", chrome.runtime.lastError.message);
+                    this.setAuthCheckingState(false);
+                    this.setAuthenticatedState(false);
                     // If context invalidated, we can't do much but maybe show a message if we could
                     return;
                 }
 
                 console.log("checkAuth response:", response);
+                this.setAuthCheckingState(false);
                 if (response && response.isAuthenticated) {
                     this.setAuthenticatedState(true, response.user);
                 } else {
@@ -596,17 +551,29 @@ export const uiManager = {
             });
         } catch (e) {
             console.log("Check auth exception:", e);
+            this.setAuthCheckingState(false);
+            this.setAuthenticatedState(false);
         }
     },
 
     setAuthenticatedState(isAuthenticated, user) {
         console.log("setAuthenticatedState called with:", { isAuthenticated, user });
 
-        const authSection = document.getElementById('cc-auth-section');
-        const mainContent = document.getElementById('cc-main-content');
-        const loginBtn = document.getElementById('cc-login-btn');
-        const userInfo = document.getElementById('cc-user-info');
-        const userStatus = userInfo.querySelector('.cc-user-status');
+        const root = this.panel || document;
+        const authSection = root.querySelector('#cc-auth-section');
+        const mainContent = root.querySelector('#cc-main-content');
+        const loginBtn = root.querySelector('#cc-login-btn');
+        const userInfo = root.querySelector('#cc-user-info');
+        const userStatus = userInfo ? userInfo.querySelector('.cc-user-status') : null;
+        const authLoading = root.querySelector('#cc-auth-loading');
+
+        if (!authSection || !mainContent || !loginBtn || !userInfo || !userStatus || !authLoading) {
+            console.warn('UI elements missing; cannot update auth state.');
+            return;
+        }
+
+        // Auth check completed at this point.
+        authLoading.classList.add('hidden');
 
         if (isAuthenticated) {
             loginBtn.classList.add('hidden');
@@ -725,14 +692,14 @@ export const uiManager = {
             const componentName = document.getElementById('cc-component-name').value || 'GeneratedComponent';
 
             if (!this.capturedBlueprint) {
-                this.showStatus("Please capture a component first.", true);
+                this.showStatus("No component captured to save.", true);
                 return;
             }
 
             const saveBtn = document.getElementById('cc-save-btn');
-            // const originalText = saveBtn.textContent;
-            // saveBtn.textContent = 'Queuing...';
-            // saveBtn.disabled = true;
+            const originalText = saveBtn.textContent;
+            saveBtn.textContent = 'Saving...';
+            saveBtn.disabled = true;
 
             // Generate code automatically
             const payload = {
@@ -747,8 +714,9 @@ export const uiManager = {
                 action: "saveComponent",
                 payload: payload
             }, (response) => {
-                // saveBtn.textContent = originalText;
-                // saveBtn.disabled = false;
+                // Reset button
+                saveBtn.textContent = originalText;
+                saveBtn.disabled = false;
 
                 if (chrome.runtime.lastError) {
                     console.error("Save error:", chrome.runtime.lastError.message);
@@ -757,17 +725,9 @@ export const uiManager = {
                 }
 
                 console.log("Save response:", response);
-
                 if (response && response.success) {
-                    if (response.status === 'queued') {
-                        this.showStatus("Component queued for processing!", false);
-                        // Don't reset immediately for queued items so user sees the message
-                        setTimeout(() => this.reset(), 2000);
-                    } else {
-                        // Fallback for immediate save (legacy or if queue logic changes)
-                        this.showStatus("Component saved!", false);
-                        setTimeout(() => this.reset(), 2000);
-                    }
+                    this.showStatus("Component saved!", false);
+                    setTimeout(() => this.reset(), 2000);
                 } else {
                     this.showStatus(response.error || "Failed to save component.", true);
                 }
@@ -776,39 +736,6 @@ export const uiManager = {
         } catch (e) {
             console.error("Save exception:", e);
             this.showStatus("Error saving. Please reload page.", true);
-        }
-    },
-
-    updateQueueStatus(status) {
-        const container = document.getElementById('cc-queue-container');
-        const countEl = document.getElementById('cc-queue-count');
-        const processingBadge = document.getElementById('cc-queue-processing');
-
-        if (!container) return;
-
-        // Always update the count and badge state, regardless of whether we are hiding or showing
-        countEl.textContent = status.count;
-
-        if (status.isProcessing) {
-            processingBadge.classList.remove('hidden');
-        } else {
-            processingBadge.classList.add('hidden');
-        }
-
-        // Show container if there is activity, or if we want it to persist
-        // Since we want it persistent, we just remove hidden if it was ever active?
-        // Actually, logic is: if activity, show.
-        // If no activity, we keep it shown (per user request) but state is updated above.
-
-        if (status.count > 0 || status.isProcessing) {
-            container.classList.remove('hidden');
-        } else {
-            // Queue is empty and idle.
-            // We keep it visible so user sees it is done, until they close it.
-            // Optional: Change text to "All caught up" or similar?
-            if (countEl.textContent === '0') {
-                // It is 0 pending
-            }
         }
     },
 
@@ -830,96 +757,15 @@ export const uiManager = {
 
     showStatus(message, isError) {
         const statusEl = document.getElementById('cc-status-message');
-        if (!message) {
-            statusEl.innerHTML = ''; // Safe to clear
-            return;
-        }
+        statusEl.textContent = message;
+        statusEl.classList.remove('cc-status--error', 'cc-status--ok');
+        statusEl.classList.add(isError ? 'cc-status--error' : 'cc-status--ok');
 
-        const color = isError ? '#ff4444' : '#00C851';
-        statusEl.style.color = color;
-
-        // Clear previous content safely
-        statusEl.innerHTML = '';
-
-        // Create container
-        const contentDiv = document.createElement('div');
-        contentDiv.className = 'cc-status-content';
-
-        // Create message span
-        const messageSpan = document.createElement('span');
-        messageSpan.textContent = message; // Safe text insertion
-
-        // Create close button
-        const closeBtn = document.createElement('button');
-        closeBtn.className = 'cc-status-close';
-        closeBtn.innerHTML = '&times;'; // Safe entity
-
-        // Assemble
-        contentDiv.appendChild(messageSpan);
-        contentDiv.appendChild(closeBtn);
-        statusEl.appendChild(contentDiv);
-
-        // Add close listener
-        closeBtn.addEventListener('click', () => {
-            statusEl.innerHTML = '';
-        });
-    },
-
-    handleGlobalScan() {
-        try {
-            this.showStatus("Scanning global system...", false);
-
-            import(chrome.runtime.getURL('global-scanner.js'))
-                .then(module => {
-                    const result = module.scanGlobalSystem();
-                    console.log('🌍 GLOBAL SYSTEM SCAN:', result);
-
-                    // Store result for saving
-                    this.scannedDesignSystem = result;
-
-                    this.showStatus("Scan Complete! Ready to save.", false);
-
-                    // Toggle buttons
-                    document.getElementById('cc-global-scan-btn').classList.add('hidden');
-                    document.getElementById('cc-save-scan-btn').classList.remove('hidden');
-                })
-                .catch(err => {
-                    console.error("Failed to load global scanner module:", err);
-                    this.showStatus("Error loading scanner. Please reload page.", true);
-                });
-        } catch (e) {
-            console.error("Global scan exception:", e);
-            this.showStatus("Error during scan. Please reload page.", true);
+        if (message) {
+            setTimeout(() => {
+                statusEl.textContent = '';
+            }, 3000);
         }
     },
 
-    saveGlobalScan() {
-        if (!this.scannedDesignSystem) {
-            this.showStatus("No scan data found.", true);
-            return;
-        }
-
-        this.showStatus("Saving Design System...", false);
-
-        chrome.runtime.sendMessage({
-            action: "saveDesignSystem",
-            payload: this.scannedDesignSystem
-        }, (response) => {
-            if (chrome.runtime.lastError) {
-                console.error("Save error:", chrome.runtime.lastError.message);
-                this.showStatus("Error saving scan.", true);
-                return;
-            }
-
-            if (response && response.success) {
-                this.showStatus("Design System Saved Successfully!", false);
-                // Reset UI
-                document.getElementById('cc-save-scan-btn').classList.add('hidden');
-                document.getElementById('cc-global-scan-btn').classList.remove('hidden');
-                this.scannedDesignSystem = null;
-            } else {
-                this.showStatus("Failed to save: " + (response?.error || "Unknown error"), true);
-            }
-        });
-    }
 };

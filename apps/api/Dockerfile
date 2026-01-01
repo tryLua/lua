@@ -1,6 +1,9 @@
 # ============================================================
 # Lua API - Production Dockerfile
 # ============================================================
+
+# Shared dependency list (used in builder + runtime)
+ARG PLAYWRIGHT_DEPS="libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 libpangocairo-1.0-0 libpango-1.0-0 libcairo2 libatspi2.0-0 libx11-xcb1 libgtk-3-0"
 FROM python:3.11-slim as builder
 
 # Set environment variables
@@ -18,6 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl \
     libssl-dev \
     ca-certificates \
+    # Playwright/Chromium deps (builder stage)
+    $PLAYWRIGHT_DEPS \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
@@ -27,6 +32,9 @@ COPY requirements.txt .
 
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Install Playwright browser (Chromium)
+RUN python -m playwright install chromium
 
 # Copy prisma schema and migrations
 COPY prisma ./prisma
@@ -47,6 +55,9 @@ RUN chmod +x docker-entrypoint.sh
 # ============================================================
 FROM python:3.11-slim
 
+# Re-declare for this stage
+ARG PLAYWRIGHT_DEPS
+
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PORT=8080
@@ -59,6 +70,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl \
     ca-certificates \
     curl \
+    # Playwright/Chromium deps (runtime)
+    $PLAYWRIGHT_DEPS \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
@@ -66,6 +79,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy Python dependencies from builder
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /root/.cache/prisma-python /root/.cache/prisma-python
+COPY --from=builder /root/.cache/ms-playwright /root/.cache/ms-playwright
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/docker-entrypoint.sh .

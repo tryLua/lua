@@ -27,10 +27,15 @@ export function ChatInput({
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
   const libraryButtonRef = useRef<HTMLButtonElement>(null);
 
+  const handleSend = () => {
+    onSend(undefined, selectedComponents);
+    setSelectedComponents([]);
+  };
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      onSend(undefined, selectedComponents);
+      handleSend();
     }
   };
 
@@ -146,7 +151,7 @@ export function ChatInput({
             </button>
           ) : (
             <button
-              onClick={() => onSend(undefined, selectedComponents)}
+              onClick={handleSend}
               disabled={!chatInput}
               className={`flex h-6 w-6 items-center justify-center transition-all ${
                 chatInput

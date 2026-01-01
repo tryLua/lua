@@ -17,3 +17,4 @@ standardwebhooks
 asyncpg
 upstash-redis
 google-cloud-storage
+playwright

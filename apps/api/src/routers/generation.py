@@ -350,7 +350,11 @@ async def create_job(
         
         # Start job execution in background
         # (In future, this will be triggered by Cloud Tasks)
-        asyncio.create_task(job_service.execute_job(job["job_id"]))
+        task = asyncio.create_task(job_service.execute_job(job["job_id"]))
+        try:
+            job_service.register_task(job["job_id"], task)
+        except Exception:
+            pass
         
         return job
         

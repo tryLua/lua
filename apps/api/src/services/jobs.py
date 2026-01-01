@@ -8,11 +8,17 @@ Handles job lifecycle:
 4. Cancel/query job status
 
 This allows users to refresh/leave while jobs continue in background.
+
+Configurable via environment variables:
+- GENERATION_MIN_CREDITS: Minimum credits per generation (default: 0.05)
+- FILE_SYNC_MAX_RETRIES: Max retries for file sync (default: 5)
+- FILE_SYNC_RETRY_DELAY: Base delay between retries in seconds (default: 0.2)
 """
 
 import asyncio
 import json
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from typing import Optional, AsyncGenerator, Dict, Any, List
@@ -29,6 +35,38 @@ from src.config.pricing import calculate_credits
 logger = logging.getLogger(__name__)
 
 
+# =====================================================
+# ENVIRONMENT CONFIGURATION
+# =====================================================
+
+def _get_int(key: str, default: int) -> int:
+    """Get int from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return int(val)
+        except ValueError:
+            pass
+    return default
+
+
+def _get_float(key: str, default: float) -> float:
+    """Get float from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return float(val)
+        except ValueError:
+            pass
+    return default
+
+
+# Job configuration
+GENERATION_MIN_CREDITS = _get_float("GENERATION_MIN_CREDITS", 0.05)
+FILE_SYNC_MAX_RETRIES = _get_int("FILE_SYNC_MAX_RETRIES", 5)
+FILE_SYNC_RETRY_DELAY = _get_float("FILE_SYNC_RETRY_DELAY", 0.2)
+
+
 class JobService:
     """
     Service for managing generation jobs.
@@ -42,6 +80,20 @@ class JobService:
     def __init__(self):
         self.db = db
         self.pubsub = PostgresPubSub
+        # Best-effort in-process task registry (dev/single-worker). Allows immediate cancellation.
+        # In multi-worker deployments, DB flagging still works; task cancellation may be a no-op.
+        self._running_tasks: Dict[str, asyncio.Task] = {}
+
+    def register_task(self, job_id: str, task: asyncio.Task) -> None:
+        if not job_id or not task:
+            return
+        self._running_tasks[job_id] = task
+
+    def _get_task(self, job_id: str) -> Optional[asyncio.Task]:
+        return self._running_tasks.get(job_id)
+
+    def _unregister_task(self, job_id: str) -> None:
+        self._running_tasks.pop(job_id, None)
     
     # =========================================================================
     # JOB CREATION
@@ -111,7 +163,7 @@ class JobService:
         # Get model for user's plan
         model_config = get_model_for_user(user.plan)
         estimated_credits = calculate_credits(model_config.id, estimated_input, estimated_output)
-        estimated_credits = max(0.05, estimated_credits)
+        estimated_credits = max(GENERATION_MIN_CREDITS, estimated_credits)
         
         # Check if user has enough credits
         if user.points < estimated_credits:
@@ -158,6 +210,14 @@ class JobService:
         Publishes events via PostgreSQL NOTIFY as the job progresses.
         Stores all events in JobEvent table for replay.
         """
+        # Register task early so cancel can interrupt even before first yield.
+        try:
+            current = asyncio.current_task()
+            if current is not None:
+                self.register_task(job_id, current)
+        except Exception:
+            pass
+
         # Fetch job with relations
         job = await self.db.job.find_unique(
             where={"id": job_id},
@@ -186,6 +246,66 @@ class JobService:
         
         # Get model for user's plan
         model_config = get_model_for_user(job.user.plan)
+
+        # Enrich selected components (HTML/CSS is stored in Component.structureJson.offlineHtml).
+        # The client-side selection often has placeholder reactCode, so we load the source of truth.
+        selected_components_enriched: Optional[List[Dict[str, Any]]] = None
+        if job.selectedComponents:
+            try:
+                raw_selected = job.selectedComponents
+                if not isinstance(raw_selected, list):
+                    raw_selected = []
+
+                selected_components_enriched = []
+                for raw in raw_selected[:20]:
+                    comp_id = None
+                    if isinstance(raw, dict):
+                        comp_id = raw.get("id")
+                    if not comp_id:
+                        continue
+
+                    # Verify the user saved/owns this component.
+                    # (Prevents attaching arbitrary component IDs.)
+                    link = await self.db.user_components.find_first(
+                        where={"userId": job.userId, "componentId": comp_id}
+                    )
+                    if not link:
+                        continue
+
+                    comp = await self.db.component.find_unique(where={"id": comp_id})
+                    if not comp:
+                        continue
+
+                    structure = comp.structureJson or {}
+                    if isinstance(structure, str):
+                        try:
+                            structure = json.loads(structure)
+                        except Exception:
+                            structure = {}
+
+                    offline_html = ""
+                    if isinstance(structure, dict):
+                        offline_html = str(structure.get("offlineHtml") or "")
+
+                    selected_components_enriched.append(
+                        {
+                            "id": comp.id,
+                            "variantName": comp.variantName,
+                            "category": str(comp.category) if comp.category is not None else None,
+                            "layout": str(comp.layout) if comp.layout is not None else None,
+                            "style": str(comp.style) if comp.style is not None else None,
+                            "theme": str(comp.theme) if comp.theme is not None else None,
+                            "visualDensity": str(comp.visualDensity)
+                            if comp.visualDensity is not None
+                            else None,
+                            "description": comp.description,
+                            "tags": comp.tags or [],
+                            "reactCode": comp.reactCode,
+                            "offlineHtml": offline_html,
+                        }
+                    )
+            except Exception:
+                selected_components_enriched = job.selectedComponents
         
         # Reserve credits
         ps = PointsService(self.db)
@@ -200,6 +320,12 @@ class JobService:
         reservation = None
         total_input_tokens = 0
         total_output_tokens = 0
+
+        class CreditsExhaustedError(Exception):
+            def __init__(self, message: str, *, input_tokens: int, output_tokens: int):
+                super().__init__(message)
+                self.input_tokens = input_tokens
+                self.output_tokens = output_tokens
         
         try:
             # Reserve credits
@@ -210,6 +336,12 @@ class JobService:
                 model_id=model_config.id,
                 project_id=job.projectId
             )
+
+            reserved_credits = float(reservation.get("credits") or 0.0)
+            # Best-effort estimates until we get real token_usage events.
+            est_input_tokens = int(estimated_input)
+            est_output_tokens = 0
+            used_real_token_usage = False
             
             await self.db.job.update(
                 where={"id": job_id},
@@ -219,7 +351,7 @@ class JobService:
             # Publish billing event
             await self._publish_event(job_id, "billing", {
                 "reserved_credits": reservation["credits"],
-                "balance_after": round(job.user.points - reservation["credits"], 2)
+                "balance_after": reservation.get("balance_after")
             })
             
         except InsufficientCreditsError as e:
@@ -308,7 +440,7 @@ class JobService:
             from src.database.redis import redis_client
 
             last_err: Optional[Exception] = None
-            for attempt in range(1, 6):
+            for attempt in range(1, FILE_SYNC_MAX_RETRIES + 1):
                 try:
                     sync_result = await sync_files_from_checkpoint_to_db(
                         project_id=tracked_project_id,
@@ -323,7 +455,7 @@ class JobService:
                     return
                 except Exception as e:
                     last_err = e
-                    await asyncio.sleep(min(0.2 * attempt, 1.0))
+                    await asyncio.sleep(min(FILE_SYNC_RETRY_DELAY * attempt, 1.0))
 
             print(f"⚠️ File sync error (non-fatal): {last_err}")
             await self._publish_event(job_id, "files_sync_error", {"error": str(last_err)}, persist=True)
@@ -430,7 +562,7 @@ class JobService:
                 user_id=job.userId,
                 conversation_history=job.conversationHistory,
                 model_id=model_config.id,
-                selected_components=job.selectedComponents
+                selected_components=selected_components_enriched
             ):
                 # Check if job was cancelled (fetch full job, Prisma Python doesn't support select)
                 cancelled_job = await self.db.job.find_unique(where={"id": job_id})
@@ -471,6 +603,56 @@ class JobService:
                     token_data = event.get("data", {})
                     total_input_tokens = token_data.get("input_tokens", total_input_tokens)
                     total_output_tokens = token_data.get("output_tokens", total_output_tokens)
+
+                    if isinstance(total_input_tokens, int) and isinstance(total_output_tokens, int):
+                        used_real_token_usage = True
+
+                        # If we've hit the reserved budget, try to top-up from remaining balance.
+                        if reserved_credits > 0:
+                            current_cost = calculate_credits(
+                                model_config.id,
+                                total_input_tokens or est_input_tokens,
+                                total_output_tokens,
+                            )
+                            if current_cost >= reserved_credits:
+                                try:
+                                    topup_amount = max(GENERATION_MIN_CREDITS, round(reserved_credits * 0.5, 2))
+                                    topup = await ps.reserve_additional_credits(
+                                        user_id=job.userId,
+                                        transaction_id=reservation["transaction_id"],
+                                        additional_credits=topup_amount,
+                                    )
+                                    reserved_credits = round(reserved_credits + float(topup["credits"]), 4)
+                                    reservation["credits"] = reserved_credits
+
+                                    await self._publish_event(
+                                        job_id,
+                                        "billing_topup",
+                                        {
+                                            "added_credits": float(topup["credits"]),
+                                            "reserved_credits": reserved_credits,
+                                            "balance_after": topup.get("balance_after"),
+                                        },
+                                        persist=True,
+                                    )
+                                except InsufficientCreditsError:
+                                    await self._publish_event(
+                                        job_id,
+                                        "credits_exhausted",
+                                        {
+                                            "reserved_credits": reserved_credits,
+                                            "estimated_credits_used": round(float(current_cost), 4),
+                                            "input_tokens": total_input_tokens,
+                                            "output_tokens": total_output_tokens,
+                                            "message": "Credits exhausted. Please add credits to continue.",
+                                        },
+                                        persist=True,
+                                    )
+                                    raise CreditsExhaustedError(
+                                        "Credits exhausted. Please add credits to continue.",
+                                        input_tokens=total_input_tokens or est_input_tokens,
+                                        output_tokens=total_output_tokens,
+                                    )
                 
                 # Update progress for certain events
                 if event.get("type") == "todo":
@@ -503,6 +685,51 @@ class JobService:
                             await _persist_partial_message()
                 except Exception:
                     pass
+
+                # Best-effort budget guard when token_usage isn't available yet.
+                # We estimate output tokens from streamed text and stop when the reserved budget is used up.
+                if reservation and reserved_credits > 0 and not used_real_token_usage:
+                    est_output_tokens = max(est_output_tokens, len(partial_assistant_text) // 4)
+                    est_cost = calculate_credits(model_config.id, est_input_tokens, est_output_tokens)
+                    if est_cost >= reserved_credits:
+                        try:
+                            topup_amount = max(GENERATION_MIN_CREDITS, round(reserved_credits * 0.5, 2))
+                            topup = await ps.reserve_additional_credits(
+                                user_id=job.userId,
+                                transaction_id=reservation["transaction_id"],
+                                additional_credits=topup_amount,
+                            )
+                            reserved_credits = round(reserved_credits + float(topup["credits"]), 4)
+                            reservation["credits"] = reserved_credits
+
+                            await self._publish_event(
+                                job_id,
+                                "billing_topup",
+                                {
+                                    "added_credits": float(topup["credits"]),
+                                    "reserved_credits": reserved_credits,
+                                    "balance_after": topup.get("balance_after"),
+                                },
+                                persist=True,
+                            )
+                        except InsufficientCreditsError:
+                            await self._publish_event(
+                                job_id,
+                                "credits_exhausted",
+                                {
+                                    "reserved_credits": reserved_credits,
+                                    "estimated_credits_used": round(float(est_cost), 4),
+                                    "input_tokens": est_input_tokens,
+                                    "output_tokens": est_output_tokens,
+                                    "message": "Credits exhausted. Please add credits to continue.",
+                                },
+                                persist=True,
+                            )
+                            raise CreditsExhaustedError(
+                                "Credits exhausted. Please add credits to continue.",
+                                input_tokens=est_input_tokens,
+                                output_tokens=est_output_tokens,
+                            )
                 
                 # Serialize event data to ensure it's JSON-compatible
                 event_data = event.get("data", {})
@@ -562,11 +789,28 @@ class JobService:
             print(f"❌ Job {job_id} error: {e}")
             await _persist_partial_message(force=True)
             await _sync_files_with_retry()
-            await self._fail_job(
-                job_id, str(e), reservation, ps,
-                total_input_tokens, total_output_tokens,
-                model_config.id
-            )
+            if 'CreditsExhaustedError' in type(e).__name__:
+                # Stop early with a clear error. Charge partial based on best available token counts.
+                input_toks = getattr(e, 'input_tokens', total_input_tokens)
+                output_toks = getattr(e, 'output_tokens', total_output_tokens)
+                await self._fail_job(
+                    job_id,
+                    str(e),
+                    reservation,
+                    ps,
+                    int(input_toks or 0),
+                    int(output_toks or 0),
+                    model_config.id,
+                )
+            else:
+                await self._fail_job(
+                    job_id, str(e), reservation, ps,
+                    total_input_tokens, total_output_tokens,
+                    model_config.id
+                )
+
+        finally:
+            self._unregister_task(job_id)
     
     # =========================================================================
     # JOB STATUS UPDATES
@@ -712,13 +956,35 @@ class JobService:
         print(f"❌ Job {job_id} failed: {error[:100]}")
     
     async def _cancel_job(
-        self, job_id: str, reservation: dict, ps: PointsService,
-        input_tokens: int, output_tokens: int, model_id: str
+        self,
+        job_id: str,
+        reservation: Optional[dict],
+        ps: Optional[PointsService],
+        input_tokens: int,
+        output_tokens: int,
+        model_id: Optional[str],
     ) -> None:
         """Mark job as cancelled and handle billing."""
-        
+
+        # If we cancelled before reservation was created (or billing service isn't available),
+        # still mark the job as cancelled without trying to charge/refund.
+        if not reservation or not ps or not model_id:
+            await self.db.job.update(
+                where={"id": job_id},
+                data={
+                    "status": "CANCELLED",
+                    "completedAt": datetime.now(timezone.utc),
+                    "billingStatus": "REFUNDED",
+                    "inputTokens": input_tokens,
+                    "outputTokens": output_tokens,
+                },
+            )
+            await self._publish_event(job_id, "cancelled", {}, persist=True)
+            print(f"🛑 Job {job_id} cancelled (no reservation)")
+            return
+
         billing_status = "REFUNDED"
-        
+
         try:
             if input_tokens > 0 or output_tokens > 0:
                 await ps.charge_partial(
@@ -730,7 +996,7 @@ class JobService:
                 await ps.refund_credits(reservation, "User cancelled")
         except Exception as e:
             print(f"❌ Billing error during cancellation: {e}")
-        
+
         await self.db.job.update(
             where={"id": job_id},
             data={
@@ -797,9 +1063,10 @@ class JobService:
         
         if job.userId != user_id:
             raise ValueError("Not your job")
-        
-        if job.status not in ["PENDING", "RUNNING"]:
-            raise ValueError(f"Job cannot be cancelled (status: {job.status})")
+
+        # Idempotent cancel: if job is already terminal, don't 400.
+        if job.status in ["COMPLETED", "FAILED"] or (job.status == "CANCELLED" and job.completedAt):
+            return {"status": "noop", "job_id": job_id, "job_status": job.status}
 
         CANCEL_REQUEST_FLAG = "__CANCEL_REQUESTED__"
 
@@ -816,18 +1083,31 @@ class JobService:
             await self._publish_event(job_id, "cancelled", {}, persist=True)
             return {"status": "cancelled", "job_id": job_id}
 
+        if job.currentStep == CANCEL_REQUEST_FLAG or (job.status == "CANCELLED" and job.completedAt is None):
+            # Already requested.
+            return {"status": "cancelling", "job_id": job_id}
+
         # RUNNING: request cancellation without emitting terminal state.
-        # The executor will observe the flag, flush persistence, then emit the real terminal 'cancelled'.
+        # IMPORTANT: mark status=CANCELLED immediately (but keep completedAt NULL)
+        # so new generations don't get attached to this still-running job.
+        # The executor will observe the flag/status, flush persistence, then set completedAt
+        # and emit the real terminal 'cancelled' event.
         await self.db.job.update(
             where={"id": job_id},
             data={
+                "status": "CANCELLED",
                 "currentStep": CANCEL_REQUEST_FLAG,
             },
         )
 
         await self._publish_event(job_id, "cancelling", {}, persist=True)
-        
-        return {"status": "cancelled", "job_id": job_id}
+
+        # Best-effort immediate cancellation in this process.
+        task = self._get_task(job_id)
+        if task and not task.done():
+            task.cancel()
+
+        return {"status": "cancelling", "job_id": job_id}
     
     # =========================================================================
     # EVENT STREAMING

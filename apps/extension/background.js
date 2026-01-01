@@ -1,186 +1,5 @@
 importScripts('config.js');
 
-// Queue Management
-// Queue Management
-class RequestQueue {
-    constructor() {
-        this.queue = [];
-        this.isProcessing = false;
-        this.loadQueue(); // Restore from storage on init
-    }
-
-    async loadQueue() {
-        const result = await chrome.storage.local.get(['requestQueue']);
-        this.queue = result.requestQueue || [];
-        this.isProcessing = false; // Always reset processing state on load
-
-        // If there are tasks, try to process them.
-        if (this.queue.length > 0) {
-            console.log(`[Queue] Restored ${this.queue.length} tasks from storage. Retrying first task if needed.`);
-            this.processNext();
-        }
-    }
-
-    async saveQueue() {
-        await chrome.storage.local.set({
-            requestQueue: this.queue,
-            isProcessing: this.isProcessing
-        });
-        this.broadcastStatus();
-    }
-
-    enqueue(taskData) {
-        // limit queue size
-        if (this.queue.length > 10) {
-            throw new Error("Queue is full");
-        }
-
-        const id = crypto.randomUUID();
-        const queueItem = {
-            id,
-            data: taskData, // Use 'data' to store the payload needed for reconstruction
-            status: 'pending',
-            timestamp: Date.now()
-        };
-
-        this.queue.push(queueItem);
-        this.saveQueue();
-
-        console.log(`[Queue] Added task ${id}. Queue length: ${this.queue.length}`);
-        this.processNext();
-        return id;
-    }
-
-    async processNext() {
-        if (this.isProcessing || this.queue.length === 0) {
-            return;
-        }
-
-        this.isProcessing = true;
-        await this.saveQueue(); // persist processing state
-
-        const currentTask = this.queue[0];
-        console.log(`[Queue] Processing task ${currentTask.id}...`);
-
-        try {
-            // Reconstruct the action here since functions can't be stored in storage
-            await this.performTask(currentTask);
-
-            console.log(`[Queue] Task ${currentTask.id} completed successfully.`);
-
-            // Notify UI of success
-            this.broadcastMessage({
-                action: "TASK_COMPLETE",
-                taskId: currentTask.id,
-                data: currentTask.data
-            });
-
-        } catch (error) {
-            console.error(`[Queue] Task ${currentTask.id} failed:`, error);
-
-            // Notify UI of failure
-            this.broadcastMessage({
-                action: "TASK_ERROR",
-                taskId: currentTask.id,
-                error: error.message
-            });
-        } finally {
-            // Remove processed task
-            this.queue.shift();
-            this.isProcessing = false;
-            await this.saveQueue();
-
-            // Process next
-            if (this.queue.length > 0) {
-                this.processNext();
-            }
-        }
-    }
-
-    // The actual API call logic, separated from the queue object structure
-    async performTask(taskItem) {
-        const payload = taskItem.data;
-
-        // Get fresh auth token
-        const auth = await chrome.storage.local.get(["user", "sessionToken"]);
-        if (!auth.user || !auth.sessionToken) {
-            throw new Error("User not authenticated");
-        }
-
-        const restructuredComponent = {
-            screenshot: payload.data.screenshot,
-            formattedSpec: payload.data.formattedSpec
-        };
-
-        const apiPayload = {
-            type: "COMPONENT_CAPTURE",
-            data: {
-                component: restructuredComponent,
-                meta: {
-                    folder: payload.folder,
-                    name: payload.name,
-                    timestamp: payload.timestamp
-                }
-            },
-            user_id: auth.user.id || "unknown",
-            url: "extension-capture"
-        };
-
-        try {
-            const response = await fetch(`${config.API_URL}/api/extension/capture`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${auth.sessionToken}`
-                },
-                body: JSON.stringify(apiPayload)
-            });
-
-            if (!response.ok) {
-                const text = await response.text();
-                let errorMessage = text || response.statusText;
-
-                try {
-                    const jsonError = JSON.parse(text);
-                    if (jsonError.detail) {
-                        errorMessage = jsonError.detail;
-                        // Handle formatting for known specific errors
-                        if (typeof errorMessage === 'string' && errorMessage.includes('429')) {
-                            errorMessage = "Server is busy. Please try again later.";
-                        }
-                    }
-                } catch (e) {
-                    // Not JSON, stick with text
-                }
-
-                throw new Error(errorMessage);
-            }
-
-            return await response.json();
-        } catch (err) {
-            throw err;
-        }
-    }
-
-    broadcastStatus() {
-        this.broadcastMessage({
-            action: "QUEUE_UPDATE",
-            count: this.queue.length,
-            isProcessing: this.isProcessing
-        });
-    }
-
-    broadcastMessage(message) {
-        chrome.tabs.query({}, (tabs) => {
-            for (const tab of tabs) {
-                chrome.tabs.sendMessage(tab.id, message).catch(() => { });
-            }
-        });
-    }
-}
-
-const requestQueue = new RequestQueue();
-
 chrome.action.onClicked.addListener(async (tab) => {
     if (!tab.id) return;
 
@@ -231,14 +50,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         case "saveComponent":
             handleSaveComponent(request, sender, sendResponse);
             return true;
-        case "saveDesignSystem":
-            handleSaveDesignSystem(request, sender, sendResponse);
-            return true;
         case "takeScreenshot":
             handleTakeScreenshot(request, sender, sendResponse);
-            return true;
-        case "takeCDPScreenshot":
-            handleCDPScreenshot(request, sender, sendResponse);
             return true;
         default:
             return false;
@@ -304,12 +117,49 @@ function handleLoginSuccess(request, sendResponse) {
 }
 
 function handleCheckAuth(sendResponse) {
-    chrome.storage.local.get(["isAuthenticated", "user"], (result) => {
-        console.log("checkAuth - storage contents:", result);
-        sendResponse({
-            isAuthenticated: result.isAuthenticated,
-            user: result.user
-        });
+    // Validate live session token from cookies (source of truth)
+    chrome.cookies.get({ url: config.WEB_URL, name: "better-auth.session_token" }, async (cookie) => {
+        const sessionToken = cookie ? cookie.value : null;
+
+        if (!sessionToken) {
+            chrome.storage.local.remove(["isAuthenticated", "user", "sessionToken"], () => {
+                sendResponse({ isAuthenticated: false, user: null });
+            });
+            return;
+        }
+
+        try {
+            const res = await fetch(`${config.API_URL}/api/extension/me`, {
+                method: "GET",
+                headers: {
+                    "Authorization": `Bearer ${sessionToken}`
+                }
+            });
+
+            if (!res.ok) {
+                chrome.storage.local.remove(["isAuthenticated", "user", "sessionToken"], () => {
+                    sendResponse({ isAuthenticated: false, user: null });
+                });
+                return;
+            }
+
+            const data = await res.json();
+            const user = data?.user || null;
+
+            chrome.storage.local.set(
+                {
+                    isAuthenticated: true,
+                    user,
+                    sessionToken
+                },
+                () => {
+                    sendResponse({ isAuthenticated: true, user });
+                }
+            );
+        } catch (e) {
+            console.error("checkAuth validation failed:", e);
+            sendResponse({ isAuthenticated: false, user: null });
+        }
     });
 }
 
@@ -326,8 +176,11 @@ function handleSaveComponent(request, sender, sendResponse) {
     console.log("📥 BACKGROUND: Received Component Data");
     console.log("--------------------------------------------------");
     console.log("Name:", request.payload.name);
+    console.log("Folder:", request.payload.folder);
+    console.log("Generated Code Preview:", request.payload.generatedCode ? request.payload.generatedCode.substring(0, 100) + "..." : "None");
+    console.log("Full Payload:", request.payload);
+    console.log("--------------------------------------------------");
 
-    // Get auth data from storage
     // Get auth data from storage
     chrome.storage.local.get(["user", "sessionToken"], async (result) => {
         const user = result.user;
@@ -339,70 +192,35 @@ function handleSaveComponent(request, sender, sendResponse) {
             return;
         }
 
-        // 1. Pre-Check Limits
         try {
-            const usageResponse = await fetch(`${config.API_URL}/api/extension/user/usage?user_id=${user.id}`, {
-                method: "GET",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${sessionToken}`
-                }
-            });
+            const blueprint = request.payload.data;
 
-            if (usageResponse.ok) {
-                const usageData = await usageResponse.json();
-                if (usageData.is_limit_reached) {
-                    console.warn("⛔️ Pre-queue check: Limit reached");
-                    sendResponse({
-                        success: false,
-                        error: `Free limit reached (${usageData.usage}/${usageData.limit}). Upgrade to Pro.`
-                    });
-                    return;
-                }
+            const meta = {
+                folder: request.payload.folder,
+                name: request.payload.name,
+                timestamp: request.payload.timestamp
+            };
+
+            if (!blueprint || !blueprint.offlineHtml) {
+                throw new Error("Missing offlineHtml from selection capture");
             }
-        } catch (err) {
-            console.warn("⚠️ Failed to check limit before queueing, proceeding anyway:", err);
-            // We proceed if the check fails (network error etc), letting the queue handle it later if needed
-            // or we could fail safe. Let's proceed to not block offline-ish scenarios too hard.
-        }
 
-        // Add to Queue immediately
-        try {
-            const taskId = requestQueue.enqueue(request.payload);
-            // Respond immediately that it's queued
-            sendResponse({ success: true, status: "queued", taskId: taskId });
-        } catch (e) {
-            console.error("Queue error:", e);
-            sendResponse({ success: false, error: e.message });
-        }
-    });
-}
-
-function handleSaveDesignSystem(request, sender, sendResponse) {
-    console.log("--------------------------------------------------");
-    console.log("📥 BACKGROUND: Received Design System Data");
-    console.log("--------------------------------------------------");
-
-    // Get auth data from storage
-    chrome.storage.local.get(["user", "sessionToken"], async (result) => {
-        const user = result.user;
-        const sessionToken = result.sessionToken;
-
-        if (!user || !sessionToken) {
-            console.error("❌ Save failed: User not authenticated");
-            sendResponse({ success: false, error: "Not authenticated" });
-            return;
-        }
-
-        try {
             const apiPayload = {
-                type: "GLOBAL_SCAN",
-                data: request.payload,
+                type: "COMPONENT_CAPTURE",
+                data: {
+                    component: {
+                        screenshot: blueprint.screenshot,
+                        offlineHtml: blueprint.offlineHtml,
+                        name: request.payload.name || meta.name || "CapturedComponent",
+                        sourceUrl: sender.tab.url
+                    },
+                    meta
+                },
                 user_id: user.id || "unknown",
                 url: sender.tab.url
             };
 
-            console.log("🚀 Sending Design System to API:", apiPayload);
+            console.log("🚀 Sending to API:", apiPayload);
 
             const response = await fetch(`${config.API_URL}/api/extension/capture`, {
                 method: "POST",
@@ -413,140 +231,65 @@ function handleSaveDesignSystem(request, sender, sendResponse) {
                 body: JSON.stringify(apiPayload)
             });
 
+            if (response.status === 401) {
+                chrome.storage.local.remove(["isAuthenticated", "user", "sessionToken"], () => {
+                    // cleared
+                });
+                sendResponse({ success: false, error: "Session expired. Please login again." });
+                return;
+            }
+
             if (!response.ok) {
                 const errorText = await response.text();
-                throw new Error(`API Error ${response.status}: ${errorText}`);
+                let errorMessage = errorText;
+                try {
+                    const errorJson = JSON.parse(errorText);
+                    if (errorJson.detail) errorMessage = errorJson.detail;
+                } catch (e) {
+                    // Not JSON, keep original text
+                }
+                throw new Error(errorMessage);
             }
 
             const responseData = await response.json();
-            console.log("✅ Design System saved successfully:", responseData);
+            console.log("✅ Component saved successfully:", responseData);
             sendResponse({ success: true, data: responseData });
 
         } catch (error) {
             console.error("❌ Save failed:", error);
-            sendResponse({ success: false, error: error.message });
+            console.error("Error name:", error.name);
+            console.error("Error message:", error.message);
+            console.error("API URL:", config.API_URL);
+
+            // Provide more helpful error message
+            let userMessage = error.message;
+            if (error.name === "TypeError" && error.message.includes("fetch")) {
+                userMessage = `Cannot connect to API server at ${config.API_URL}. Please ensure the API is running.`;
+            }
+
+            sendResponse({ success: false, error: userMessage });
         }
     });
 }
 
 function handleTakeScreenshot(request, sender, sendResponse) {
-    if (!sender.tab?.id) return;
-
-    // Use native API to capture the visible tab
-    chrome.tabs.captureVisibleTab(
-        sender.tab.windowId,
-        { format: "png" },
-        (dataUrl) => {
-            if (chrome.runtime.lastError) {
-                console.error("Capture failed:", chrome.runtime.lastError.message);
-                sendResponse({ error: chrome.runtime.lastError.message });
-            } else {
-                sendResponse({ dataUrl: dataUrl });
-            }
-        }
-    );
-
-    // Asynchronous response
-    return true;
-}
-
-/**
- * Handle CDP-based screenshot using chrome.debugger API.
- * This captures a specific region of the page using Chrome DevTools Protocol.
- */
-async function handleCDPScreenshot(request, sender, sendResponse) {
-    const tabId = sender.tab?.id;
-    if (!tabId) {
-        sendResponse({ error: "No tab ID" });
-        return;
-    }
-
-    const { clip, devicePixelRatio = 1 } = request;
-    const debuggeeId = { tabId: tabId };
-
-    console.log("📸 CDP request received:", { tabId, clip, devicePixelRatio });
-
     try {
-        // Attach debugger to the tab
-        await new Promise((resolve, reject) => {
-            chrome.debugger.attach(debuggeeId, "1.3", () => {
+        const windowId = sender?.tab?.windowId;
+        chrome.tabs.captureVisibleTab(
+            windowId,
+            { format: "png" },
+            (dataUrl) => {
                 if (chrome.runtime.lastError) {
-                    reject(new Error(chrome.runtime.lastError.message));
+                    console.error("Capture failed:", chrome.runtime.lastError.message);
+                    sendResponse({ error: chrome.runtime.lastError.message });
                 } else {
-                    resolve();
+                    sendResponse({ dataUrl: dataUrl });
                 }
-            });
-        });
-
-        console.log("📸 CDP: Debugger attached to tab", tabId);
-
-        // Take screenshot with clip region
-        // Note: clip coordinates are viewport-relative (from getBoundingClientRect)
-        const screenshotParams = {
-            format: "png",
-            quality: 100,
-            clip: {
-                x: Math.max(0, clip.x),  // Ensure non-negative
-                y: Math.max(0, clip.y),  // Ensure non-negative
-                width: clip.width,
-                height: clip.height,
-                scale: 1
-            },
-            // Enable captureBeyondViewport to ensure we capture the full element
-            // even if part of it extends beyond the current viewport
-            captureBeyondViewport: true,
-            // Optimize for quality
-            optimizeForSpeed: false
-        };
-
-        console.log("📸 CDP: Taking screenshot with params:", JSON.stringify(screenshotParams, null, 2));
-
-        const result = await new Promise((resolve, reject) => {
-            chrome.debugger.sendCommand(
-                debuggeeId,
-                "Page.captureScreenshot",
-                screenshotParams,
-                (response) => {
-                    if (chrome.runtime.lastError) {
-                        reject(new Error(chrome.runtime.lastError.message));
-                    } else if (response && response.data) {
-                        resolve(response.data);
-                    } else {
-                        reject(new Error("No screenshot data in CDP response"));
-                    }
-                }
-            );
-        });
-
-        console.log("✅ CDP: Screenshot captured");
-
-        // Detach debugger
-        await new Promise((resolve) => {
-            chrome.debugger.detach(debuggeeId, () => {
-                if (chrome.runtime.lastError) {
-                    console.warn("CDP detach warning:", chrome.runtime.lastError.message);
-                }
-                resolve();
-            });
-        });
-
-        // Convert base64 to data URL
-        const dataUrl = `data:image/png;base64,${result}`;
-        sendResponse({ dataUrl: dataUrl });
-
-    } catch (error) {
-        console.error("❌ CDP screenshot error:", error);
-
-        // Try to detach debugger on error
-        try {
-            await new Promise((resolve) => {
-                chrome.debugger.detach(debuggeeId, () => resolve());
-            });
-        } catch (detachError) {
-            // Ignore detach errors
-        }
-
-        sendResponse({ error: error.message });
+            }
+        );
+    } catch (e) {
+        console.error("handleTakeScreenshot exception:", e);
+        sendResponse({ error: e?.message || "Screenshot capture failed" });
     }
 }
 

@@ -16,6 +16,10 @@ export function ChatBubble({
 }: ChatBubbleProps) {
   const isAssistant = message.role === "assistant";
 
+  const attachedComponents = !isAssistant
+    ? (message.selectedComponents || []).slice(0, 5)
+    : [];
+
   // Get file activities from this message
   const fileActivities =
     message.activities?.filter(
@@ -48,6 +52,36 @@ export function ChatBubble({
             : "border-neutral-800 bg-neutral-800 text-white"
         }`}
       >
+        {/* Attached components (user prompts only) */}
+        {!isAssistant && attachedComponents.length > 0 && (
+          <div className="mb-2">
+            <div className="mb-1 text-[9px] font-bold tracking-wider text-neutral-400 uppercase">
+              Attached components
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {attachedComponents.map((c) => (
+                <div
+                  key={c.id}
+                  className="inline-flex items-center gap-1 border border-neutral-700 bg-black px-2 py-0.5 text-[10px] text-neutral-300"
+                >
+                  <span>
+                    @{(c.variantName || c.id).toString().replace(/_/g, "-")}
+                  </span>
+                </div>
+              ))}
+              {(message.selectedComponents?.length || 0) >
+                attachedComponents.length && (
+                <div className="inline-flex items-center border border-neutral-700 bg-black px-2 py-0.5 text-[10px] text-neutral-500">
+                  +
+                  {(message.selectedComponents?.length || 0) -
+                    attachedComponents.length}{" "}
+                  more
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Thinking blocks - only show for assistant when feature is enabled */}
         {isAssistant &&
           FEATURES.showThinkingBlocks &&

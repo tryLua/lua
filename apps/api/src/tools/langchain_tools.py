@@ -29,7 +29,7 @@ class E2BToolSet:
             results.append(res)
         return "\n".join(results)
 
-    def read_files(self, paths: List[str]) -> str:
+    def read_files_sandbox(self, paths: List[str]) -> str:
         results = []
         for p in paths:
             content = read_content(self.sandbox, p)
@@ -48,8 +48,8 @@ class E2BToolSet:
                 args_schema=CreateOrUpdateFilesInput
             ),
             StructuredTool.from_function(
-                func=self.read_files,
-                name="readFiles",
+                func=self.read_files_sandbox,
+                name="readFilesSandbox",
                 description="Read files from the sandbox.",
                 args_schema=ReadFilesInput
             ),

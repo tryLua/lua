@@ -8,6 +8,7 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+
 // =====================================================
 // BILLING & POINTS SYSTEM
 // =====================================================
@@ -56,94 +57,70 @@ enum BillingStatus {
 // Project Visibility Enum
 enum Visibility {
   PRIVATE // Only owner can view/edit
-  PUBLIC  // Everyone can view (read-only)
+  PUBLIC // Everyone can view (read-only)
 }
 
 model User {
-  id            String   @id @default(cuid())
-  name          String?
-  email         String   @unique
-  emailVerified Boolean?
-  image         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  sessions Session[]
-  accounts Account[]
-
-  // =====================================================
-  // CREDITS & BILLING (Token-based system with decimals)
-  // =====================================================
-  plan            Plan  @default(FREE)
-  points          Float @default(2.00) // Current available credits (2 decimal places)
-  totalPointsUsed Float @default(0) // Lifetime credits consumed
-  totalTokensUsed Int   @default(0) // Lifetime tokens (for analytics)
-
-  // Free tier reset tracking
-  freePointsResetAt DateTime? // When free credits were last reset
-
-  // Dodo Payments
-  dodoCustomerId String? @unique // Dodo customer ID
-
-  // Subscription tracking
-  subscriptionId     String? // Dodo subscription ID
-  subscriptionStatus String? // active, cancelled, past_due
-  currentPeriodEnd   DateTime? // When current billing period ends
-
-  // Relations
-  projects          Project[]
-  components        Component[] // Extension: User's captured components
-  pointTransactions PointTransaction[] // All credit movements
-  payments          Payment[] // Payment history
-  jobs              Job[] // Generation jobs
+  id                 String             @id @default(cuid())
+  name               String?
+  email              String             @unique
+  emailVerified      Boolean?
+  image              String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  plan               Plan               @default(FREE)
+  points             Float              @default(2.00)
+  totalPointsUsed    Float              @default(0)
+  totalTokensUsed    Int                @default(0)
+  freePointsResetAt  DateTime?
+  dodoCustomerId     String?            @unique
+  subscriptionId     String?
+  subscriptionStatus String?
+  currentPeriodEnd   DateTime?
+  projects           Project[]
+  accounts           Account[]
+  jobs               Job[]
+  payments           Payment[]
+  pointTransactions  PointTransaction[]
+  sessions           Session[]
+  user_components    user_components[]
+  websiteTemplateScrapeRuns WebsiteTemplateScrapeRun[]
 
   @@map("user")
 }
 
-// Track every credit movement for audit & debugging
 model PointTransaction {
-  id     String @id @default(cuid())
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  type    TransactionType
-  amount  Float // Positive = credit, Negative = debit (supports 2 decimal places)
-  balance Float // Balance AFTER this transaction
-
-  // Usage details (when type = USAGE)
+  id           String          @id @default(cuid())
+  userId       String
+  type         TransactionType
+  amount       Float
+  balance      Float
   inputTokens  Int?
   outputTokens Int?
-  modelUsed    String? // e.g., "gemini-flash-lite", "gemini-2.5-pro"
-  projectId    String? // Which project consumed credits
-
-  // Payment reference (when type = SUBSCRIPTION or TOP_UP)
-  paymentId String?
-
-  description String? // Human-readable description
-  createdAt   DateTime @default(now())
+  modelUsed    String?
+  projectId    String?
+  paymentId    String?
+  description  String?
+  createdAt    DateTime        @default(now())
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
   @@index([type])
   @@map("point_transaction")
 }
 
-// Payment history from Dodo
 model Payment {
-  id     String @id @default(cuid())
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  dodoPaymentId String @unique // Dodo payment/checkout ID
-  amount        Int // Amount in cents (e.g., 4000 = $40). Must be > 0
-  currency      String @default("USD") // ISO 4217 currency code (e.g., USD, EUR)
-  status        String // Payment status: succeeded, failed, pending, refunded
-
-  // What was purchased
-  productType    String // "pro_subscription" or "addon"
-  creditsGranted Float // How many credits this gave (supports decimals)
-
-  metadata  Json? // Any extra Dodo metadata
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  userId         String
+  dodoPaymentId  String   @unique
+  amount         Int
+  currency       String   @default("USD")
+  status         String
+  productType    String
+  creditsGranted Float
+  metadata       Json?
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("payment")
@@ -158,8 +135,7 @@ model Session {
   userAgent String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("session")
 }
@@ -178,8 +154,7 @@ model Account {
   idToken               String?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("account")
 }
@@ -195,61 +170,51 @@ model Verification {
   @@map("verification")
 }
 
-// Application Models
-
 model Project {
-  id          String   @id @default(cuid())
-  name        String
-  description String?
-  tokensUsed  Int      @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id               String         @id @default(cuid())
+  name             String
+  description      String?
+  tokensUsed       Int            @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  visibility       Visibility     @default(PRIVATE)
+  isPaid           Boolean        @default(false)
+  sandboxId        String?
+  sandboxUrl       String?
+  sandboxExpiresAt DateTime?
+  sandboxCreatedAt DateTime?
+  userId           String
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations    Conversation[]
+  jobs             Job[]
+  files            ProjectFile[]
 
-  // Visibility & Access Control
-  visibility Visibility @default(PRIVATE) // PRIVATE for Pro/paid users, PUBLIC for Free users
-  isPaid     Boolean    @default(false)   // Only Pro users can set to false (public projects)
-
-  // E2B Sandbox persistence
-  sandboxId        String?   // E2B sandbox ID for reconnection
-  sandboxUrl       String?   // Preview URL
-  sandboxExpiresAt DateTime? // When sandbox times out (idle timeout)
-  sandboxCreatedAt DateTime? // When sandbox was created (for lifecycle management)
-
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  // Add other project fields as needed
-  conversations Conversation[]
-  files         ProjectFile[]
-  jobs          Job[] // Generation jobs for this project
-
-  // High-performance indexes for common queries
-  @@index([userId, visibility]) // User's public/private projects
-  @@index([visibility, createdAt]) // Public project feed
+  @@index([userId, visibility])
+  @@index([visibility, createdAt])
 }
 
 model Conversation {
   id         String    @id @default(cuid())
   projectId  String
-  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  messages   Message[]
   tokensUsed Int       @default(0)
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages   Message[]
 
+  @@index([projectId])
   @@map("conversation")
 }
 
 model Message {
   id             String       @id @default(cuid())
   conversationId String
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  role           String // "user" | "assistant" (role-based marker for message sender)
-  content        String       @db.Text
-  activities     Activity[] // The logs/todos for this specific turn
+  role           String
+  content        String
   createdAt      DateTime     @default(now())
+  activities     Activity[]
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
-  // High-performance index for loading conversation history
   @@index([conversationId, createdAt])
   @@map("message")
 }
@@ -258,11 +223,14 @@ model Activity {
   id        String   @id @default(cuid())
   messageId String
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  type      String // "todo", "tool_call", "thought" (activity type marker)
+  type      String // "todo", "tool_call", "internal_tool" (activity type marker)
+  key       String? // Uniqueness key (e.g., "latest" for todo, hash for tool events)
   // Activity content schema: { status: "pending"|"completed"|"failed", text: string, timestamp?: DateTime, details?: object }
   content   Json // Flexible object containing status, text, and optional metadata
   createdAt DateTime @default(now())
 
+  @@unique([messageId, type, key]) // Allows many activities per message; use key="latest" to upsert todo state
+  @@index([messageId, createdAt])
   @@map("activity")
 }
 
@@ -270,19 +238,14 @@ model ProjectFile {
   id        String   @id @default(cuid())
   projectId String
   path      String
-  content   String   @db.Text
+  content   String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, path])
   @@map("project_file")
 }
-
-// =====================================================
-// JOB QUEUE MODELS
-// =====================================================
 
 model Job {
   id        String    @id @default(cuid())
@@ -291,8 +254,9 @@ model Job {
   status    JobStatus @default(PENDING)
 
   // Input
-  prompt              String    @db.Text
-  conversationHistory Json?     // Previous messages array: [{ role: "user"|"assistant", content: string }, ...]
+  prompt              String @db.Text
+  conversationHistory Json? // Previous messages array: [{ role: "user"|"assistant", content: string }, ...]
+  selectedComponents  Json? // User's selected library components for inspiration
 
   // Progress tracking
   progress    Int     @default(0) // 0-100 percentage (validated: 0 <= progress <= 100)
@@ -314,8 +278,8 @@ model Job {
   completedAt DateTime?
 
   // Result
-  error     String?   @db.Text // Error message if failed
-  messageId String?   // Link to created assistant message
+  error     String? @db.Text // Error message if failed
+  messageId String? // Link to created assistant message
 
   // Relations
   project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -331,19 +295,227 @@ model Job {
 model JobEvent {
   id        String   @id @default(cuid())
   jobId     String
-  type      String   // "text", "todo", "tool_call", "file", "error", "progress"
-  data      Json     // Event payload
+  type      String // "text", "todo", "tool_call", "file", "error", "progress"
+  data      Json // Event payload
   createdAt DateTime @default(now())
-
-  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
 
   @@index([jobId, createdAt])
   @@map("job_event")
 }
 
-// Extension & AI Models - Granular Taxonomy
+model Website {
+  id            String         @id @default(cuid())
+  domain        String         @unique
+  name          String?
+  createdAt     DateTime       @default(now())
+  scrapedAt     DateTime       @default(now())
+  designSystems DesignSystem[]
 
-// Component Classification Enums
+  @@map("websites")
+}
+
+// =====================================================
+// WEBSITE / LANDING PAGE TEMPLATE LIBRARY
+// =====================================================
+
+model WebsiteTemplate {
+  id           String   @id @default(cuid())
+  label        String
+  // Legacy in-DB HTML (kept for backward compatibility; new scrapes store in GCS).
+  html         String?  @db.Text
+
+  // Preferred storage for full HTML (GCS object path/key)
+  htmlStorageKey String?
+  htmlSizeBytes  Int?
+  htmlSha256     String?
+  htmlPreview    String? @db.Text
+  description  String?  @db.Text
+
+  // High-level design metadata (used for filtering + prompting)
+  theme        String?
+  design       String?
+  style        String?
+  colorPalette Json?
+  typography   Json?
+  vectorHints  Json?
+
+  // Categorization
+  industries   String[]
+  tags         String[]
+
+  // Optional provenance/media
+  sourceUrl    String?
+  screenshot   String?
+
+  // Semantic retrieval (pgvector). Generated/managed outside Prisma.
+  embedding    Unsupported("vector")?
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  scrapeTasks  WebsiteTemplateScrapeTask[]
+
+  @@index([theme])
+  @@index([style])
+  @@index([createdAt])
+  @@map("website_templates")
+}
+
+// =====================================================
+// ADMIN WEBSITE TEMPLATE SCRAPER (Runs / Tasks / Logs)
+// =====================================================
+
+enum WebsiteTemplateScrapeRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum WebsiteTemplateScrapeTaskStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum WebsiteTemplateScrapeLogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+model WebsiteTemplateScrapeRun {
+  id              String                        @id @default(cuid())
+  createdByUserId String
+  status          WebsiteTemplateScrapeRunStatus @default(PENDING)
+  concurrency     Int                           @default(5)
+
+  totalTasks      Int                           @default(0)
+  succeededTasks  Int                           @default(0)
+  failedTasks     Int                           @default(0)
+
+  createdAt       DateTime                      @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+
+  createdBy       User                          @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  tasks           WebsiteTemplateScrapeTask[]
+  logs            WebsiteTemplateScrapeLog[]
+
+  @@index([createdByUserId, createdAt])
+  @@index([status, createdAt])
+  @@map("website_template_scrape_runs")
+}
+
+model WebsiteTemplateScrapeTask {
+  id                 String                         @id @default(cuid())
+  runId              String
+  url                String
+  status             WebsiteTemplateScrapeTaskStatus @default(PENDING)
+  attemptCount       Int                            @default(0)
+  error              String?                        @db.Text
+
+  // Storage keys written during scraping
+  htmlStorageKey       String?
+  screenshotStorageKey String?
+
+  websiteTemplateId  String?
+
+  createdAt          DateTime                       @default(now())
+  startedAt          DateTime?
+  completedAt        DateTime?
+
+  run               WebsiteTemplateScrapeRun        @relation(fields: [runId], references: [id], onDelete: Cascade)
+  websiteTemplate   WebsiteTemplate?                @relation(fields: [websiteTemplateId], references: [id], onDelete: SetNull)
+  logs              WebsiteTemplateScrapeLog[]
+
+  @@index([runId, status])
+  @@index([status, createdAt])
+  @@map("website_template_scrape_tasks")
+}
+
+model WebsiteTemplateScrapeLog {
+  id        String                      @id @default(cuid())
+  runId     String
+  taskId    String?
+  level     WebsiteTemplateScrapeLogLevel @default(INFO)
+  message   String                      @db.Text
+  createdAt DateTime                    @default(now())
+
+  run       WebsiteTemplateScrapeRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  task      WebsiteTemplateScrapeTask?  @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([runId, createdAt])
+  @@index([taskId, createdAt])
+  @@map("website_template_scrape_logs")
+}
+
+model DesignSystem {
+  id          String                 @id @default(cuid())
+  websiteId   String
+  tokens      Json
+  globalRules Json
+  industry    String?
+  mood        String?
+  description String?
+  embedding   Unsupported("vector")?
+  createdAt   DateTime               @default(now())
+  components  Component[]
+  website     Website                @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId])
+  @@map("design_systems")
+}
+
+model Component {
+  id                   String                 @id @default(cuid())
+  designSystemId       String?
+  category             ComponentCategory
+  layout               ComponentLayout
+  style                ComponentStyle
+  theme                ComponentTheme
+  screenshot           String?
+  variantName          String
+  visualDensity        VisualDensity          @default(MEDIUM)
+  hasImage             Boolean                @default(false)
+  hasVideo             Boolean                @default(false)
+  hasForm              Boolean                @default(false)
+  hasBackgroundPattern Boolean                @default(false)
+  reactCode            String
+  structureJson        Json
+  propsDefinition      Json?
+  description          String?
+  tags                 String[]
+  embedding            Unsupported("vector")?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  userId               String?
+  designSystem         DesignSystem?          @relation(fields: [designSystemId], references: [id])
+  user_components      user_components[]
+
+  @@index([designSystemId, layout])
+  @@index([createdAt])
+  @@map("components")
+}
+
+model user_components {
+  id          String    @id @default(cuid())
+  userId      String
+  componentId String
+  savedAt     DateTime  @default(now())
+  components  Component @relation(fields: [componentId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, componentId])
+  @@index([componentId])
+  @@index([userId, savedAt])
+}
+
 enum ComponentCategory {
   HERO
   FEATURE
@@ -373,78 +545,73 @@ enum VisualDensity {
   HIGH
 }
 
-model Website {
-  id            String         @id @default(cuid())
-  domain        String         @unique
-  name          String?
-  createdAt     DateTime       @default(now()) // When website was first added to system
-  scrapedAt     DateTime       @default(now()) // When design system was last refreshed
-  designSystems DesignSystem[]
-
-  @@map("websites")
+enum ComponentStyle {
+  MINIMAL
+  CORPORATE
+  NEOBRUTALISM
+  GLASSMORPHIC
+  WEB3_FUTURISTIC
+  CLASSIC
 }
 
-model DesignSystem {
-  id        String  @id @default(cuid())
-  websiteId String
-  website   Website @relation(fields: [websiteId], references: [id], onDelete: Cascade)
-
-  // Design tokens schema: { colors: { primary: string, secondary: string, ... }, typography: { fontFamily: string, sizes: { xs: number, sm: number, ... }, weights: { ... } }, spacing: { unit: number, scale: number[] } }
-  tokens      Json // Color palette, typography scale, and spacing system
-  // Global rules schema: { breakpoints: { mobile: number, tablet: number, desktop: number }, wrapper: { maxWidth: number, padding: number }, gridGap: number, baseLineHeight: number }
-  globalRules Json // Responsive breakpoints, layout constraints, and grid configuration
-
-  industry    String?
-  mood        String?
-  description String? @db.Text
-
-  // Vector embedding for semantic search (Gemini uses 768 dimensions)
-  embedding Unsupported("vector(768)")?
-
-  components Component[]
-  createdAt  DateTime    @default(now())
-
-  // Index for website-specific design system lookups
-  @@index([websiteId])
-  @@map("design_systems")
+enum ComponentTheme {
+  LIGHT
+  DARK
+  BOTH
 }
 
-model Component {
-  id             String        @id @default(cuid())
-  designSystemId String?
-  designSystem   DesignSystem? @relation(fields: [designSystemId], references: [id], onDelete: SetNull) // Component survives if DesignSystem is deleted
+// =====================================================
+// LANGGRAPH CHECKPOINT SYSTEM (Manually Added)
+// =====================================================
 
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+model checkpoints {
+  thread_id            String
+  checkpoint_ns        String  @default("")
+  checkpoint_id        String
+  parent_checkpoint_id String?
+  type                 String?
+  checkpoint           Json
+  metadata             Json    @default("{}")
 
-  // Granular Classification
-  category      ComponentCategory
-  layout        ComponentLayout
-  variantName   String // e.g., "hero_saas_dashboard_mockup"
-  visualDensity VisualDensity     @default(MEDIUM)
+  @@id([thread_id, checkpoint_ns, checkpoint_id])
+}
 
-  // Feature Flags (for precise filtering)
-  hasImage             Boolean @default(false)
-  hasVideo             Boolean @default(false)
-  hasForm              Boolean @default(false)
-  hasBackgroundPattern Boolean @default(false)
+model checkpoint_blobs {
+  thread_id     String
+  checkpoint_ns String @default("")
+  channel       String
+  version       String
+  type          String
+  blob          Bytes?
 
-  // The Artifacts
-  reactCode       String @db.Text
-  structureJson   Json // Original DOM tree (e.g., { type: "div", className: "...", children: [...] })
-  propsDefinition Json? // Component prop definitions (e.g., [{ name: "title", type: "string", default: "..." }, ...])
+  @@id([thread_id, checkpoint_ns, channel, version])
+}
 
-  // Semantic description for embedding
-  description String? @db.Text
+model checkpoint_writes {
+  thread_id     String
+  checkpoint_ns String  @default("")
+  checkpoint_id String
+  task_id       String
+  idx           Int
+  channel       String
+  type          String?
+  blob          Bytes
+  task_path     String  @default("")
 
-  embedding Unsupported("vector(768)")? // Gemini embeddings (768-dimensional vector)
+  @@id([thread_id, checkpoint_ns, checkpoint_id, task_id, idx])
+}
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt // Track component modifications
+model checkpoint_migrations {
+  v Int @id
+}
 
-  // Comprehensive indexes for component search and filtering
-  @@index([userId, category]) // User's components by category
-  @@index([designSystemId, layout]) // Design system components by layout
-  @@index([userId, createdAt]) // Recent user components
-  @@map("components")
+model jwks {
+  id         String   @id
+  publicKey  String
+  privateKey String
+  createdAt  DateTime @default(now())
+  algorithm  String   @default("RS256")
+  expiresAt  DateTime @default(dbgenerated("(now() + '30 days'::interval)"))
+  kid        String?  @unique
+  use        String   @default("sig")
 }

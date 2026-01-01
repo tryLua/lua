@@ -85,7 +85,7 @@ class DeepAgentWrapper:
             model=self.llm,
             tools=tools,
             system_prompt=get_system_prompt_with_user_context(),
-            backend=lambda rt: StateBackend(rt)
+            backend=StateBackend
         )
         
         # Stream the agent execution
@@ -194,23 +194,6 @@ class DeepAgentWrapper:
 
         logger.debug(f"Available tools: {[t.name for t in tools]}")
 
-        # Create agent with user context
-        system_prompt = get_system_prompt_with_user_context(user_id=user_id)
-        
-        # Create agent with checkpointer for automatic state persistence
-        agent_kwargs = {
-            "model": self.llm,
-            "tools": tools,
-            "system_prompt": system_prompt,
-            "backend": lambda rt: StateBackend(rt)
-        }
-        
-        if self.checkpointer:
-            agent_kwargs["checkpointer"] = self.checkpointer
-            logger.info("✅ Agent created with LangGraph checkpointer for automatic persistence")
-        
-        agent = create_deep_agent(**agent_kwargs)
-        
         # Handle both string (legacy) and message list inputs
         if isinstance(messages, str):
             message_list = [HumanMessage(content=messages)]
@@ -224,125 +207,203 @@ class DeepAgentWrapper:
             content_preview = str(msg.content)[:100] if hasattr(msg, 'content') else str(msg)[:100]
             logger.debug(f"Message {i+1}: {type(msg).__name__} - {content_preview}...")
         
+        # Create agent with user context
+        system_prompt = get_system_prompt_with_user_context(user_id=user_id)
+
+        # Create agent with checkpointer for automatic state persistence
+        agent_kwargs = {
+            "model": self.llm,
+            "tools": tools,
+            "system_prompt": system_prompt,
+            "backend": lambda rt: StateBackend(rt)
+        }
+
+        if self.checkpointer:
+            agent_kwargs["checkpointer"] = self.checkpointer
+            logger.info("✅ Agent created with LangGraph checkpointer for automatic persistence")
+
+        max_retries = 2
+
         try:
             # Merge provided config with langfuse callbacks
             agent_config = config or {}
             if self.langfuse_handler:
                 agent_config["callbacks"] = agent_config.get("callbacks", []) + [self.langfuse_handler]
-            
-            logger.info("Starting agent.astream() loop")
+
             if "configurable" in agent_config and "thread_id" in agent_config["configurable"]:
                 logger.info(f"🔖 Using thread_id for checkpointing: {agent_config['configurable']['thread_id']}")
-            
-            async for chunk in agent.astream({"messages": message_list}, config=agent_config):
-                logger.debug(f"Chunk keys: {list(chunk.keys()) if isinstance(chunk, dict) else type(chunk)}")
-                
-                # Check for malformed function call errors
-                error_msg = check_for_malformed_function_call(chunk)
-                if error_msg:
-                    logger.warning(f"Malformed function call detected: {error_msg}")
-                    # Yield error to user and stop processing
-                    yield ("text", {
-                        "content": "⚠️ **I encountered a tool calling error**\n\n"
-                                   "This usually happens when:\n"
-                                   "- The conversation history is too long\n"
-                                   "- The request is too complex\n"
-                                   "- Multiple operations are requested at once\n\n"
-                                   "**Please try:**\n"
-                                   "1. Break your request into smaller, simpler steps\n"
-                                   "2. Start a new conversation (download your project first!)\n"
-                                   "3. Be more specific about what you want\n\n"
-                                   "Example: Instead of 'add auth, styling, and database', try 'add authentication first'."
-                    })
-                    break
-                
-                # Extract token usage
-                try:
-                    input_tok, output_tok = extract_token_usage(chunk)
-                    if input_tok > 0 or output_tok > 0:
-                        total_input_tokens += input_tok
-                        total_output_tokens += output_tok
-                        logger.debug(f"Tokens: +{input_tok} input, +{output_tok} output (Total: {total_input_tokens}/{total_output_tokens})")
-                except Exception as e:
-                    logger.exception(f"Token tracking error: {e}")
-                
-                # Process and yield relevant chunks
-                if not should_yield_chunk(chunk):
-                    logger.debug("Skipping internal chunk")
-                    continue
-                
-                try:
-                    if 'model' in chunk:
-                        model_data = chunk.get('model', {})
-                        
-                        if 'messages' in model_data:
-                            # Extract and emit thinking blocks BEFORE interaction_log
-                            for msg in model_data['messages']:
-                                content = getattr(msg, 'content', None)
-                                if isinstance(content, list):
-                                    for block in content:
-                                        if isinstance(block, dict) and block.get('type') == 'thinking':
-                                            thinking_text = block.get('thinking', '')
-                                            if thinking_text:
-                                                yield ("thinking", {
-                                                    "content": thinking_text,
-                                                    "timestamp": None,
-                                                    "signature": block.get('signature')
-                                                })
-                            
-                            # Extract and emit file operations from tool_calls
-                            for msg in model_data['messages']:
-                                tool_calls = getattr(msg, 'tool_calls', None) or []
-                                for tc in tool_calls:
-                                    tc_name = tc.get('name') if isinstance(tc, dict) else getattr(tc, 'name', None)
-                                    tc_args = tc.get('args', {}) if isinstance(tc, dict) else getattr(tc, 'args', {})
-                                    
-                                    if tc_name == 'createOrUpdateFiles' and tc_args.get('files'):
-                                        for f in tc_args['files']:
-                                            if isinstance(f, dict) and f.get('path'):
-                                                yield ("file_create", {
-                                                    "path": f['path'],
-                                                    "content": f.get('content', ''),
-                                                    "action": "created"
-                                                })
 
-                                    # Extract and emit file reads from readFiles tool
-                                    if tc_name == 'readFiles' and tc_args.get('paths'):
-                                        paths = tc_args.get('paths')
-                                        if isinstance(paths, list):
-                                            for p in paths:
-                                                if p:
-                                                    yield ("file_read", {
-                                                        "path": str(p)
+            for attempt_idx in range(max_retries + 1):
+                attempt_no = attempt_idx + 1
+                malformed = False
+
+                agent = create_deep_agent(**agent_kwargs)
+
+                logger.info(f"Starting agent.astream() loop (attempt {attempt_no}/{max_retries + 1})")
+
+                try:
+                    async for chunk in agent.astream({"messages": message_list}, config=agent_config):
+                        logger.debug(
+                            f"Chunk keys: {list(chunk.keys()) if isinstance(chunk, dict) else type(chunk)}"
+                        )
+
+                        # Check for malformed function call errors
+                        error_msg = check_for_malformed_function_call(chunk)
+                        if error_msg:
+                            malformed = True
+                            logger.warning(
+                                "Malformed function call detected (attempt %s/%s): %s",
+                                attempt_no,
+                                max_retries + 1,
+                                error_msg,
+                            )
+                            break
+
+                        # Extract token usage
+                        try:
+                            input_tok, output_tok = extract_token_usage(chunk)
+                            if input_tok > 0 or output_tok > 0:
+                                total_input_tokens += input_tok
+                                total_output_tokens += output_tok
+                                logger.debug(
+                                    f"Tokens: +{input_tok} input, +{output_tok} output (Total: {total_input_tokens}/{total_output_tokens})"
+                                )
+                        except Exception as e:
+                            logger.exception(f"Token tracking error: {e}")
+
+                        # Process and yield relevant chunks
+                        if not should_yield_chunk(chunk):
+                            logger.debug("Skipping internal chunk")
+                            continue
+
+                        try:
+                            if 'model' in chunk:
+                                model_data = chunk.get('model', {})
+
+                                if 'messages' in model_data:
+                                    # Extract and emit thinking blocks BEFORE interaction_log
+                                    for msg in model_data['messages']:
+                                        content = getattr(msg, 'content', None)
+                                        if isinstance(content, list):
+                                            for block in content:
+                                                if isinstance(block, dict) and block.get('type') == 'thinking':
+                                                    thinking_text = block.get('thinking', '')
+                                                    if thinking_text:
+                                                        yield ("thinking", {
+                                                            "content": thinking_text,
+                                                            "timestamp": None,
+                                                            "signature": block.get('signature')
+                                                        })
+
+                                    # Extract and emit file operations from tool_calls
+                                    for msg in model_data['messages']:
+                                        tool_calls = getattr(msg, 'tool_calls', None) or []
+                                        for tc in tool_calls:
+                                            tc_name = tc.get('name') if isinstance(tc, dict) else getattr(tc, 'name', None)
+                                            tc_args = tc.get('args', {}) if isinstance(tc, dict) else getattr(tc, 'args', {})
+
+                                            if tc_name == 'createOrUpdateFiles' and tc_args.get('files'):
+                                                for f in tc_args['files']:
+                                                    if isinstance(f, dict) and f.get('path'):
+                                                        yield ("file_create", {
+                                                            "path": f['path'],
+                                                            "content": f.get('content', ''),
+                                                            "action": "created"
+                                                        })
+
+                                            # Extract and emit file reads from readFiles tool
+                                            if tc_name == 'readFiles' and tc_args.get('paths'):
+                                                paths = tc_args.get('paths')
+                                                if isinstance(paths, list):
+                                                    for p in paths:
+                                                        if p:
+                                                            yield ("file_read", {
+                                                                "path": str(p)
+                                                            })
+
+                                            # Extract and emit todo events from write_todos tool
+                                            if tc_name == 'write_todos' and tc_args.get('todos'):
+                                                todos = tc_args['todos']
+                                                if isinstance(todos, list) and len(todos) > 0:
+                                                    yield ("todo", {
+                                                        "todos": [
+                                                            {"task": str(t.get('content', t) if isinstance(t, dict) else t),
+                                                             "status": t.get('status', 'pending') if isinstance(t, dict) else 'pending'}
+                                                            for t in todos
+                                                        ]
                                                     })
-                                    
-                                    # Extract and emit todo events from write_todos tool
-                                    if tc_name == 'write_todos' and tc_args.get('todos'):
-                                        todos = tc_args['todos']
-                                        if isinstance(todos, list) and len(todos) > 0:
-                                            yield ("todo", {
-                                                "todos": [
-                                                    {"task": str(t.get('content', t) if isinstance(t, dict) else t), 
-                                                     "status": t.get('status', 'pending') if isinstance(t, dict) else 'pending'}
-                                                    for t in todos
-                                                ]
-                                            })
-                            
-                            # Serialize messages to JSON-safe format
-                            serialized = serialize_messages(model_data['messages'])
-                            yield ("interaction_log", {"model": {"messages": serialized}})
-                        else:
-                            yield ("interaction_log", {"model": json_safe(model_data)})
-                    
-                    elif 'tools' in chunk:
-                        yield ("interaction_log", {"tools": json_safe(chunk['tools'])})
-                
+
+                                    # Serialize messages to JSON-safe format
+                                    serialized = serialize_messages(model_data['messages'])
+                                    yield ("interaction_log", {"model": {"messages": serialized}})
+                                else:
+                                    yield ("interaction_log", {"model": json_safe(model_data)})
+
+                            elif 'tools' in chunk:
+                                yield ("interaction_log", {"tools": json_safe(chunk['tools'])})
+
+                        except Exception as e:
+                            logger.error(f"Serialization error: {e}", exc_info=True)
+                            logger.warning("Skipping chunk due to serialization error")
+
                 except Exception as e:
-                    logger.error(f"Serialization error: {e}", exc_info=True)
-                    logger.warning("Skipping chunk due to serialization error")
-            
+                    # If Postgres drops pooled connections (restart/network/idle timeout),
+                    # LangGraph checkpointer can fail before the agent produces any chunks.
+                    # Reset the checkpointer pool and retry.
+                    try:
+                        from psycopg import OperationalError as PsycopgOperationalError
+                    except Exception:
+                        PsycopgOperationalError = ()  # type: ignore
+
+                    if PsycopgOperationalError and isinstance(e, PsycopgOperationalError) and attempt_idx < max_retries:
+                        logger.warning(
+                            "Checkpointer DB connection dropped (attempt %s/%s): %s",
+                            attempt_no,
+                            max_retries + 1,
+                            str(e),
+                        )
+                        try:
+                            from src.database.checkpointer import close_checkpointer, get_checkpointer
+
+                            await close_checkpointer()
+                            self.checkpointer = await get_checkpointer()
+                            agent_kwargs["checkpointer"] = self.checkpointer
+                        except Exception as reset_err:
+                            logger.warning("Failed to reset checkpointer after DB disconnect: %s", reset_err)
+
+                        yield (
+                            "agent_retry",
+                            {
+                                "reason": "CHECKPOINTER_DB_DISCONNECT",
+                                "attempt": attempt_no,
+                                "max_attempts": max_retries + 1,
+                            },
+                        )
+                        continue
+
+                    raise
+
+                if malformed:
+                    # Retry if we have attempts left
+                    if attempt_idx < max_retries:
+                        yield (
+                            "agent_retry",
+                            {
+                                "reason": "MALFORMED_FUNCTION_CALL",
+                                "attempt": attempt_idx + 1,
+                                "max_attempts": max_retries,
+                            },
+                        )
+                        continue
+
+                    # Retries exhausted: bubble up so the job is marked FAILED and credits are refunded.
+                    raise RuntimeError("MALFORMED_FUNCTION_CALL")
+
+                # Success path: exit retry loop
+                break
+
             logger.info("Agent stream completed successfully")
-            
+
             # Yield final token usage
             if total_input_tokens > 0 or total_output_tokens > 0:
                 yield ("token_usage", {
@@ -350,17 +411,17 @@ class DeepAgentWrapper:
                     "output_tokens": total_output_tokens,
                     "model_id": self.model_id
                 })
-            
+
             yield ("complete", {"status": "finished", "sandbox_url": url})
-                
+
         except GeneratorExit:
             logger.info("Agent stream closed (GeneratorExit)")
             # Do NOT yield anything after GeneratorExit
             return
-            
+
         except Exception as e:
             logger.error(f"Agent error: {e}", exc_info=True)
-            yield ("error", {"error": str(e)})
+            raise
 
 # Alias for CLI compatibility
 DeepAgent = DeepAgentWrapper

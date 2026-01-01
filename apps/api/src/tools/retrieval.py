@@ -1,19 +1,73 @@
 """
 Retrieval Tools for Lua AI Agent
 Allows the agent to search for Design Systems and Components in the database.
+
+Configurable via environment variables:
+- EMBEDDING_MODEL: Model name for embeddings (default: models/text-embedding-004)
+- SEARCH_COMPONENTS_DEFAULT_LIMIT: Default limit for component search (default: 3)
+- SEARCH_TEMPLATES_DEFAULT_LIMIT: Default limit for template search (default: 20)
+- SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT: Default limit for design system search (default: 3)
+- USER_LIBRARY_DEFAULT_LIMIT: Default limit for user library fetch (default: 10)
 """
 from typing import List, Optional, Dict, Any
+import os
+import random
+import secrets
 from pydantic import BaseModel, Field
 from langchain_core.tools import StructuredTool
 from src.database.client import db
 from src.config.settings import Config
 import json
 
+
+# =====================================================
+# ENVIRONMENT CONFIGURATION
+# =====================================================
+
+def _get_int(key: str, default: int) -> int:
+    """Get int from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return int(val)
+        except ValueError:
+            pass
+    return default
+
+
+def _get_str(key: str, default: str) -> str:
+    """Get string from env with default."""
+    return os.environ.get(key, default)
+
+
+# Embedding model configuration
+EMBEDDING_MODEL = _get_str("EMBEDDING_MODEL", "models/text-embedding-004")
+
+# Default search limits
+SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT = _get_int("SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT", 3)
+SEARCH_COMPONENTS_DEFAULT_LIMIT = _get_int("SEARCH_COMPONENTS_DEFAULT_LIMIT", 3)
+SEARCH_TEMPLATES_DEFAULT_LIMIT = _get_int("SEARCH_TEMPLATES_DEFAULT_LIMIT", 20)
+USER_LIBRARY_DEFAULT_LIMIT = _get_int("USER_LIBRARY_DEFAULT_LIMIT", 10)
+
+
+def _log_tool_use(tool_name: str, **kwargs: Any) -> None:
+    """Lightweight console log for tool usage (intentionally print-based)."""
+    try:
+        payload: Dict[str, Any] = {k: v for k, v in kwargs.items() if v is not None}
+
+        # Keep logs readable and avoid huge blobs.
+        if isinstance(payload.get("query"), str):
+            payload["query"] = payload["query"][:200]
+
+        print(f"🛠️ [tool_used] {tool_name} {json.dumps(payload, default=str)}")
+    except Exception:
+        print(f"🛠️ [tool_used] {tool_name}")
+
 # --- Input Schemas ---
 
 class SearchDesignSystemInput(BaseModel):
     query: str = Field(..., description="Semantic query for the design system (e.g., 'Dark mode fintech', 'Playful e-commerce').")
-    limit: int = Field(default=3, description="Number of results to return.")
+    limit: int = Field(default=SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT, description="Number of results to return.")
 
 class SearchComponentInput(BaseModel):
     query: str = Field(..., description="Semantic query for the component (e.g., 'Bento grid hero', '3-column feature grid').")
@@ -22,15 +76,36 @@ class SearchComponentInput(BaseModel):
     visual_density: Optional[str] = Field(default=None, description="Filter by density (LOW, MEDIUM, HIGH)")
     has_image: Optional[bool] = Field(default=None, description="Filter components with images")
     has_form: Optional[bool] = Field(default=None, description="Filter components with forms")
-    limit: int = Field(default=3, description="Number of results to return.")
+    limit: int = Field(default=SEARCH_COMPONENTS_DEFAULT_LIMIT, description="Number of results to return.")
+
+class SearchWebsiteTemplateInput(BaseModel):
+    query: str = Field(
+        ..., description="Description of the landing page/website you want (used for semantic matching)."
+    )
+    theme: Optional[str] = Field(default=None, description="Theme filter (e.g., 'dark', 'light', 'minimal').")
+    design: Optional[str] = Field(default=None, description="Design filter (e.g., 'bento', 'editorial', 'split hero').")
+    style: Optional[str] = Field(default=None, description="Style filter (e.g., 'modern', 'playful', 'corporate').")
+    industries: Optional[List[str]] = Field(
+        default=None,
+        description="Industries filter (e.g., ['fintech','saas']). Matches any overlap.",
+    )
+    tags: Optional[List[str]] = Field(
+        default=None,
+        description="Tags filter (e.g., ['landing','pricing','waitlist']). Matches any overlap.",
+    )
+    limit: int = Field(default=SEARCH_TEMPLATES_DEFAULT_LIMIT, description="Max candidates to consider (top N).")
+    seed: Optional[int] = Field(
+        default=None,
+        description="Optional seed to make the random choice reproducible.",
+    )
 
 class GetUserLibraryInput(BaseModel):
     user_id: str = Field(..., description="The user's ID to fetch library components from.")
-    limit: int = Field(default=10, description="Number of components to return.")
+    limit: int = Field(default=USER_LIBRARY_DEFAULT_LIMIT, description="Number of components to return.")
 
 # --- Tool Functions ---
 
-async def search_design_systems(query: str, limit: int = 3) -> str:
+async def search_design_systems(query: str, limit: int = SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT) -> str:
     """
     Search for global design systems using vector similarity search.
     """
@@ -41,10 +116,9 @@ async def search_design_systems(query: str, limit: int = 3) -> str:
         api_key = Config.GEMINI_API_KEY
         print(f"🔑 Using API key: {api_key[:20] if api_key else 'MISSING'}...")
         
-        # Use text-embedding-004 which outputs 768 dimensions (matches DB)
-        # Note: Removed deprecated EmbedContentConfig - use task_type instead
+        # Use configurable embedding model (default: text-embedding-004 with 768 dimensions)
         embeddings = GoogleGenerativeAIEmbeddings(
-            model="models/text-embedding-004",
+            model=EMBEDDING_MODEL,
             google_api_key=api_key,
             task_type="retrieval_query",
         )
@@ -94,7 +168,7 @@ async def search_design_systems(query: str, limit: int = 3) -> str:
 
 async def search_components(
     query: str, 
-    limit: int = 3, 
+    limit: int = SEARCH_COMPONENTS_DEFAULT_LIMIT, 
     category: Optional[str] = None,
     layout: Optional[str] = None,
     visual_density: Optional[str] = None,
@@ -107,16 +181,25 @@ async def search_components(
     Stage 2: Vector similarity search on filtered results (semantic matching)
     """
     try:
+        _log_tool_use(
+            "searchComponents",
+            query=query,
+            limit=limit,
+            category=category,
+            layout=layout,
+            visual_density=visual_density,
+            has_image=has_image,
+            has_form=has_form,
+        )
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
         
         # Debug: Print API key status
         api_key = Config.GEMINI_API_KEY
         print(f"🔑 [searchComponents] Using API key: {api_key[:20] if api_key else 'MISSING'}...")
         
-        # Use text-embedding-004 which outputs 768 dimensions (matches DB)
-        # Note: Removed deprecated EmbedContentConfig - use task_type instead
+        # Use configurable embedding model (default: text-embedding-004 with 768 dimensions)
         embeddings = GoogleGenerativeAIEmbeddings(
-            model="models/text-embedding-004",
+            model=EMBEDDING_MODEL,
             google_api_key=api_key,
             task_type="retrieval_query",
         )
@@ -177,7 +260,7 @@ async def search_components(
             SELECT 
                 id, category, layout, "variantName", "visualDensity",
                 description, "hasImage", "hasVideo", "hasForm",
-                "reactCode", "propsDefinition",
+                "reactCode", "propsDefinition", screenshot, "structureJson",
                 1 - (embedding <=> $1::vector) AS similarity
             FROM components
             WHERE {adjusted_where}
@@ -200,6 +283,16 @@ async def search_components(
             
         formatted_results = []
         for row in results:
+            structure = row.get("structureJson")
+            if isinstance(structure, str):
+                try:
+                    structure = json.loads(structure)
+                except Exception:
+                    structure = None
+            offline_html = None
+            if isinstance(structure, dict):
+                offline_html = structure.get("offlineHtml")
+
             formatted_results.append({
                 "category": row["category"],
                 "layout": row["layout"],
@@ -211,6 +304,8 @@ async def search_components(
                 "has_form": row["hasForm"],
                 "similarity": float(row["similarity"]),
                 "react_code": row["reactCode"],
+                "screenshot": row.get("screenshot"),
+                "offline_html": offline_html,
                 "props": json.loads(row["propsDefinition"]) if row["propsDefinition"] else []
             })
             
@@ -219,7 +314,201 @@ async def search_components(
     except Exception as e:
         return f"Error searching components: {str(e)}"
 
-async def get_user_library(user_id: str, limit: int = 10) -> str:
+
+async def search_website_templates(
+    query: str,
+    limit: int = SEARCH_TEMPLATES_DEFAULT_LIMIT,
+    theme: Optional[str] = None,
+    design: Optional[str] = None,
+    style: Optional[str] = None,
+    industries: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    seed: Optional[int] = None,
+) -> str:
+    """Search website/landing-page templates stored as full HTML.
+
+    Behavior:
+    - Fetches up to `limit` best candidates (semantic if embeddings exist).
+    - Randomly selects 1 from the top-N so repeated prompts can yield variety.
+    """
+    try:
+        _log_tool_use(
+            "searchWebsiteTemplates",
+            query=query,
+            limit=limit,
+            theme=theme,
+            design=design,
+            style=style,
+            industries=industries,
+            tags=tags,
+            seed=seed,
+        )
+        from src.services.storage import storage_service
+
+        limit = max(1, min(int(limit or SEARCH_TEMPLATES_DEFAULT_LIMIT), SEARCH_TEMPLATES_DEFAULT_LIMIT))
+        industries = [i.strip() for i in (industries or []) if i and i.strip()]
+        tags = [t.strip() for t in (tags or []) if t and t.strip()]
+
+        query_embedding = None
+        try:
+            from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+            api_key = Config.GEMINI_API_KEY
+            if api_key:
+                embeddings = GoogleGenerativeAIEmbeddings(
+                    model="models/text-embedding-004",
+                    google_api_key=api_key,
+                    task_type="retrieval_query",
+                )
+                query_embedding = embeddings.embed_query(query)
+        except Exception as e:
+            print(f"⚠️ [searchWebsiteTemplates] Embedding generation failed, falling back to keyword search: {e}")
+            query_embedding = None
+
+        rows: List[Dict[str, Any]] = []
+
+        if query_embedding is not None:
+            # Vector similarity search via raw SQL (pgvector)
+            sql = """
+                SELECT
+                  wt.id,
+                  wt.label,
+                  wt.html,
+                                    wt."htmlStorageKey" as "htmlStorageKey",
+                                    wt."htmlPreview" as "htmlPreview",
+                  wt.description,
+                  wt.theme,
+                  wt.design,
+                  wt.style,
+                  wt."colorPalette" as "colorPalette",
+                  wt.typography,
+                  wt."vectorHints" as "vectorHints",
+                  wt.industries,
+                  wt.tags,
+                  wt."sourceUrl" as "sourceUrl",
+                  wt.screenshot,
+                  1 - (wt.embedding <=> $1::vector) AS similarity
+                FROM website_templates wt
+                WHERE wt.embedding IS NOT NULL
+                  AND ($3::text IS NULL OR wt.theme ILIKE ('%' || $3 || '%'))
+                  AND ($4::text IS NULL OR wt.design ILIKE ('%' || $4 || '%'))
+                  AND ($5::text IS NULL OR wt.style ILIKE ('%' || $5 || '%'))
+                  AND (cardinality($6::text[]) = 0 OR wt.industries && $6::text[])
+                  AND (cardinality($7::text[]) = 0 OR wt.tags && $7::text[])
+                ORDER BY wt.embedding <=> $1::vector
+                LIMIT $2
+            """
+            rows = await db.query_raw(
+                sql,
+                query_embedding,
+                limit,
+                theme,
+                design,
+                style,
+                industries,
+                tags,
+            )
+        else:
+            # Keyword fallback (no embeddings yet)
+            where: Dict[str, Any] = {}
+            if theme:
+                where["theme"] = {"contains": theme, "mode": "insensitive"}
+            if design:
+                where["design"] = {"contains": design, "mode": "insensitive"}
+            if style:
+                where["style"] = {"contains": style, "mode": "insensitive"}
+            if industries:
+                where["industries"] = {"hasSome": industries}
+            if tags:
+                where["tags"] = {"hasSome": tags}
+
+            # If no structured filters were provided, search description/label for the query string.
+            if not where:
+                where = {
+                    "OR": [
+                        {"label": {"contains": query, "mode": "insensitive"}},
+                        {"description": {"contains": query, "mode": "insensitive"}},
+                        {"theme": {"contains": query, "mode": "insensitive"}},
+                        {"style": {"contains": query, "mode": "insensitive"}},
+                    ]
+                }
+
+            rows = await db.websitetemplate.find_many(
+                where=where,
+                take=limit,
+                order={"updatedAt": "desc"},
+            )
+            # Prisma model objects -> dict-like
+            rows = [r.model_dump() if hasattr(r, "model_dump") else dict(r) for r in rows]
+
+        if not rows:
+            return "No matching website templates found."
+
+        # Pick one randomly from the top-N.
+        if seed is not None:
+            rng = random.Random(int(seed))
+            picked = rng.choice(rows)
+        else:
+            picked = rows[secrets.randbelow(len(rows))]
+
+        # Prefer GCS-backed HTML when present
+        picked_html = picked.get("html")
+        storage_key = picked.get("htmlStorageKey")
+        if (not picked_html) and storage_key and storage_service.is_gcp_enabled():
+            downloaded = storage_service.download_text(storage_key)
+            if downloaded:
+                picked_html = downloaded
+        if not picked_html:
+            picked_html = picked.get("htmlPreview")
+
+        # Keep the response agent-friendly: selected contains full HTML; candidates are brief.
+        candidates = [
+            {
+                "id": r.get("id"),
+                "label": r.get("label"),
+                "theme": r.get("theme"),
+                "design": r.get("design"),
+                "style": r.get("style"),
+                "industries": r.get("industries"),
+                "tags": r.get("tags"),
+                "similarity": float(r.get("similarity")) if r.get("similarity") is not None else None,
+            }
+            for r in rows
+        ]
+
+        selected = {
+            "id": picked.get("id"),
+            "label": picked.get("label"),
+            "html": picked_html,
+            "description": picked.get("description"),
+            "theme": picked.get("theme"),
+            "design": picked.get("design"),
+            "style": picked.get("style"),
+            "color_palette": picked.get("colorPalette"),
+            "typography": picked.get("typography"),
+            "vector_hints": picked.get("vectorHints"),
+            "industries": picked.get("industries"),
+            "tags": picked.get("tags"),
+            "source_url": picked.get("sourceUrl"),
+        }
+
+        return json.dumps(
+            {
+                "candidates_count": len(rows),
+                "candidates": candidates,
+                "selected": selected,
+            },
+            indent=2,
+        )
+
+    except Exception as e:
+        print(f"❌ Error in search_website_templates: {e}")
+        import traceback
+
+        traceback.print_exc()
+        return f"Error searching website templates: {str(e)}"
+
+async def get_user_library(user_id: str, limit: int = USER_LIBRARY_DEFAULT_LIMIT) -> str:
     """
     Fetch components from a user's personal library (saved components).
     Use this when the user mentions "my library", "my saved components", or wants
@@ -279,5 +568,14 @@ class RetrievalToolSet:
                 name="searchComponents",
                 description="Search for specific React components (hero, nav, cards) from the global database.",
                 args_schema=SearchComponentInput
+            ),
+            StructuredTool.from_function(
+                coroutine=search_website_templates,
+                name="searchWebsiteTemplates",
+                description=(
+                    "Search full-HTML website/landing-page templates in the database using theme/style/design/industries/tags "
+                    "and a semantic query, then randomly pick 1 from the top results to provide variety."
+                ),
+                args_schema=SearchWebsiteTemplateInput,
             ),
         ]
