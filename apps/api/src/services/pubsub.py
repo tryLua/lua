@@ -8,15 +8,55 @@ For Cloud SQL:
 - Direct connection, no pooler issues
 - Each subscriber uses 1 connection
 - Works perfectly with LISTEN/NOTIFY
+
+Configurable via environment variables:
+- PUBSUB_POOL_MIN_SIZE: Minimum connection pool size (default: 2)
+- PUBSUB_POOL_MAX_SIZE: Maximum connection pool size (default: 20)
+- PUBSUB_COMMAND_TIMEOUT: Command timeout in seconds (default: 60)
+- PUBSUB_HEARTBEAT_INTERVAL: Heartbeat interval in seconds (default: 30)
 """
 
 import json
 import asyncio
+import os
 from typing import AsyncGenerator, Optional, Callable, Any
 from contextlib import asynccontextmanager
 import asyncpg
 
 from src.config.settings import Config
+
+
+# =====================================================
+# ENVIRONMENT CONFIGURATION
+# =====================================================
+
+def _get_int(key: str, default: int) -> int:
+    """Get int from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return int(val)
+        except ValueError:
+            pass
+    return default
+
+
+def _get_float(key: str, default: float) -> float:
+    """Get float from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return float(val)
+        except ValueError:
+            pass
+    return default
+
+
+# Pool configuration
+PUBSUB_POOL_MIN_SIZE = _get_int("PUBSUB_POOL_MIN_SIZE", 2)
+PUBSUB_POOL_MAX_SIZE = _get_int("PUBSUB_POOL_MAX_SIZE", 20)
+PUBSUB_COMMAND_TIMEOUT = _get_int("PUBSUB_COMMAND_TIMEOUT", 60)
+PUBSUB_HEARTBEAT_INTERVAL = _get_float("PUBSUB_HEARTBEAT_INTERVAL", 30.0)
 
 
 class PostgresPubSub:
@@ -43,21 +83,38 @@ class PostgresPubSub:
                     
                     cls._pool = await asyncpg.create_pool(
                         db_url,
-                        min_size=2,      # Keep 2 connections ready
-                        max_size=20,     # Max 20 for pub/sub (plenty for streaming)
-                        command_timeout=60,
+                        min_size=PUBSUB_POOL_MIN_SIZE,
+                        max_size=PUBSUB_POOL_MAX_SIZE,
+                        command_timeout=PUBSUB_COMMAND_TIMEOUT,
                         statement_cache_size=0,  # Disable for LISTEN/NOTIFY
                     )
-                    print("✅ PostgreSQL pub/sub pool created")
+                    print(f"✅ PostgreSQL pub/sub pool created (min={PUBSUB_POOL_MIN_SIZE}, max={PUBSUB_POOL_MAX_SIZE})")
         return cls._pool
     
     @classmethod
     async def close_pool(cls):
         """Close the connection pool."""
-        if cls._pool:
-            await cls._pool.close()
-            cls._pool = None
+        if not cls._pool:
+            return
+
+        pool = cls._pool
+        cls._pool = None
+
+        # In dev (reload) and during Ctrl+C, long-lived subscribers may still
+        # hold checked-out connections, which can cause Pool.close() to hang.
+        close_timeout_s = 5.0
+        try:
+            await asyncio.wait_for(pool.close(), timeout=close_timeout_s)
             print("🔌 PostgreSQL pub/sub pool closed")
+        except asyncio.TimeoutError:
+            print(
+                "⚠️ PostgreSQL pub/sub pool close timed out; terminating open connections"
+            )
+            pool.terminate()
+        except asyncio.CancelledError:
+            # Ensure we don't leak sockets on forced shutdown.
+            pool.terminate()
+            raise
     
     @staticmethod
     def get_channel(job_id: str) -> str:
@@ -110,7 +167,7 @@ class PostgresPubSub:
     async def subscribe(
         cls, 
         job_id: str,
-        timeout: float = 30.0
+        timeout: float = PUBSUB_HEARTBEAT_INTERVAL
     ) -> AsyncGenerator[dict, None]:
         """
         Subscribe to job events.
@@ -122,7 +179,7 @@ class PostgresPubSub:
         
         Args:
             job_id: The job ID to subscribe to
-            timeout: Seconds to wait before sending heartbeat
+            timeout: Seconds to wait before sending heartbeat (default from PUBSUB_HEARTBEAT_INTERVAL)
             
         Yields:
             Event dicts with 'type' and 'data' keys

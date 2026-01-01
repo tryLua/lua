@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, Depends
 from src.middleware import get_current_user, require_ownership
 from src.database.client import db
+from src.database.redis import redis_client
+from src.config.settings import Config
 from typing import Optional
 import logging
 
@@ -34,59 +36,77 @@ async def get_user_components(
         offset = 0
         
     try:
-        # Build the query
-        where_clause = {"userId": user_id}
-        
-        # Find user with their saved components
-        user_components = await db.user_components.find_many(
-            where=where_clause,
-            include={
-                "components": True  # Include full component details
-            },
-            order={"savedAt": "desc"},
-            skip=offset,
-            take=limit
+        cache_key = f"user:{user_id}:library_components:{limit}:{offset}:{category or 'ALL'}"
+        cached = await redis_client.get(cache_key)
+        if cached is not None:
+            return cached
+
+        # Use raw SQL to avoid fetching large component fields (reactCode/structureJson/embedding).
+        rows = await db.query_raw(
+            'SELECT c."id", c."category", c."layout", c."style", c."theme", c."screenshot", c."variantName", c."visualDensity", '
+            'c."hasImage", c."hasVideo", c."hasForm", c."hasBackgroundPattern", c."description", c."tags", '
+            'uc."savedAt", c."createdAt", c."updatedAt" '
+            'FROM "user_components" uc '
+            'JOIN "components" c ON c."id" = uc."componentId" '
+            'WHERE uc."userId" = $1 '
+            'ORDER BY uc."savedAt" DESC '
+            'LIMIT $2 OFFSET $3',
+            user_id,
+            limit,
+            offset,
         )
-        
-        # Filter by category if provided
+
+        # Filter by category if provided (keeps legacy behavior: total is not category-filtered).
         components = []
-        for uc in user_components:
-            component = uc.components
-            if component:
-                # Apply category filter if specified
-                if category and component.category != category:
-                    continue
-                    
-                components.append({
-                    "id": component.id,
-                    "category": component.category,
-                    "layout": component.layout,
-                    "style": component.style,
-                    "theme": component.theme,
-                    "screenshot": component.screenshot,  # Add screenshot URL
-                    "variantName": component.variantName,
-                    "visualDensity": component.visualDensity,
-                    "hasImage": component.hasImage,
-                    "hasVideo": component.hasVideo,
-                    "hasForm": component.hasForm,
-                    "hasBackgroundPattern": component.hasBackgroundPattern,
-                    "reactCode": component.reactCode,
-                    "description": component.description,
-                    "tags": component.tags,
-                    "savedAt": uc.savedAt.isoformat() if uc.savedAt else None,
-                    "createdAt": component.createdAt.isoformat() if component.createdAt else None,
-                    "updatedAt": component.updatedAt.isoformat() if component.updatedAt else None,
-                })
-        
-        # Get total count for pagination
-        total = await db.user_components.count(where=where_clause)
-        
-        return {
-            "components": components,
-            "total": total,
-            "limit": limit,
-            "offset": offset
-        }
+        for row in rows or []:
+            if category and str(row.get("category")) != category:
+                continue
+
+            saved_at = row.get("savedAt")
+            created_at = row.get("createdAt")
+            updated_at = row.get("updatedAt")
+
+            def _to_iso(v):
+                if v is None:
+                    return None
+                # asyncpg/query_raw may return datetimes or already-serialized strings
+                if hasattr(v, "isoformat"):
+                    try:
+                        return v.isoformat()
+                    except Exception:
+                        return str(v)
+                return str(v)
+
+            components.append(
+                {
+                    "id": row.get("id"),
+                    "category": row.get("category"),
+                    "layout": row.get("layout"),
+                    "style": row.get("style"),
+                    "theme": row.get("theme"),
+                    "screenshot": row.get("screenshot"),
+                    "variantName": row.get("variantName"),
+                    "visualDensity": row.get("visualDensity"),
+                    "hasImage": row.get("hasImage"),
+                    "hasVideo": row.get("hasVideo"),
+                    "hasForm": row.get("hasForm"),
+                    "hasBackgroundPattern": row.get("hasBackgroundPattern"),
+                    # Keep response shape stable for the web types.
+                    # Prompt enrichment loads the source of truth server-side.
+                    "reactCode": "",
+                    "description": row.get("description"),
+                    "tags": row.get("tags") or [],
+                    "savedAt": _to_iso(saved_at),
+                    "createdAt": _to_iso(created_at),
+                    "updatedAt": _to_iso(updated_at),
+                }
+            )
+
+        total = await db.user_components.count(where={"userId": user_id})
+
+        payload = {"components": components, "total": total, "limit": limit, "offset": offset}
+        await redis_client.set(cache_key, payload, ex=Config.REDIS_SHORT_TTL_SECONDS)
+        return payload
         
     except Exception as e:
         logger.error(f"Error fetching user components: {e}")

@@ -10,7 +10,7 @@ import time
 import secrets
 from src.database.client import connect_db, disconnect_db
 from src.middleware import SecurityHeadersMiddleware
-from src.routers import health, projects, users, payments, generation, extension, components
+from src.routers import health, projects, users, payments, generation, extension, components, admin_scrapes, admin_library
 from src.services.pubsub import PostgresPubSub
 
 # Setup logging
@@ -65,6 +65,10 @@ ALLOWED_ORIGINS = os.environ.get(
     "http://localhost:5173,http://localhost:8000"
 ).split(",")
 
+# Allow browser extensions (e.g. chrome-extension://<id>) to call the API.
+# This is required for the in-browser extension UI to validate sessions via fetch.
+ALLOWED_ORIGIN_REGEX = os.environ.get("CORS_ORIGIN_REGEX", r"chrome-extension://.*")
+
 # Security headers middleware (add first)
 app.add_middleware(SecurityHeadersMiddleware)
 
@@ -72,6 +76,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
@@ -121,6 +126,8 @@ app.include_router(payments.router)
 app.include_router(generation.router)
 app.include_router(extension.router)
 app.include_router(components.router)
+app.include_router(admin_scrapes.router)
+app.include_router(admin_library.router)
 
 def start_server(host: str = "0.0.0.0", port: int = 8000):
     """Start the FastAPI server"""

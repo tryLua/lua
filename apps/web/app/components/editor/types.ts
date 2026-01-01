@@ -21,11 +21,18 @@ export interface ThinkingBlock {
   signature?: string;
 }
 
+export type AttachedComponent = {
+  id: string;
+  variantName?: string;
+  category?: string;
+};
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp: Date;
+  selectedComponents?: AttachedComponent[];
   activities?: Activity[];
   thinkingBlocks?: ThinkingBlock[];
   status?: "generating" | "completed" | "stopped" | "error";

@@ -12,9 +12,11 @@ Usage:
 """
 
 import asyncio
+import logging
 from typing import AsyncGenerator, Dict, Any, Optional, List
 from datetime import datetime, timedelta, timezone
 
+from prisma import Json
 from langchain_core.messages import HumanMessage, AIMessage
 
 from src.agent.core import DeepAgentWrapper as DeepAgent
@@ -22,6 +24,103 @@ from src.database.client import db
 from src.database.redis import redis_client
 from src.database.checkpointer import get_checkpointer, get_thread_id
 from src.sandbox.manager import SandboxManager
+
+from src.functions.model_input import build_user_messages
+
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_json_loads(maybe_json: Any) -> Any:
+    if isinstance(maybe_json, str):
+        try:
+            import json
+
+            return json.loads(maybe_json)
+        except Exception:
+            return None
+    return maybe_json
+
+
+def _extract_dependency_names_from_requirements(text: str) -> List[str]:
+    if not text:
+        return []
+    names: List[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("-r") or line.startswith("--requirement"):
+            continue
+        if line.startswith("-"):
+            continue
+        # Drop environment markers and version pins; keep base name.
+        base = line.split(";")[0].strip()
+        for sep in ["==", ">=", "<=", "~=", "!=", ">", "<"]:
+            if sep in base:
+                base = base.split(sep)[0].strip()
+                break
+        if base:
+            names.append(base)
+    # De-dupe while preserving order.
+    seen = set()
+    out: List[str] = []
+    for n in names:
+        if n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
+
+
+def _extract_dependency_names_from_package_json(text: str) -> List[str]:
+    if not text:
+        return []
+    try:
+        import json
+
+        data = json.loads(text)
+        deps = data.get("dependencies") or {}
+        dev_deps = data.get("devDependencies") or {}
+        names = list(deps.keys()) + list(dev_deps.keys())
+        # De-dupe while preserving order.
+        seen = set()
+        out: List[str] = []
+        for n in names:
+            if n and n not in seen:
+                seen.add(n)
+                out.append(n)
+        return out
+    except Exception:
+        return []
+
+
+def _build_user_messages(
+    *,
+    prompt: str,
+    conversation_history: Optional[List[Dict[str, Any]]],
+    selected_components: Optional[List[Dict[str, Any]]],
+    project_context: Optional[Dict[str, Any]] = None,
+) -> List:
+    import os
+
+    # Default to no chunking per request; can be overridden by env.
+    try:
+        chunk_size = int(os.getenv("MODEL_INPUT_CHUNK_SIZE", "0") or "0")
+    except Exception:
+        chunk_size = 0
+
+    separator_line = os.getenv(
+        "MODEL_INPUT_SEPARATOR_LINE",
+        "--------------------------------------------------------------------------------------------------",
+    )
+    return build_user_messages(
+        prompt=prompt,
+        conversation_history=conversation_history,
+        selected_components=selected_components,
+        project_context=project_context,
+        chunk_size=chunk_size,
+        separator_line=separator_line,
+    )
 
 
 async def generate_code_v2(
@@ -108,6 +207,43 @@ async def generate_code_v2(
                         'content': prompt,
                     }
                 )
+
+                # Persist the component attachments for this user message.
+                # This is what allows the UI/history to answer: "which bubble had which components?"
+                if selected_components:
+                    def _min_comp(c: Dict[str, Any]) -> Dict[str, Any]:
+                        return {
+                            "id": c.get("id"),
+                            "variantName": c.get("variantName") or c.get("name") or c.get("id"),
+                            "category": c.get("category"),
+                            "style": c.get("style"),
+                            "theme": c.get("theme"),
+                            "layout": c.get("layout"),
+                        }
+
+                    safe_components = [
+                        _min_comp(c)
+                        for c in selected_components
+                        if isinstance(c, dict) and c.get("id")
+                    ][:20]
+
+                    try:
+                        await db.activity.create(
+                            data={
+                                "messageId": user_message.id,
+                                "type": "selected_components",
+                                "key": "attached",
+                                "content": Json(
+                                    {
+                                        "selected_components": safe_components,
+                                        "count": len(safe_components),
+                                    }
+                                ),
+                            }
+                        )
+                    except Exception:
+                        # Non-fatal; message history will just omit attachment labels.
+                        pass
                 
                 # Create assistant message placeholder
                 assistant_message = await db.message.create(
@@ -136,37 +272,215 @@ async def generate_code_v2(
                     
         except Exception:
             pass  # Non-fatal - continue without project context
+
+    # Build extra context to send to the model.
+    # IMPORTANT: keep each enrichment in its own try/except so one failure doesn't
+    # wipe all context (this was causing project_context_msgs=0 in logs).
+    project_context: Dict[str, Any] = {}
+
+    # Last 5 user library components (saved by the user). This is the user's actual library
+    # source of truth (user_components join table), not Component.userId.
+    if user_id:
+        try:
+            rows = await db.query_raw(
+                'SELECT c."id", c."category", c."layout", c."style", c."theme", c."variantName", '
+                'c."visualDensity", c."description", c."reactCode", c."structureJson" '
+                'FROM "user_components" uc '
+                'JOIN "components" c ON c."id" = uc."componentId" '
+                'WHERE uc."userId" = $1 '
+                'ORDER BY uc."savedAt" DESC '
+                'LIMIT 5',
+                user_id,
+            )
+
+            recent_components: List[Dict[str, Any]] = []
+            for row in (rows or []):
+                structure = row.get("structureJson")
+                if isinstance(structure, str):
+                    structure = _safe_json_loads(structure) or {}
+                offline_html = ""
+                if isinstance(structure, dict):
+                    offline_html = str(structure.get("offlineHtml") or "")
+                recent_components.append(
+                    {
+                        "id": row.get("id"),
+                        "variantName": row.get("variantName"),
+                        "category": row.get("category"),
+                        "layout": row.get("layout"),
+                        "style": row.get("style"),
+                        "theme": row.get("theme"),
+                        "visualDensity": row.get("visualDensity"),
+                        "description": row.get("description"),
+                        "reactCode": row.get("reactCode") or "",
+                        "offlineHtml": offline_html,
+                    }
+                )
+            if recent_components:
+                project_context["recent_user_components"] = recent_components
+        except Exception:
+            # Non-fatal; just omit this enrichment.
+            pass
+
+    if project_id:
+        # Project file names (from DB-synced ProjectFile table).
+        try:
+            files = await db.projectfile.find_many(
+                where={"projectId": project_id},
+                order={"updatedAt": "desc"},
+                take=200,
+            )
+            project_context["project_files"] = [
+                f.path for f in (files or []) if getattr(f, "path", None)
+            ]
+        except Exception:
+            pass
+
+        # Last 5 edited files with content.
+        try:
+            # Safety: avoid sending common secret/env files.
+            recent_file_rows = await db.projectfile.find_many(
+                where={"projectId": project_id},
+                order={"updatedAt": "desc"},
+                take=20,
+            )
+            recent_files: List[Dict[str, Any]] = []
+            for row in (recent_file_rows or []):
+                path = getattr(row, "path", "") or ""
+                if not path:
+                    continue
+                lower = path.lower()
+                if lower.startswith(".env") or "/.env" in lower:
+                    continue
+                if "secret" in lower or "credentials" in lower:
+                    continue
+                if lower.startswith("node_modules/") or "/node_modules/" in lower:
+                    continue
+                recent_files.append(
+                    {"path": path, "content": getattr(row, "content", "") or ""}
+                )
+                if len(recent_files) >= 5:
+                    break
+            if recent_files:
+                project_context["recent_files"] = recent_files
+        except Exception:
+            pass
+
+        # Last 5 project component files (best-effort heuristic).
+        try:
+            rows = await db.query_raw(
+                'SELECT pf."path", pf."content" '
+                'FROM "project_file" pf '
+                'WHERE pf."projectId" = $1 '
+                'AND (pf."path" ILIKE $2 OR pf."path" ILIKE $3) '
+                'ORDER BY pf."updatedAt" DESC '
+                'LIMIT 10',
+                project_id,
+                '%/components/%',
+                'components/%',
+            )
+
+            component_files: List[Dict[str, Any]] = []
+            for row in (rows or []):
+                path = str(row.get("path") or "").strip()
+                if not path:
+                    continue
+                lower = path.lower()
+                if not (lower.endswith(".tsx") or lower.endswith(".jsx") or lower.endswith(".ts") or lower.endswith(".js")):
+                    continue
+                if lower.startswith("node_modules/") or "/node_modules/" in lower:
+                    continue
+                if lower.startswith(".env") or "/.env" in lower:
+                    continue
+                component_files.append({"path": path, "content": row.get("content") or ""})
+                if len(component_files) >= 5:
+                    break
+            if component_files:
+                project_context["recent_project_component_files"] = component_files
+        except Exception:
+            pass
+
+        # Dependency names from common manifests.
+        try:
+            manifest_rows = await db.projectfile.find_many(
+                where={
+                    "projectId": project_id,
+                    "path": {"in": ["package.json", "requirements.txt", "pyproject.toml"]},
+                },
+            )
+            dep_names: List[str] = []
+            for row in (manifest_rows or []):
+                path = getattr(row, "path", "")
+                content = getattr(row, "content", "") or ""
+                if path == "requirements.txt":
+                    dep_names.extend(_extract_dependency_names_from_requirements(content))
+                elif path == "package.json":
+                    dep_names.extend(_extract_dependency_names_from_package_json(content))
+                elif path == "pyproject.toml":
+                    if content:
+                        dep_names.append("pyproject.toml (present)")
+
+            # De-dupe while preserving order.
+            seen = set()
+            deduped: List[str] = []
+            for n in dep_names:
+                if n and n not in seen:
+                    seen.add(n)
+                    deduped.append(n)
+            if deduped:
+                project_context["dependency_names"] = deduped
+        except Exception:
+            pass
     
     # =========================================================================
-    # PHASE 3: BUILD MESSAGE HISTORY
+    # PHASE 3: BUILD USER MESSAGES (system prompt is separate)
     # =========================================================================
-    
-    messages_list = []
-    
-    # Add conversation history
-    if conversation_history:
-        for msg in conversation_history:
-            role = msg.get('role', 'user')
-            content = msg.get('content', '')
-            if role == 'user':
-                messages_list.append(HumanMessage(content=content))
-            elif role == 'assistant':
-                messages_list.append(AIMessage(content=content))
-    
-    # Build enhanced prompt
-    enhanced_prompt = prompt
-    
-    # Add selected components context
-    if selected_components:
-        components_context = "\n\n📚 USER'S SELECTED COMPONENTS:\n"
-        for comp in selected_components[:5]:  # Limit to 5
-            name = comp.get('name', 'Unnamed')
-            code = comp.get('code', '')[:500]  # Truncate
-            components_context += f"\n### {name}\n```tsx\n{code}\n```\n"
-        enhanced_prompt = components_context + "\n\n" + prompt
-    
-    # Add current prompt
-    messages_list.append(HumanMessage(content=enhanced_prompt))
+
+    messages_list = _build_user_messages(
+        prompt=prompt,
+        conversation_history=conversation_history,
+        selected_components=selected_components,
+        project_context=project_context or None,
+    )
+
+    # Optional debug: explain why the agent receives N messages.
+    # Enable with DEBUG_MODEL_INPUT=1 (kept off by default to avoid noisy logs).
+    try:
+        import os
+
+        if os.getenv("DEBUG_MODEL_INPUT") == "1":
+            from langchain_core.messages import HumanMessage as _HM, AIMessage as _AM
+
+            total = len(messages_list)
+            human = sum(1 for m in messages_list if isinstance(m, _HM))
+            ai = sum(1 for m in messages_list if isinstance(m, _AM))
+
+            def _starts_with(prefix: str) -> int:
+                c = 0
+                for m in messages_list:
+                    if isinstance(m, _HM):
+                        txt = getattr(m, "content", "") or ""
+                        if isinstance(txt, str) and txt.startswith(prefix):
+                            c += 1
+                return c
+
+            recent_blocks = _starts_with("RECENT USER COMPONENT")
+            recent_project_component_blocks = _starts_with("RECENT PROJECT COMPONENT FILE")
+            selected_blocks = _starts_with("USER SELECTED COMPONENT")
+            project_blocks = _starts_with("PROJECT CONTEXT")
+
+            logger.info(
+                "🧾 Model input messages: total=%s human=%s ai=%s recent_component_msgs=%s recent_project_component_msgs=%s selected_component_msgs=%s project_context_msgs=%s history_msgs=%s final_prompt=1",
+                total,
+                human,
+                ai,
+                recent_blocks,
+                recent_project_component_blocks,
+                selected_blocks,
+                project_blocks,
+                max(total - recent_blocks - selected_blocks - project_blocks - 1, 0),
+            )
+    except Exception:
+        pass
     
     # =========================================================================
     # PHASE 4: INITIALIZE AGENT WITH LANGGRAPH CHECKPOINTER
@@ -314,10 +628,9 @@ async def generate_code_v2(
             except Exception:
                 pass  # Non-fatal
     
-    except Exception as e:
-        # Yield error event
-        from src.lib.agent_streaming import format_sse
-        yield format_sse("error", {"error": str(e)})
+    except Exception:
+        # Propagate so the JobService can mark the job FAILED and handle billing correctly.
+        raise
 
 
 # ============================================================================

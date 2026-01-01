@@ -85,6 +85,7 @@ model User {
   pointTransactions  PointTransaction[]
   sessions           Session[]
   user_components    user_components[]
+  websiteTemplateScrapeRuns WebsiteTemplateScrapeRun[]
 
   @@map("user")
 }
@@ -313,6 +314,146 @@ model Website {
   designSystems DesignSystem[]
 
   @@map("websites")
+}
+
+// =====================================================
+// WEBSITE / LANDING PAGE TEMPLATE LIBRARY
+// =====================================================
+
+model WebsiteTemplate {
+  id           String   @id @default(cuid())
+  label        String
+  // Legacy in-DB HTML (kept for backward compatibility; new scrapes store in GCS).
+  html         String?  @db.Text
+
+  // Preferred storage for full HTML (GCS object path/key)
+  htmlStorageKey String?
+  htmlSizeBytes  Int?
+  htmlSha256     String?
+  htmlPreview    String? @db.Text
+  description  String?  @db.Text
+
+  // High-level design metadata (used for filtering + prompting)
+  theme        String?
+  design       String?
+  style        String?
+  colorPalette Json?
+  typography   Json?
+  vectorHints  Json?
+
+  // Categorization
+  industries   String[]
+  tags         String[]
+
+  // Optional provenance/media
+  sourceUrl    String?
+  screenshot   String?
+
+  // Semantic retrieval (pgvector). Generated/managed outside Prisma.
+  embedding    Unsupported("vector")?
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  scrapeTasks  WebsiteTemplateScrapeTask[]
+
+  @@index([theme])
+  @@index([style])
+  @@index([createdAt])
+  @@map("website_templates")
+}
+
+// =====================================================
+// ADMIN WEBSITE TEMPLATE SCRAPER (Runs / Tasks / Logs)
+// =====================================================
+
+enum WebsiteTemplateScrapeRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum WebsiteTemplateScrapeTaskStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum WebsiteTemplateScrapeLogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+model WebsiteTemplateScrapeRun {
+  id              String                        @id @default(cuid())
+  createdByUserId String
+  status          WebsiteTemplateScrapeRunStatus @default(PENDING)
+  concurrency     Int                           @default(5)
+
+  totalTasks      Int                           @default(0)
+  succeededTasks  Int                           @default(0)
+  failedTasks     Int                           @default(0)
+
+  createdAt       DateTime                      @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+
+  createdBy       User                          @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  tasks           WebsiteTemplateScrapeTask[]
+  logs            WebsiteTemplateScrapeLog[]
+
+  @@index([createdByUserId, createdAt])
+  @@index([status, createdAt])
+  @@map("website_template_scrape_runs")
+}
+
+model WebsiteTemplateScrapeTask {
+  id                 String                         @id @default(cuid())
+  runId              String
+  url                String
+  status             WebsiteTemplateScrapeTaskStatus @default(PENDING)
+  attemptCount       Int                            @default(0)
+  error              String?                        @db.Text
+
+  // Storage keys written during scraping
+  htmlStorageKey       String?
+  screenshotStorageKey String?
+
+  websiteTemplateId  String?
+
+  createdAt          DateTime                       @default(now())
+  startedAt          DateTime?
+  completedAt        DateTime?
+
+  run               WebsiteTemplateScrapeRun        @relation(fields: [runId], references: [id], onDelete: Cascade)
+  websiteTemplate   WebsiteTemplate?                @relation(fields: [websiteTemplateId], references: [id], onDelete: SetNull)
+  logs              WebsiteTemplateScrapeLog[]
+
+  @@index([runId, status])
+  @@index([status, createdAt])
+  @@map("website_template_scrape_tasks")
+}
+
+model WebsiteTemplateScrapeLog {
+  id        String                      @id @default(cuid())
+  runId     String
+  taskId    String?
+  level     WebsiteTemplateScrapeLogLevel @default(INFO)
+  message   String                      @db.Text
+  createdAt DateTime                    @default(now())
+
+  run       WebsiteTemplateScrapeRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  task      WebsiteTemplateScrapeTask?  @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([runId, createdAt])
+  @@index([taskId, createdAt])
+  @@map("website_template_scrape_logs")
 }
 
 model DesignSystem {

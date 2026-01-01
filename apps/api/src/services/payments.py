@@ -358,13 +358,8 @@ class PaymentsService:
             
             # Check if this subscription has already been processed
             # Use subscription_id as the unique key since it's stable across all webhook events
-            existing_payment = await self.db.payment.find_first(
-                where={
-                    "metadata": {
-                        "path": ["subscription_id"],
-                        "equals": subscription_id
-                    }
-                }
+            existing_payment = await self.db.payment.find_unique(
+                where={"dodoPaymentId": subscription_id}
             )
             if existing_payment:
                 logger.info(f"Subscription {subscription_id} already processed, skipping duplicate webhook")
@@ -446,13 +441,8 @@ class PaymentsService:
         
         # Check if this subscription has already been processed
         # Use subscription_id as the unique key since it's stable across all webhook events
-        existing_payment = await self.db.payment.find_first(
-            where={
-                "metadata": {
-                    "path": ["subscription_id"],
-                    "equals": subscription_id
-                }
-            }
+        existing_payment = await self.db.payment.find_unique(
+            where={"dodoPaymentId": subscription_id}
         )
         if existing_payment:
             logger.info(f"Subscription {subscription_id} already processed, skipping duplicate webhook")

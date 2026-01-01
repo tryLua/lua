@@ -282,7 +282,9 @@ export default function EditorWorkspace({
               chatInput={chatInput}
               setChatInput={setChatInput}
               isLoading={isLoading}
-              onSend={() => handleSend()}
+              onSend={(text, selectedComponents) =>
+                handleSend(text, selectedComponents)
+              }
               onStop={handleStop}
             />
           </div>

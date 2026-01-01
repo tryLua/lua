@@ -109,6 +109,17 @@ class Config:
     GCP_CREDENTIALS_JSON: str = os.getenv("GCP_CREDENTIALS_JSON", "")
     # Bucket name
     GCP_STORAGE_BUCKET: str = os.getenv("GCP_STORAGE_BUCKET", "")
+
+    # =========================================================================
+    # ADMIN
+    # =========================================================================
+    # Comma-separated list of admin emails allowed to access admin-only endpoints.
+    # Example: "admin@company.com,ops@company.com"
+    ADMIN_EMAILS: List[str] = [
+        email.strip().lower()
+        for email in os.getenv("ADMIN_EMAILS", "").split(",")
+        if email.strip()
+    ]
     
     # =========================================================================
     # PRICING (Credits System)

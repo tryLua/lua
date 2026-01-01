@@ -50,9 +50,7 @@
         {
             "resources": [
                 "selector.js",
-                "ui.js",
-                "global-scanner.js",
-                "jsx-converter.js"
+                "ui.js"
             ],
             "matches": [
                 "<all_urls>"

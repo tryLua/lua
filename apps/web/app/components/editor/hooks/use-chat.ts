@@ -168,6 +168,10 @@ export function useChat({
                 content: act.content,
               }));
 
+              const selectedComponentsFromDb =
+                activities.find((a: any) => a.type === "selected_components")
+                  ?.content?.selected_components || undefined;
+
               // Log activities for debugging
               if (activities.length > 0) {
                 console.log(
@@ -200,6 +204,9 @@ export function useChat({
                 timestamp: new Date(
                   msg.createdAt || msg.created_at || Date.now(),
                 ),
+                selectedComponents: Array.isArray(selectedComponentsFromDb)
+                  ? selectedComponentsFromDb
+                  : undefined,
                 activities: activities,
                 thinkingBlocks: thinkingBlocks,
                 status: "completed" as const,
@@ -650,6 +657,45 @@ export function useChat({
               );
             }
           }
+        } else if (data.type === "agent_retry") {
+          const attempt = Number(payload?.attempt ?? 1);
+          const maxAttempts = Number(payload?.max_attempts ?? 2);
+          const reason = String(payload?.reason ?? "");
+
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === getCurrentMsgId()
+                ? {
+                    ...msg,
+                    content:
+                      msg.content +
+                      `\n\n_Retrying automatically (${attempt}/${maxAttempts})${reason ? `: ${reason}` : ""}_\n\n`,
+                  }
+                : msg,
+            ),
+          );
+        } else if (data.type === "credits_exhausted") {
+          const reserved = Number(payload?.reserved_credits ?? 0);
+          const used = Number(payload?.estimated_credits_used ?? 0);
+
+          toast({
+            variant: "error",
+            title: "Credits exhausted",
+            message: "Please add credits to continue.",
+          });
+
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === getCurrentMsgId()
+                ? {
+                    ...msg,
+                    content:
+                      msg.content +
+                      `\n\n**Credits exhausted** (used ~${used.toFixed(2)} / reserved ${reserved.toFixed(2)}).\nPlease add credits to continue.\n\n`,
+                  }
+                : msg,
+            ),
+          );
         } else if (data.type === "content" && payload?.text) {
           setMessages((prev) =>
             prev.map((msg) =>
@@ -826,6 +872,10 @@ export function useChat({
       role: "user",
       timestamp: new Date(),
       status: "completed",
+      selectedComponents:
+        selectedComponents && selectedComponents.length > 0
+          ? selectedComponents
+          : undefined,
     };
 
     setChatInput("");

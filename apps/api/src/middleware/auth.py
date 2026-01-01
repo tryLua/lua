@@ -40,8 +40,24 @@ async def verify_session(session_token: str, request_id: Optional[str] = None) -
         # - UserID->UserData (Mutable, short TTL, invalidatable)
         session_cache_key = f"session:{token_part}"
         t0 = time.perf_counter()
-        user_id = await redis_client.get(session_cache_key)
+        cached_session_value = await redis_client.get(session_cache_key)
         redis_session_get_ms = (time.perf_counter() - t0) * 1000.0
+
+        # If we already cached the full user payload under the session key,
+        # we can skip the second Redis lookup entirely.
+        if isinstance(cached_session_value, dict) and cached_session_value.get("user_id"):
+            total_ms = (time.perf_counter() - start_total) * 1000.0
+            if total_ms >= 250:
+                rid = request_id or "-"
+                logger.info(
+                    "⏱️  [%s] auth.verify_session(cache_hit_fast): redis_session_get=%.1fms total=%.1fms",
+                    rid,
+                    redis_session_get_ms,
+                    total_ms,
+                )
+            return cached_session_value
+
+        user_id = cached_session_value
 
         if not user_id:
             logger.debug(f"Looking up session token: {token_part[:10]}...")
@@ -103,6 +119,22 @@ async def verify_session(session_token: str, request_id: Optional[str] = None) -
             "name": user.name,
             "plan": user.plan
         }
+
+        # Optional optimization: also cache the full user payload under the session key.
+        # This avoids a second Redis GET on future requests.
+        try:
+            await redis_client.set(
+                session_cache_key,
+                user_data,
+                ex=Config.REDIS_USER_AUTH_TTL_SECONDS,
+            )
+        except Exception as exc:
+            # Redis failure here should not break authentication.
+            logger.exception(
+                "Failed to cache session user_data in Redis under key %s: %s",
+                session_cache_key,
+                exc,
+            )
         
         # Cache User Data (shorter TTL; configurable)
         t5 = time.perf_counter()
@@ -193,6 +225,19 @@ async def get_optional_user(
         return await get_current_user(request, credentials)
     except HTTPException:
         return None
+
+
+async def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    """Admin-only dependency based on an email allowlist."""
+    admin_emails = {e.lower() for e in (Config.ADMIN_EMAILS or [])}
+    if not admin_emails:
+        raise HTTPException(status_code=403, detail="Admin access is not configured")
+
+    email = (current_user.get("email") or "").lower()
+    if email not in admin_emails:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    return current_user
 
 
 def require_ownership(user_id_param: str = "user_id"):

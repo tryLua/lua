@@ -1,43 +1,5 @@
-/**
- * Component Specification Generator v2 - FULL CONTEXT
- * 
- * Captures COMPLETE context for LLM recreation:
- * - Full CSS for every element
- * - All border details
- * - Complete animation CSS and inline styles
- * - @keyframes from stylesheets
- */
-
-// ============================================================================
-// MAIN EXPORT
-// ============================================================================
-
-export function generateComponentSpec(element, componentName = 'Component') {
-    const spec = [];
-
-    spec.push(`╔══════════════════════════════════════════════════════════════════════════════╗`);
-    spec.push(`║  COMPONENT: ${componentName.padEnd(65)}║`);
-    spec.push(`╚══════════════════════════════════════════════════════════════════════════════╝`);
-    spec.push('');
-
-    // 1. Component Overview
-    spec.push('═══ OVERVIEW ═══');
-    spec.push(`Type: ${detectType(element)}`);
-    spec.push(`Dimensions: ${Math.round(element.offsetWidth)}px × ${Math.round(element.offsetHeight)}px`);
-    spec.push('');
-
-    // 2. Design Tokens (colors, fonts)
-    spec.push('═══ DESIGN TOKENS ═══');
-    const tokens = extractDesignTokens(element);
-    spec.push(`Fonts: ${tokens.fonts.join(', ') || 'system default'}`);
-    spec.push(`Background Colors: ${tokens.bgColors.join(', ')}`);
-    spec.push(`Text Colors: ${tokens.textColors.join(', ')}`);
-    spec.push(`Border Colors: ${tokens.borderColors.join(', ') || 'none'}`);
-    spec.push('');
-
-    // 3. All Borders in Component
-    spec.push('═══ BORDERS ═══');
-    const borders = extractAllBorders(element);
+// NOTE: Spec generation is no longer supported.
+/*
     if (borders.length > 0) {
         for (const b of borders) {
             spec.push(`${b.element}: ${b.border}`);
@@ -305,7 +267,7 @@ function extractCompleteCSSTree(element, depth) {
     // Include inline style if present (contains animation state!)
     const inlineStyle = element.getAttribute('style');
     if (inlineStyle) {
-        lines.push(`${indent}  /* INLINE STYLE: ${inlineStyle} */`);
+        lines.push(`${indent}  /* INLINE STYLE: ${inlineStyle} * /`);
     }
 
     lines.push(`${indent}}`);
@@ -537,6 +499,11 @@ function detectType(element) {
     return 'Component';
 }
 
-// Export with the name that selector.js expects
+*/
+
+export function generateComponentSpec() {
+    throw new Error('Component spec generation is disabled in this extension build');
+}
+
 export const generateComponentOutput = generateComponentSpec;
 export default { generateComponentSpec, generateComponentOutput };
