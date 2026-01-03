@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { CornerDownLeft, Library, X } from "lucide-react";
 import { authClient } from "~/utils/auth-client";
 import { componentsApi } from "~/api/endpoints/components";
@@ -27,6 +27,15 @@ export function ChatInput({
   const [selectedComponents, setSelectedComponents] = useState<Component[]>([]);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
   const libraryButtonRef = useRef<HTMLButtonElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-resize textarea
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
+    }
+  }, [chatInput]);
 
   const handleSend = () => {
     onSend(undefined, selectedComponents);
@@ -129,11 +138,13 @@ export function ChatInput({
         )}
 
         <textarea
+          ref={textareaRef}
           value={chatInput}
           onChange={(e) => setChatInput(e.target.value)}
           onKeyDown={onKeyDown}
           placeholder="Ask Lua to edit or generate code..."
           disabled={isLoading}
+          rows={1}
           className="min-h-10 w-full resize-none bg-transparent px-2 py-1 text-xs font-light text-white placeholder:text-neutral-600 focus:outline-none disabled:opacity-50"
         />
         <div className="flex items-center justify-between px-1 pt-1">

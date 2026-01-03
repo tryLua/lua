@@ -352,15 +352,55 @@ model WebsiteTemplate {
   // Semantic retrieval (pgvector). Generated/managed outside Prisma.
   embedding    Unsupported("vector")?
 
+  // The exact text document that was embedded into `embedding`.
+  // Stored for debugging/auditing and to reproduce embeddings deterministically.
+  embeddingDocument String? @db.Text
+
+  // Clone Agent status - tracks conversion of HTML to React/Tailwind components
+  cloneStatus      CloneStatus?
+  cloneStartedAt   DateTime?
+  cloneCompletedAt DateTime?
+  cloneError       String?      @db.Text
+  cloneThreadId    String?      // LangGraph checkpoint thread ID for observability
+
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   scrapeTasks  WebsiteTemplateScrapeTask[]
+  components   WebsiteTemplateComponent[]
 
   @@index([theme])
   @@index([style])
   @@index([createdAt])
+  @@index([cloneStatus])
   @@map("website_templates")
+}
+
+// Clone status for tracking HTML → React/Tailwind conversion
+enum CloneStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+// Stores the converted React/Tailwind component files for a template
+model WebsiteTemplateComponent {
+  id                  String   @id @default(cuid())
+  websiteTemplateId   String
+  filePath            String   // e.g., "components/Hero.tsx", "app/page.tsx"
+  content             String   @db.Text
+  fileType            String   // "tsx" | "css" | "json" | "ts"
+  order               Int      @default(0)
+  description         String?  @db.Text
+  createdAt           DateTime @default(now())
+  
+  websiteTemplate     WebsiteTemplate @relation(fields: [websiteTemplateId], references: [id], onDelete: Cascade)
+  
+  @@unique([websiteTemplateId, filePath])
+  @@index([websiteTemplateId])
+  @@map("website_template_components")
 }
 
 // =====================================================
@@ -395,6 +435,9 @@ model WebsiteTemplateScrapeRun {
   createdByUserId String
   status          WebsiteTemplateScrapeRunStatus @default(PENDING)
   concurrency     Int                           @default(5)
+
+  // If true, keep images/videos in captured HTML (base64 data: is still stripped).
+  includeMedia    Boolean                       @default(false)
 
   totalTasks      Int                           @default(0)
   succeededTasks  Int                           @default(0)
@@ -482,6 +525,7 @@ model Component {
   theme                ComponentTheme
   screenshot           String?
   variantName          String
+  description          String?                @db.Text
   visualDensity        VisualDensity          @default(MEDIUM)
   hasImage             Boolean                @default(false)
   hasVideo             Boolean                @default(false)

@@ -12,6 +12,7 @@ from src.middleware import SecurityHeadersMiddleware
 from src.routers import health, projects, users, payments, generation, extension, components, admin_scrapes, admin_library
 from src.services.pubsub import PostgresPubSub
 from src.utils.logging import configure_logging, get_logger, bind_log_context, reset_log_context
+from src.config.settings import Config
 
 configure_logging()
 logger = get_logger("api")
@@ -106,6 +107,19 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup():
+    # Log effective AI config (no secrets) so auth issues are diagnosable.
+    try:
+        logger.info(
+            "AI config: provider=%s model=%s vertex_project=%s vertex_location=%s gemini_key_set=%s",
+            Config.AI_PROVIDER,
+            Config.MODEL_NAME,
+            (Config.VERTEXAI_PROJECT or ""),
+            (Config.VERTEXAI_LOCATION or ""),
+            bool(Config.GEMINI_API_KEY),
+        )
+    except Exception:
+        pass
+
     await connect_db()
     
     # Reset stuck jobs on server startup

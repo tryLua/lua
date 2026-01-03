@@ -2,7 +2,7 @@ import { Link } from "react-router";
 
 export default function Footer() {
   return (
-    <footer className="flex h-10 w-full items-center justify-between border-t border-neutral-800 bg-black text-white">
+    <footer className="flex h-10 w-full items-center justify-between border-t border-neutral-800 bg-black/50 text-white backdrop-blur-md">
       <div className="flex h-full items-center justify-center divide-x divide-neutral-800 text-sm lowercase">
         <Link
           to="/help"

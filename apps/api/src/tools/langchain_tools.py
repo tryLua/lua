@@ -7,11 +7,20 @@ from src.tools.actions import save_content, read_content, run_command
 class CreateOrUpdateFilesInput(BaseModel):
     files: List[dict] = Field(..., description="List of files to create or update. Each item must have 'path' (relative) and 'content'.")
 
+    class Config:
+        arbitrary_types_allowed = True
+
 class ReadFilesInput(BaseModel):
     paths: List[str] = Field(..., description="List of relative paths to read.")
 
+    class Config:
+        arbitrary_types_allowed = True
+
 class TerminalInput(BaseModel):
     command: str = Field(..., description="Shell command to execute.")
+
+    class Config:
+        arbitrary_types_allowed = True
 
 class E2BToolSet:
     def __init__(self, sandbox: Sandbox):

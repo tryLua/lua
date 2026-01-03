@@ -4,6 +4,7 @@ export default [
   index("routes/home.tsx"),
   route("editor", "routes/editor.tsx"),
   route("admin/scrapes", "routes/admin.scrapes.tsx"),
+  route("admin/clone-monitor/:runId", "routes/admin.clone-monitor.$runId.tsx"),
   route("admin/templates", "routes/admin.templates.tsx"),
   route("admin/templates/preview/:id", "routes/admin.templates.preview.tsx"),
   route("admin/components", "routes/admin.components.tsx"),

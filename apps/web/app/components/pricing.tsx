@@ -4,9 +4,7 @@ import { tokens } from "~/styles/tokens";
 
 export default function Pricing() {
   return (
-    <section
-      className={cn("w-full px-4 py-20 pb-24", tokens.colors.background.root)}
-    >
+    <section className={cn("w-full px-4 py-20 pb-24")}>
       <div className="mx-auto max-w-5xl">
         <div className="mb-10 flex flex-col items-center text-center">
           <h2
@@ -110,7 +108,6 @@ export default function Pricing() {
             className={cn(
               "flex flex-col border p-6 md:order-1",
               tokens.colors.border.subtle,
-              tokens.colors.background.root,
             )}
           >
             <div className="mb-6">

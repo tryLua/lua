@@ -56,9 +56,10 @@ class ModelConfig:
     max_tokens: int            # Maximum output tokens
     supports_streaming: bool
     supports_vision: bool
-    
     # Rate limits (requests per minute)
     rpm_limit: int
+    
+    supports_thinking: bool = False  # Default to False
 
 
 # =====================================================
@@ -80,6 +81,7 @@ def _build_models() -> dict[str, ModelConfig]:
             max_tokens=_get_int("AI_GEMINI_2_0_FLASH_MAX_TOKENS", 8192),
             supports_streaming=True,
             supports_vision=True,
+            supports_thinking=True,
             rpm_limit=_get_int("AI_GEMINI_2_0_FLASH_RPM_LIMIT", 60),
         ),
         
@@ -95,6 +97,7 @@ def _build_models() -> dict[str, ModelConfig]:
             max_tokens=_get_int("AI_FREE_MAX_TOKENS", 8192),
             supports_streaming=True,
             supports_vision=True,
+            supports_thinking=True,
             rpm_limit=_get_int("AI_FREE_RPM_LIMIT", 60),
         ),
         
@@ -110,6 +113,7 @@ def _build_models() -> dict[str, ModelConfig]:
             max_tokens=_get_int("AI_PRO_MAX_TOKENS", 16384),
             supports_streaming=True,
             supports_vision=True,
+            supports_thinking=True,
             rpm_limit=_get_int("AI_PRO_RPM_LIMIT", 30),
         ),
     }

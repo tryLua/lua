@@ -22,7 +22,34 @@ class Config:
     # =========================================================================
     # AI & SANDBOX
     # =========================================================================
+    # Which backend to use for Google Gemini models.
+    # - gemini: Gemini Developer API (API key)
+    # - vertexai: Vertex AI (GCP project/location + service account/ADC)
+    AI_PROVIDER: str = os.getenv("AI_PROVIDER", "gemini").strip().lower()
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    # Optional provider-specific model overrides. If unset, falls back to AI_MODEL_NAME.
+    GEMINI_MODEL_NAME: str = os.getenv("GEMINI_MODEL_NAME", "")
+    # Vertex AI configuration (used when AI_PROVIDER=vertexai)
+    # Credentials can be provided via ADC (recommended) or via VERTEXAI_CREDENTIALS_JSON.
+    VERTEXAI_PROJECT: str = os.getenv("VERTEXAI_PROJECT", os.getenv("GOOGLE_CLOUD_PROJECT", ""))
+    # Vertex AI is regional. If you don't set it, we default to us-central1.
+    # You can override with VERTEXAI_LOCATION or GOOGLE_CLOUD_LOCATION.
+    VERTEXAI_LOCATION: str = os.getenv(
+        "VERTEXAI_LOCATION",
+        os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1"),
+    )
+    VERTEXAI_MODEL_NAME: str = os.getenv("VERTEXAI_MODEL_NAME", "")
+    # One of the following is typically used for auth:
+    # - GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json (ADC)
+    # - gcloud auth application-default login (ADC)
+    VERTEXAI_CREDENTIALS_JSON: str = os.getenv("VERTEXAI_CREDENTIALS_JSON", "")
+    VERTEXAI_CREDENTIALS_FILE: str = os.getenv("VERTEXAI_CREDENTIALS_FILE", "")
+
+    # Other providers (optional; used when AI_PROVIDER matches)
+    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_MODEL_NAME: str = os.getenv("OPENAI_MODEL_NAME", "")
+    ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
+    ANTHROPIC_MODEL_NAME: str = os.getenv("ANTHROPIC_MODEL_NAME", "")
     E2B_API_KEY: str = os.getenv("E2B_API_KEY", "")
     TEMPLATE_NAME: str = os.getenv("E2B_TEMPLATE_NAME", "vibe-next3")
     MODEL_NAME: str = os.getenv("AI_MODEL_NAME", "gemini-2.0-flash")
@@ -131,12 +158,47 @@ class Config:
     # TOPUP_SMALL_CREDITS, TOPUP_SMALL_PRICE_CENTS, etc.
     
     @classmethod
+    def validate_llm(cls):
+        """Validate only the configuration required to create an LLM client.
+
+        This intentionally does NOT validate runtime dependencies like DATABASE_URL/E2B_API_KEY,
+        so callers can safely construct an LLM client in isolation (e.g. clone agent, smoke tests).
+        """
+        errors = []
+
+        if cls.AI_PROVIDER == "gemini":
+            if not cls.GEMINI_API_KEY:
+                errors.append("GEMINI_API_KEY is required when AI_PROVIDER=gemini")
+        elif cls.AI_PROVIDER == "vertexai":
+            if not cls.VERTEXAI_PROJECT:
+                errors.append("VERTEXAI_PROJECT (or GOOGLE_CLOUD_PROJECT) is required when AI_PROVIDER=vertexai")
+        elif cls.AI_PROVIDER == "openai":
+            if not cls.OPENAI_API_KEY:
+                errors.append("OPENAI_API_KEY is required when AI_PROVIDER=openai")
+        elif cls.AI_PROVIDER == "anthropic":
+            if not cls.ANTHROPIC_API_KEY:
+                errors.append("ANTHROPIC_API_KEY is required when AI_PROVIDER=anthropic")
+        else:
+            errors.append("AI_PROVIDER must be one of: gemini, vertexai, openai, anthropic")
+
+        if errors:
+            raise ValueError(f"Configuration errors: {', '.join(errors)}")
+
+    @classmethod
     def validate(cls):
         """Validate required environment variables are set."""
         errors = []
-        
-        if not cls.GEMINI_API_KEY:
-            errors.append("GEMINI_API_KEY is required")
+
+        # First validate LLM/provider configuration.
+        try:
+            cls.validate_llm()
+        except ValueError as e:
+            # Preserve the original error messages.
+            msg = str(e)
+            if msg.startswith("Configuration errors:"):
+                msg = msg[len("Configuration errors:") :].strip()
+            errors.extend([x.strip() for x in msg.split(",") if x.strip()])
+
         if not cls.E2B_API_KEY:
             errors.append("E2B_API_KEY is required")
         if not cls.DATABASE_URL:

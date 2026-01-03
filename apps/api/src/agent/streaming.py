@@ -31,7 +31,9 @@ def extract_token_usage(chunk: Dict[str, Any]) -> Tuple[int, int]:
     if 'model' not in chunk:
         return input_tokens, output_tokens
     
-    messages = chunk.get('model', {}).get('messages', [])
+    model_data = chunk.get('model', {})
+    # Safely handle potential LangGraph/DeepAgents state primitives
+    messages = model_data.get('messages', []) if isinstance(model_data, dict) else getattr(model_data, 'messages', [])
     
     for msg in messages:
         # Check for usage_metadata (Gemini's token tracking)
@@ -93,7 +95,9 @@ def check_for_malformed_function_call(chunk: Dict[str, Any]) -> Optional[str]:
     if 'model' not in chunk:
         return None
     
-    messages = chunk.get('model', {}).get('messages', [])
+    model_data = chunk.get('model', {})
+    # Safely handle potential LangGraph/DeepAgents state primitives
+    messages = model_data.get('messages', []) if isinstance(model_data, dict) else getattr(model_data, 'messages', [])
     
     for msg in messages:
         if hasattr(msg, 'response_metadata') and msg.response_metadata:
