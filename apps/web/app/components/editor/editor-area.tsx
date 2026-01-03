@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import type { FileNode } from "./types";
 import { getFileById } from "./utils";
+import { logger } from "~/utils/logger";
 
 // --- Monaco Config ---
 
@@ -87,7 +88,7 @@ export function EditorArea({
         }
       })
       .catch((error) => {
-        console.error("Failed to load Monaco editor", error);
+        logger.error("Failed to load Monaco editor", { error });
       });
     return () => {
       isMounted = false;
@@ -137,7 +138,7 @@ export function EditorArea({
         noSyntaxValidation: false,
       });
     } catch (e) {
-      console.warn("Failed to configure Monaco TS defaults", e);
+      logger.warn("Failed to configure Monaco TS defaults", { error: e });
     }
   };
 

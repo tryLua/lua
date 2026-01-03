@@ -511,7 +511,7 @@ export const uiManager = {
         const bind = (id, event, handler) => {
             const el = get(id);
             if (!el) {
-                console.warn(`UI panel missing #${id}; skipping listener.`);
+                logger.warn(`UI panel missing #${id}; skipping listener.`);
                 return;
             }
             el.addEventListener(event, handler);
@@ -534,14 +534,14 @@ export const uiManager = {
         try {
             chrome.runtime.sendMessage({ action: "checkAuth" }, (response) => {
                 if (chrome.runtime.lastError) {
-                    console.log("Check auth error:", chrome.runtime.lastError.message);
+                    logger.warn("Check auth error", chrome.runtime.lastError.message);
                     this.setAuthCheckingState(false);
                     this.setAuthenticatedState(false);
                     // If context invalidated, we can't do much but maybe show a message if we could
                     return;
                 }
 
-                console.log("checkAuth response:", response);
+                logger.debug("checkAuth response", response);
                 this.setAuthCheckingState(false);
                 if (response && response.isAuthenticated) {
                     this.setAuthenticatedState(true, response.user);
@@ -550,14 +550,14 @@ export const uiManager = {
                 }
             });
         } catch (e) {
-            console.log("Check auth exception:", e);
+            logger.warn("Check auth exception", e);
             this.setAuthCheckingState(false);
             this.setAuthenticatedState(false);
         }
     },
 
     setAuthenticatedState(isAuthenticated, user) {
-        console.log("setAuthenticatedState called with:", { isAuthenticated, user });
+        logger.debug("setAuthenticatedState called with", { isAuthenticated, user });
 
         const root = this.panel || document;
         const authSection = root.querySelector('#cc-auth-section');
@@ -568,7 +568,7 @@ export const uiManager = {
         const authLoading = root.querySelector('#cc-auth-loading');
 
         if (!authSection || !mainContent || !loginBtn || !userInfo || !userStatus || !authLoading) {
-            console.warn('UI elements missing; cannot update auth state.');
+            logger.warn('UI elements missing; cannot update auth state.');
             return;
         }
 
@@ -581,13 +581,13 @@ export const uiManager = {
             mainContent.classList.remove('hidden');
 
             if (user && user.name) {
-                console.log("Setting user name:", user.name);
+                logger.debug("Setting user name", user.name);
                 userStatus.textContent = user.name;
             } else if (user && user.email) {
-                console.log("Setting user email:", user.email);
+                logger.debug("Setting user email", user.email);
                 userStatus.textContent = user.email;
             } else {
-                console.log("No user name or email, showing 'User'");
+                logger.debug("No user name or email, showing 'User'");
                 userStatus.textContent = 'User';
             }
         } else {
@@ -601,11 +601,11 @@ export const uiManager = {
         try {
             chrome.runtime.sendMessage({ action: "login" }, (response) => {
                 if (chrome.runtime.lastError) {
-                    console.error("Login error:", chrome.runtime.lastError.message);
+                    logger.error("Login error", chrome.runtime.lastError.message);
                 }
             });
         } catch (e) {
-            console.error("Login exception:", e);
+            logger.error("Login exception", e);
         }
     },
 
@@ -613,19 +613,19 @@ export const uiManager = {
         try {
             chrome.runtime.sendMessage({ action: "logout" }, (response) => {
                 if (chrome.runtime.lastError) {
-                    console.error("Logout error:", chrome.runtime.lastError.message);
+                    logger.error("Logout error", chrome.runtime.lastError.message);
                     return;
                 }
                 this.setAuthenticatedState(false);
             });
         } catch (e) {
-            console.error("Logout exception:", e);
+            logger.error("Logout exception", e);
         }
     },
 
     async startSelection() {
         if (!chrome.runtime?.id) {
-            console.error("Extension context invalidated");
+            logger.error("Extension context invalidated");
             this.showStatus("Extension updated. Please reload the page.", true);
             return;
         }
@@ -642,7 +642,7 @@ export const uiManager = {
                 const src = chrome.runtime.getURL('selector.js');
                 selectorModule = await import(src);
             } catch (err) {
-                console.error("Failed to load selector module:", err);
+                logger.error("Failed to load selector module", err);
                 this.panel.classList.remove('hidden');
                 this.showStatus("Error loading selector. Please reload page.", true);
                 return;
@@ -677,7 +677,7 @@ export const uiManager = {
             });
 
         } catch (e) {
-            console.error("Start selection exception:", e);
+            logger.error("Start selection exception", e);
             this.showStatus("Error starting selection. Please reload page.", true);
             this.panel.classList.remove('hidden');
         }
@@ -708,7 +708,7 @@ export const uiManager = {
                 timestamp: new Date().toISOString()
             };
 
-            console.log("Saving component:", payload);
+            logger.debug("Saving component", payload);
 
             chrome.runtime.sendMessage({
                 action: "saveComponent",
@@ -719,12 +719,12 @@ export const uiManager = {
                 saveBtn.disabled = false;
 
                 if (chrome.runtime.lastError) {
-                    console.error("Save error:", chrome.runtime.lastError.message);
+                    logger.error("Save error", chrome.runtime.lastError.message);
                     this.showStatus("Error saving component. Please reload page.", true);
                     return;
                 }
 
-                console.log("Save response:", response);
+                logger.debug("Save response", response);
                 if (response && response.success) {
                     this.showStatus("Component saved!", false);
                     setTimeout(() => this.reset(), 2000);
@@ -734,7 +734,7 @@ export const uiManager = {
             });
 
         } catch (e) {
-            console.error("Save exception:", e);
+            logger.error("Save exception", e);
             this.showStatus("Error saving. Please reload page.", true);
         }
     },
@@ -751,7 +751,7 @@ export const uiManager = {
 
             this.showStatus("", false);
         } catch (e) {
-            console.error("Reset exception:", e);
+            logger.error("Reset exception", e);
         }
     },
 

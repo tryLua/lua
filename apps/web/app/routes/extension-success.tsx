@@ -7,18 +7,14 @@ export default function ExtensionSuccess() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    console.log("Extension success page - session data:", session);
-
     // If session is loaded and user is NOT authenticated, redirect to login
     if (!isPending && !session?.user) {
-      console.log("No valid session found, redirecting to login");
       navigate("/login?redirect=extension");
       return;
     }
 
     // Store user data in localStorage when session is available
     if (session?.user) {
-      console.log("Storing user data in localStorage:", session.user);
       localStorage.setItem("luna_user_id", session.user.id);
       localStorage.setItem("luna_user_name", session.user.name || "");
       localStorage.setItem("luna_user_email", session.user.email || "");

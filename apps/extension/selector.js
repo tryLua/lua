@@ -314,13 +314,13 @@ export function startSelectionMode(onCaptureComplete) {
         cleanup();
 
         if (!currentTarget) {
-            console.log("No element selected.");
+            logger.debug("No element selected.");
             onCaptureComplete(null);
             return;
         }
 
-        console.log("✅ CAPTURED ELEMENT:", currentTarget);
-        console.log("📸 Starting full element capture...");
+        logger.debug("CAPTURED ELEMENT", currentTarget);
+        logger.debug("Starting full element capture...");
 
         // Hide overlays
         overlay.style.display = 'none';
@@ -330,10 +330,10 @@ export function startSelectionMode(onCaptureComplete) {
             const dataUrl = await captureFullElement(currentTarget);
 
             const blueprint = await createComponentBlueprint(currentTarget, dataUrl);
-            console.log("✨ Component Blueprint Created ✨");
+            logger.debug("Component Blueprint Created");
             onCaptureComplete(blueprint);
         } catch (err) {
-            console.error("Capture failed:", err);
+            logger.error("Capture failed", err);
             onCaptureComplete(null);
         } finally {
             // Restore overlays (though we're likely done)
@@ -347,7 +347,7 @@ export function startSelectionMode(onCaptureComplete) {
      * This uses chrome.debugger API to capture the exact rendered element from the browser.
      */
     async function captureFullElement(element) {
-        console.log("📸 Using CDP for native node screenshot...");
+        logger.debug("Using CDP for native node screenshot...");
 
         // Check if the target element itself is fixed/sticky
         const targetStyle = window.getComputedStyle(element);
@@ -356,7 +356,7 @@ export function startSelectionMode(onCaptureComplete) {
         // For fixed/sticky elements: just hide OTHER fixed elements, don't modify the target
         // For normal elements: hide all external fixed elements
         const modifiedElements = handleFixedElements(element, isTargetFixed);
-        console.log(`🔧 Modified ${modifiedElements.length} fixed/sticky elements`);
+        logger.debug(`Modified ${modifiedElements.length} fixed/sticky elements`);
 
         // Track if we forced visibility
         let forcedVisibility = null;
@@ -366,9 +366,9 @@ export function startSelectionMode(onCaptureComplete) {
             // Fixed/sticky elements are always visible in the viewport by design
             if (!isTargetFixed) {
                 element.scrollIntoView({ block: 'center', behavior: 'instant' });
-                console.log("📜 Scrolled element into view");
+                logger.debug("Scrolled element into view");
             } else {
-                console.log("📌 Target is fixed/sticky - skipping scroll");
+                logger.debug("Target is fixed/sticky - skipping scroll");
             }
 
             // Wait for render, fonts, and animations to complete
@@ -378,7 +378,7 @@ export function startSelectionMode(onCaptureComplete) {
             // Step 2: Wait for fonts to load
             if (document.fonts && document.fonts.ready) {
                 await document.fonts.ready;
-                console.log("✅ Fonts loaded");
+                logger.debug("Fonts loaded");
             }
 
             // Step 3: Wait for animations (Framer sites have complex transitions)
@@ -394,7 +394,7 @@ export function startSelectionMode(onCaptureComplete) {
             // Check if element is hidden (has 0 dimensions)
             // This commonly happens with responsive 'hidden-*' classes (Framer, Webflow, etc.)
             if (rect.width === 0 || rect.height === 0) {
-                console.warn("⚠️ Element has 0 dimensions - attempting to force visibility...");
+                logger.warn("Element has 0 dimensions - attempting to force visibility...");
 
                 // Try to force the element visible
                 forcedVisibility = forceElementVisible(element);
@@ -410,7 +410,7 @@ export function startSelectionMode(onCaptureComplete) {
                     throw new Error("Element is hidden and cannot be captured. Try selecting a visible element or resizing your browser window.");
                 }
 
-                console.log("✅ Forced element visible");
+                logger.debug("Forced element visible");
             }
 
             const devicePixelRatio = window.devicePixelRatio || 1;
@@ -430,9 +430,9 @@ export function startSelectionMode(onCaptureComplete) {
                 scale: 1
             };
 
-            console.log(`📏 Element viewport bounds: ${rect.width}x${rect.height} at (${rect.left}, ${rect.top})`);
-            console.log(`📍 Page scroll offset: (${scrollX}, ${scrollY})`);
-            console.log(`📐 Final page coords for CDP: (${clip.x}, ${clip.y})`);
+            logger.debug(`Element viewport bounds: ${rect.width}x${rect.height} at (${rect.left}, ${rect.top})`);
+            logger.debug(`Page scroll offset: (${scrollX}, ${scrollY})`);
+            logger.debug(`Final page coords for CDP: (${clip.x}, ${clip.y})`);
 
             // Send message to background script to take CDP screenshot
             const dataUrl = await new Promise((resolve, reject) => {
@@ -456,22 +456,22 @@ export function startSelectionMode(onCaptureComplete) {
                 );
             });
 
-            console.log("✅ CDP screenshot captured successfully");
+            logger.debug("CDP screenshot captured successfully");
             return dataUrl;
 
         } catch (error) {
-            console.error("❌ CDP screenshot failed:", error);
-            console.log("🔄 Falling back to tab capture...");
+            logger.error("CDP screenshot failed", error);
+            logger.debug("Falling back to tab capture...");
             return await captureViaTabScreenshot(element);
         } finally {
             // Restore forced visibility if we modified it
             if (forcedVisibility) {
                 restoreForcedVisibility(forcedVisibility);
-                console.log("👁️ Restored original visibility");
+                logger.debug("Restored original visibility");
             }
             // Always restore modified elements
             restoreModifiedElements(modifiedElements);
-            console.log(`👁️ Restored ${modifiedElements.length} fixed/sticky elements`);
+            logger.debug(`Restored ${modifiedElements.length} fixed/sticky elements`);
         }
     }
 
@@ -513,7 +513,7 @@ export function startSelectionMode(onCaptureComplete) {
                     // If target itself is fixed/sticky, leave it completely alone!
                     // It will be captured as-is at its current viewport position
                     if (isTargetFixed) {
-                        console.log(`📌 Keeping fixed element as-is: ${el.tagName}.${el.className}`);
+                        logger.debug(`Keeping fixed element as-is: ${el.tagName}.${el.className}`);
                         continue; // Don't modify it at all
                     }
 
@@ -537,7 +537,7 @@ export function startSelectionMode(onCaptureComplete) {
                     el.style.bottom = 'auto';
                     el.style.zIndex = 'auto';
 
-                    console.log(`📍 Repositioned (fixed→relative): ${el.tagName}.${el.className}`);
+                    logger.debug(`Repositioned (fixed→relative): ${el.tagName}.${el.className}`);
                 } else {
                     // Hide elements that are NOT part of the selection
                     modifiedElements.push({
@@ -547,7 +547,7 @@ export function startSelectionMode(onCaptureComplete) {
                     });
 
                     el.style.visibility = 'hidden';
-                    console.log(`🙈 Hidden: ${el.tagName}.${el.className}`);
+                    logger.debug(`Hidden: ${el.tagName}.${el.className}`);
                 }
             }
         }
@@ -702,7 +702,7 @@ export function startSelectionMode(onCaptureComplete) {
 
     const keydownHandler = (e) => {
         if (e.key === "Escape") {
-            console.log("Selection cancelled by user.");
+            logger.debug("Selection cancelled by user.");
             cleanup();
             onCaptureComplete(null); // Signal that capture was cancelled
         } else if (e.key === 'Enter') {
@@ -716,7 +716,7 @@ export function startSelectionMode(onCaptureComplete) {
                 isKeyboardNavigating = true; // Prevent mouse from overriding selection
                 currentTarget = currentTarget.parentElement;
                 updateOverlayPosition();
-                console.log("↑ Selected parent:", currentTarget.tagName, currentTarget.className);
+                logger.debug("Selected parent", currentTarget.tagName, currentTarget.className);
             }
         } else if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -725,7 +725,7 @@ export function startSelectionMode(onCaptureComplete) {
                 isKeyboardNavigating = true; // Prevent mouse from overriding selection
                 currentTarget = currentTarget.firstElementChild;
                 updateOverlayPosition();
-                console.log("↓ Selected child:", currentTarget.tagName, currentTarget.className);
+                logger.debug("Selected child", currentTarget.tagName, currentTarget.className);
             }
         }
     };

@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { cn } from "~/lib/utils";
 import { authClient } from "~/utils/auth-client";
+import { logger } from "~/utils/logger";
 import { tokens } from "~/styles/tokens";
 import type { ViewMode, FileNode } from "./types";
 import { projectsApi } from "~/api/endpoints/projects";
@@ -68,7 +69,7 @@ export function WorkspaceHeader({
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (error) {
-      console.error("Failed to download project", error);
+      logger.error("Failed to download project", { error, projectId });
     } finally {
       setIsDownloading(false);
     }

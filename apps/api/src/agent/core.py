@@ -67,7 +67,7 @@ class DeepAgentWrapper:
         """
         sandbox, _ = SandboxManager.create_sandbox()
         url = SandboxManager.get_url(sandbox)
-        print("Sandbox URL:", url)
+        logger.info("Sandbox URL", extra={"sandbox_url": url})
 
         # Initialize tools
         toolset = E2BToolSet(sandbox)
@@ -120,7 +120,7 @@ class DeepAgentWrapper:
         
         # Only wait for user in CLI mode
         if mode == "cli":
-            print("Press Ctrl+C to exit and close sandbox.")
+            logger.info("Press Ctrl+C to exit and close sandbox.")
             try:
                 while True:
                     time.sleep(1)

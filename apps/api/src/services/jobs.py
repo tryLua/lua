@@ -30,6 +30,7 @@ from src.services.points import PointsService, InsufficientCreditsError
 from src.functions.generate_v2 import generate_code
 from src.config.models import get_model_for_user
 from src.config.pricing import calculate_credits
+from src.utils.logging import bind_log_context, reset_log_context
 
 
 logger = logging.getLogger(__name__)
@@ -210,6 +211,9 @@ class JobService:
         Publishes events via PostgreSQL NOTIFY as the job progresses.
         Stores all events in JobEvent table for replay.
         """
+        # Bind job correlation early so all logs include job_id.
+        tokens = bind_log_context(job_id=job_id)
+
         # Register task early so cancel can interrupt even before first yield.
         try:
             current = asyncio.current_task()
@@ -225,11 +229,20 @@ class JobService:
         )
         
         if not job:
-            print(f"❌ Job {job_id} not found")
+            logger.warning("Job not found", extra={"job_id": job_id})
             return
+
+        # Enrich correlation with user_id once available.
+        try:
+            tokens.update(bind_log_context(user_id=getattr(job, "userId", None)))
+        except Exception:
+            pass
         
         if job.status != "PENDING":
-            print(f"⚠️ Job {job_id} is not pending (status: {job.status})")
+            logger.info(
+                "Job not pending; skipping execution",
+                extra={"job_id": job_id, "status": job.status},
+            )
             return
         
         # Update status to RUNNING
@@ -431,8 +444,14 @@ class JobService:
         async def _sync_files_with_retry() -> None:
             """Attempt checkpoint->DB sync with a short retry window to avoid race with last checkpoint write."""
             if not (tracked_project_id and tracked_conversation_id and tracked_message_id):
-                print(
-                    f"⚠️ Cannot sync files - missing tracking IDs (proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id})"
+                logger.warning(
+                    "Cannot sync files - missing tracking IDs",
+                    extra={
+                        "job_id": job_id,
+                        "project_id": tracked_project_id,
+                        "conversation_id": tracked_conversation_id,
+                        "message_id": tracked_message_id,
+                    },
                 )
                 return
 
@@ -457,7 +476,10 @@ class JobService:
                     last_err = e
                     await asyncio.sleep(min(FILE_SYNC_RETRY_DELAY * attempt, 1.0))
 
-            print(f"⚠️ File sync error (non-fatal): {last_err}")
+            logger.warning(
+                "File sync error (non-fatal)",
+                extra={"job_id": job_id, "error": str(last_err)},
+            )
             await self._publish_event(job_id, "files_sync_error", {"error": str(last_err)}, persist=True)
 
         async def _upsert_activity(activity_type: str, key: str, content: Dict[str, Any]) -> None:
@@ -575,7 +597,7 @@ class JobService:
                         )
                     )
                     if cancel_requested:
-                        print(f"🛑 Job {job_id} cancel requested, stopping execution")
+                        logger.info("Cancel requested; stopping execution", extra={"job_id": job_id})
                         raise asyncio.CancelledError("Job cancelled by user")
                 
                 # Track IDs for checkpoint sync
@@ -585,7 +607,15 @@ class JobService:
                     tracked_conversation_id = tracking_data.get("conversation_id")
                     # IMPORTANT: Use assistant_message_id - checkpoint is stored with this ID!
                     tracked_message_id = tracking_data.get("assistant_message_id")
-                    print(f"📍 Tracking IDs: proj={tracked_project_id}, conv={tracked_conversation_id}, msg={tracked_message_id}")
+                    logger.debug(
+                        "Tracking IDs",
+                        extra={
+                            "job_id": job_id,
+                            "project_id": tracked_project_id,
+                            "conversation_id": tracked_conversation_id,
+                            "message_id": tracked_message_id,
+                        },
+                    )
 
                     # Link job -> assistant message for debugging/recovery.
                     if tracked_message_id:
@@ -786,7 +816,7 @@ class JobService:
             )
             
         except Exception as e:
-            print(f"❌ Job {job_id} error: {e}")
+            logger.error("Job execution error", exc_info=True, extra={"job_id": job_id})
             await _persist_partial_message(force=True)
             await _sync_files_with_retry()
             if 'CreditsExhaustedError' in type(e).__name__:
@@ -811,6 +841,7 @@ class JobService:
 
         finally:
             self._unregister_task(job_id)
+            reset_log_context(tokens)
     
     # =========================================================================
     # JOB STATUS UPDATES
@@ -846,7 +877,8 @@ class JobService:
                 pass
 
         await publish_job_event(job_id, event_type, serialized_data)
-        print(f"📤 Job {job_id}: {event_type}")
+        # This is very chatty; keep it at DEBUG so prod stays clean.
+        logger.debug("Job event published", extra={"job_id": job_id, "event_type": event_type})
 
     
     async def _update_progress(self, job_id: str, todo_data: Dict[str, Any]) -> None:
@@ -915,7 +947,10 @@ class JobService:
             "credits_used": credits_used
         }, persist=True)
         
-        print(f"✅ Job {job_id} completed, charged {credits_used:.4f} credits")
+        logger.info(
+            "Job completed",
+            extra={"job_id": job_id, "credits_used": round(float(credits_used), 6)},
+        )
     
     async def _fail_job(
         self, job_id: str, error: str,
@@ -938,7 +973,11 @@ class JobService:
                     await ps.refund_credits(reservation, f"Failed: {error[:50]}")
                     billing_status = "REFUNDED"
             except Exception as e:
-                print(f"❌ Billing error during failure handling: {e}")
+                logger.error(
+                    "Billing error during failure handling",
+                    exc_info=True,
+                    extra={"job_id": job_id},
+                )
         
         await self.db.job.update(
             where={"id": job_id},
@@ -953,7 +992,7 @@ class JobService:
         )
         
         await self._publish_event(job_id, "failed", {"error": error}, persist=True)
-        print(f"❌ Job {job_id} failed: {error[:100]}")
+        logger.warning("Job failed", extra={"job_id": job_id, "error": error[:200]})
     
     async def _cancel_job(
         self,
@@ -980,7 +1019,7 @@ class JobService:
                 },
             )
             await self._publish_event(job_id, "cancelled", {}, persist=True)
-            print(f"🛑 Job {job_id} cancelled (no reservation)")
+            logger.info("Job cancelled (no reservation)", extra={"job_id": job_id})
             return
 
         billing_status = "REFUNDED"
@@ -995,7 +1034,11 @@ class JobService:
             else:
                 await ps.refund_credits(reservation, "User cancelled")
         except Exception as e:
-            print(f"❌ Billing error during cancellation: {e}")
+            logger.error(
+                "Billing error during cancellation",
+                exc_info=True,
+                extra={"job_id": job_id},
+            )
 
         await self.db.job.update(
             where={"id": job_id},
@@ -1009,7 +1052,7 @@ class JobService:
         )
         
         await self._publish_event(job_id, "cancelled", {}, persist=True)
-        print(f"🛑 Job {job_id} cancelled")
+        logger.info("Job cancelled", extra={"job_id": job_id})
     
     # =========================================================================
     # JOB QUERIES

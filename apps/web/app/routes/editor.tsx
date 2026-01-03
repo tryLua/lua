@@ -32,7 +32,7 @@ export default function Editor() {
           const files = await projectsApi.getFiles(projectId);
           setInitialFiles(files);
         } catch (error) {
-          console.error("Failed to fetch files:", error);
+          // Non-fatal: keep editor usable even if initial file fetch fails.
         }
       };
       fetchFiles();

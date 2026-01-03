@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import { CornerDownLeft, Library, X } from "lucide-react";
 import { authClient } from "~/utils/auth-client";
 import { componentsApi } from "~/api/endpoints/components";
+import { logger } from "~/utils/logger";
 import { LibraryPopover } from "../library-popover";
 import type { Component } from "~/api/types";
 
@@ -57,7 +58,7 @@ export function ChatInput({
 
   const handleLibraryClick = async () => {
     if (!session?.user?.id) {
-      console.log("❌ No user session found. Please log in.");
+      logger.warn("No user session found. Please log in.");
       return;
     }
 
@@ -68,15 +69,19 @@ export function ChatInput({
 
     setIsLoadingLibrary(true);
     try {
-      console.log("📚 Fetching library components for user:", session.user.id);
+      logger.debug("Fetching library components for user", {
+        userId: session.user.id,
+      });
       const response = await componentsApi.getUserComponents(session.user.id, {
         limit: 20,
       });
       setLibraryComponents(response.components);
       setShowLibrary(true);
-      console.log("✅ Library components:", response);
+      logger.debug("Fetched library components", {
+        count: response.components?.length,
+      });
     } catch (error) {
-      console.error("❌ Failed to fetch library components:", error);
+      logger.error("Failed to fetch library components", { error });
     } finally {
       setIsLoadingLibrary(false);
     }

@@ -95,7 +95,6 @@ export async function action({ request }: ActionFunctionArgs) {
       },
     });
   } catch (error) {
-    console.error("Backend proxy error:", error);
     return new Response("Internal server error", { status: 500 });
   }
 }

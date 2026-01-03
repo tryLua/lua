@@ -88,7 +88,7 @@ export default function Home() {
       const data = await projectsApi.list(session.user.id);
       setProjects(data);
     } catch (error) {
-      console.error("Failed to fetch projects:", error);
+      // Non-fatal: keep page usable even if project list fails.
     } finally {
       setIsLoadingProjects(false);
     }
@@ -104,7 +104,7 @@ export default function Home() {
       });
       return newProject;
     } catch (error) {
-      console.error("Failed to create project:", error);
+      // Non-fatal: return null and fall back to default navigation.
       return null;
     }
   };

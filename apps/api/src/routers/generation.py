@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
@@ -11,6 +11,7 @@ from src.services.points import PointsService, InsufficientCreditsError
 from src.config import get_model_for_user, calculate_credits
 from src.functions.generate_v2 import generate_code
 from src.services.jobs import job_service
+from src.utils.logging import bind_log_context
 from src.utils.serialization import custom_serializer
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ class CreateJobRequest(BaseModel):
 
 @router.post("/api/generate")
 async def generate(
+    http_request: Request,
     request: GenerateRequest,
     current_user: dict = Depends(get_current_user)
 ):
@@ -68,6 +70,16 @@ async def generate(
             conversation_history=request.conversation_history,
             selected_components=request.selected_components,
         )
+
+        # Bind job_id for request-scoped log correlation.
+        try:
+            tokens = bind_log_context(job_id=job["job_id"])
+            if isinstance(getattr(http_request.state, "log_tokens", None), dict):
+                http_request.state.log_tokens.update(tokens)
+            else:
+                http_request.state.log_tokens = tokens
+        except Exception:
+            pass
 
         # Start execution in background if this is a newly created job.
         # If create_job returned an existing running job, execute_job will no-op.
@@ -323,6 +335,7 @@ async def generate(
 
 @router.post("/api/jobs")
 async def create_job(
+    http_request: Request,
     request: CreateJobRequest,
     current_user: dict = Depends(get_current_user)
 ):
@@ -355,6 +368,16 @@ async def create_job(
             job_service.register_task(job["job_id"], task)
         except Exception:
             pass
+
+        # Bind job_id for request-scoped log correlation.
+        try:
+            tokens = bind_log_context(job_id=job["job_id"])
+            if isinstance(getattr(http_request.state, "log_tokens", None), dict):
+                http_request.state.log_tokens.update(tokens)
+            else:
+                http_request.state.log_tokens = tokens
+        except Exception:
+            pass
         
         return job
         
@@ -376,10 +399,20 @@ async def create_job(
 
 @router.get("/api/jobs/{job_id}")
 async def get_job(
+    http_request: Request,
     job_id: str,
     current_user: dict = Depends(get_current_user)
 ):
     """Get job status and details."""
+    try:
+        tokens = bind_log_context(job_id=job_id)
+        if isinstance(getattr(http_request.state, "log_tokens", None), dict):
+            http_request.state.log_tokens.update(tokens)
+        else:
+            http_request.state.log_tokens = tokens
+    except Exception:
+        pass
+
     job = await job_service.get_job(job_id)
     
     if not job:
@@ -393,6 +426,7 @@ async def get_job(
 
 @router.get("/api/jobs/{job_id}/stream")
 async def stream_job(
+    http_request: Request,
     job_id: str,
     current_user: dict = Depends(get_current_user)
 ):
@@ -405,6 +439,15 @@ async def stream_job(
     Supports reconnection - just call this endpoint again.
     """
     user_id = current_user["user_id"]
+
+    try:
+        tokens = bind_log_context(job_id=job_id)
+        if isinstance(getattr(http_request.state, "log_tokens", None), dict):
+            http_request.state.log_tokens.update(tokens)
+        else:
+            http_request.state.log_tokens = tokens
+    except Exception:
+        pass
     
     async def event_generator():
         try:
@@ -427,10 +470,20 @@ async def stream_job(
 
 @router.post("/api/jobs/{job_id}/cancel")
 async def cancel_job(
+    http_request: Request,
     job_id: str,
     current_user: dict = Depends(get_current_user)
 ):
     """Cancel a running job."""
+    try:
+        tokens = bind_log_context(job_id=job_id)
+        if isinstance(getattr(http_request.state, "log_tokens", None), dict):
+            http_request.state.log_tokens.update(tokens)
+        else:
+            http_request.state.log_tokens = tokens
+    except Exception:
+        pass
+
     try:
         result = await job_service.cancel_job(job_id, current_user["user_id"])
         return result

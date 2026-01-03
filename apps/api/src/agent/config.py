@@ -1,7 +1,6 @@
-"""
-Agent Configuration
+"""Agent configuration.
 
-Handles logging setup, model configuration, and environment setup.
+Centralizes model setup and integrates with the app-wide logging configuration.
 """
 
 import logging
@@ -9,6 +8,10 @@ import os
 from typing import Optional
 from langchain_google_genai import ChatGoogleGenerativeAI
 from src.config.settings import Config
+from src.utils.logging import configure_logging
+
+
+logger = logging.getLogger(__name__)
 
 
 def setup_logging() -> logging.Logger:
@@ -24,11 +27,13 @@ def setup_logging() -> logging.Logger:
     Returns:
         Configured logger instance
     """
-    logging.basicConfig(
-        level=getattr(logging, os.getenv("AGENT_LOG_LEVEL", "INFO")),
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    )
-    return logging.getLogger(__name__)
+    # Respect the global logging configuration (LOG_LEVEL/LOG_FORMAT/APP_ENV).
+    configure_logging()
+    logger = logging.getLogger(__name__)
+    agent_level = os.getenv("AGENT_LOG_LEVEL")
+    if agent_level:
+        logger.setLevel(getattr(logging, agent_level.upper(), logging.INFO))
+    return logger
 
 
 def create_llm(model_id: str = None, model_name: str = None) -> tuple[ChatGoogleGenerativeAI, bool]:
@@ -47,19 +52,22 @@ def create_llm(model_id: str = None, model_name: str = None) -> tuple[ChatGoogle
     # Determine model name
     if model_name:
         final_model_name = model_name
-        print(f"🤖 Using explicit model: {model_name}")
+        logger.info("Using explicit model", extra={"model": model_name})
     elif model_id:
         from src.config.models import get_model_by_id
         model_config = get_model_by_id(model_id)
         if model_config:
             final_model_name = model_config.model_name
-            print(f"🤖 Using model: {model_config.display_name} ({final_model_name})")
+            logger.info(
+                "Using model",
+                extra={"model_id": model_id, "display_name": model_config.display_name, "model": final_model_name},
+            )
         else:
-            print(f"⚠️ Model '{model_id}' not found, using default")
+            logger.warning("Model not found; using default", extra={"model_id": model_id})
             final_model_name = Config.MODEL_NAME
     else:
         final_model_name = Config.MODEL_NAME
-        print(f"🤖 Using default model: {final_model_name}")
+        logger.info("Using default model", extra={"model": final_model_name})
     
     # Check if model supports thinking (Gemini 2.5+, 3.x, or specific flash variants)
     supports_thinking = any(x in final_model_name.lower() for x in ["2.5", "3-", "3.", "flash-latest"])
@@ -81,7 +89,10 @@ def create_llm(model_id: str = None, model_name: str = None) -> tuple[ChatGoogle
     if supports_thinking:
         llm_kwargs["include_thoughts"] = True
         llm_kwargs["thinking_budget"] = thinking_budget
-        print(f"🧠 Thinking enabled for model: {final_model_name} (budget={thinking_budget})")
+        logger.debug(
+            "Thinking enabled",
+            extra={"model": final_model_name, "thinking_budget": thinking_budget},
+        )
     
     llm = ChatGoogleGenerativeAI(**llm_kwargs)
     
@@ -106,7 +117,7 @@ def setup_langfuse_tracing():
 
     # If Langfuse isn't configured, don't attempt initialization.
     if not (public_key and secret_key):
-        print("⚠️ Langfuse credentials not found - tracing disabled")
+        logger.info("Langfuse credentials not found - tracing disabled")
         return None
 
     try:
@@ -125,7 +136,7 @@ def setup_langfuse_tracing():
         # Create the callback handler - it will inherit the client configuration
         handler = LangfuseCallbackHandler()
         
-        print(f"\033[92m✓ Langfuse tracing enabled (v3) - {base_url}\033[0m")
+        logger.info("Langfuse tracing enabled (v3)", extra={"base_url": base_url})
         return handler
 
     except ImportError:
@@ -138,12 +149,12 @@ def setup_langfuse_tracing():
             else:
                 handler = LangfuseCallbackHandler(public_key, secret_key)
 
-            print("\033[92m✓ Langfuse tracing enabled (v2)\033[0m")
+            logger.info("Langfuse tracing enabled (v2)")
             return handler
         except Exception as e:
-            print(f"\033[93m⚠ Langfuse v2 setup failed: {e}\033[0m")
+            logger.warning("Langfuse v2 setup failed", extra={"error": str(e)})
             return None
 
     except Exception as e:
-        print(f"\033[93m⚠ Langfuse setup failed: {e}\033[0m")
+        logger.warning("Langfuse setup failed", extra={"error": str(e)})
         return None

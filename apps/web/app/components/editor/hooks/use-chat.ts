@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { projectsApi } from "~/api/endpoints/projects";
 import { jobsApi } from "~/api/endpoints/jobs";
 import type { Message, TodoItem, Activity, ThinkingBlock } from "../types";
+import { logger } from "~/utils/logger";
 import {
   extractFirstModelText,
   parseTodosFromToolsEvent,
@@ -144,23 +145,17 @@ export function useChat({
           const history = await projectsApi.getMessages(projectId);
 
           if (Array.isArray(history) && history.length > 0) {
-            console.log("[use-chat] 📥 Loading message history:", {
+            logger.debug("[use-chat] Loading message history", {
               messageCount: history.length,
-              messages: history.map((m: any) => ({
-                id: m.id,
-                role: m.role,
-                thinkingBlockCount: (m.thinkingBlocks || []).length,
-                activityCount: (m.activities || []).length,
-              })),
             });
 
             const loadedMessages: Message[] = history.map((msg: any) => {
               const thinkingBlocks = msg.thinkingBlocks || [];
               if (thinkingBlocks.length > 0) {
-                console.log(
-                  `[use-chat] 🧠 Message ${msg.id} has ${thinkingBlocks.length} thinking blocks:`,
-                  thinkingBlocks,
-                );
+                logger.debug("[use-chat] Message has thinking blocks", {
+                  messageId: msg.id,
+                  count: thinkingBlocks.length,
+                });
               }
 
               const activities = (msg.activities || []).map((act: any) => ({
@@ -174,19 +169,18 @@ export function useChat({
 
               // Log activities for debugging
               if (activities.length > 0) {
-                console.log(
-                  `[use-chat] 📋 Message ${msg.id} activities:`,
-                  activities,
-                );
+                logger.debug("[use-chat] Message activities", {
+                  messageId: msg.id,
+                  count: activities.length,
+                });
               }
 
               // Reconstruct file activity text to match streaming UI
               const fileActivityText = buildFileActivityText(activities);
               if (fileActivityText) {
-                console.log(
-                  `[use-chat] 📄 Reconstructed file activity text:`,
-                  fileActivityText,
-                );
+                logger.debug("[use-chat] Reconstructed file activity text", {
+                  messageId: msg.id,
+                });
               }
 
               // Strip task_summary tags from content (should only show in summary section)
@@ -324,33 +318,32 @@ export function useChat({
                   try {
                     // Validate file data before processing
                     if (!f || typeof f !== "object") {
-                      console.warn(
-                        `[useChat] Invalid file object at index ${idx}:`,
-                        f,
-                      );
+                      logger.warn("[useChat] Invalid file object", {
+                        index: idx,
+                      });
                       return;
                     }
 
                     if (!f.path || typeof f.path !== "string") {
-                      console.warn(
-                        `[useChat] Missing or invalid path at index ${idx}:`,
-                        f,
-                      );
+                      logger.warn("[useChat] Missing or invalid path", {
+                        index: idx,
+                      });
                       return;
                     }
 
                     if (f.content === undefined || f.content === null) {
-                      console.warn(
-                        `[useChat] Missing content for file: ${f.path}`,
-                      );
+                      logger.warn("[useChat] Missing content for file", {
+                        path: f.path,
+                      });
                       return;
                     }
 
                     // Skip if already processed via file_create event
                     const fileKey = `${messageId}:${f.path}`;
                     if (processedFilesRef.current.has(fileKey)) {
-                      console.log(
-                        `[useChat] Skipping duplicate file from interaction_log: ${f.path}`,
+                      logger.debug(
+                        "[useChat] Skipping duplicate file from interaction_log",
+                        { path: f.path },
                       );
                       return;
                     }
@@ -359,10 +352,10 @@ export function useChat({
                     // Create file in UI tree (not persisted, just for display)
                     onFileCreate({ path: f.path, content: f.content });
                   } catch (fileError) {
-                    console.error(
-                      `[useChat] Error processing file ${f?.path}:`,
-                      fileError,
-                    );
+                    logger.error("[useChat] Error processing file", {
+                      path: f?.path,
+                      error: fileError,
+                    });
                   }
                 });
               }
@@ -409,19 +402,16 @@ export function useChat({
                   try {
                     // Validate file data
                     if (!f?.path || f.content === undefined) {
-                      console.warn(
-                        `[useChat] Invalid file at index ${idx}:`,
-                        f,
-                      );
+                      logger.warn("[useChat] Invalid file", { index: idx });
                       return;
                     }
 
                     onFileCreate({ path: f.path, content: f.content });
                   } catch (fileError) {
-                    console.error(
-                      `[useChat] Error processing file ${f?.path}:`,
-                      fileError,
-                    );
+                    logger.error("[useChat] Error processing file", {
+                      path: f?.path,
+                      error: fileError,
+                    });
                   }
                 });
               }
@@ -444,7 +434,9 @@ export function useChat({
               showFileActivity(messageId, "readFiles", args);
             }
           } catch (e) {
-            console.error("[useChat] Error parsing function arguments:", e);
+            logger.error("[useChat] Error parsing function arguments", {
+              error: e,
+            });
           }
         }
       });
@@ -456,7 +448,7 @@ export function useChat({
       const todos: TodoItem[] = parseTodosFromToolsEvent(toolsData, messageId);
       if (todos.length > 0) setActiveTasks(todos);
     } catch (e) {
-      console.error("[useChat] Failed to process tools event:", e);
+      logger.error("[useChat] Failed to process tools event", { error: e });
       if (!hasShownStreamParseErrorRef.current) {
         hasShownStreamParseErrorRef.current = true;
         toast({
@@ -493,7 +485,7 @@ export function useChat({
       const timeSinceHeartbeat = Date.now() - lastHeartbeat;
       // If no heartbeat for 30 seconds and still loading, connection may be stale
       if (timeSinceHeartbeat > 30000 && isLoading) {
-        console.warn("[useChat] No heartbeat for 30s, connection may be stale");
+        logger.warn("[useChat] No heartbeat for 30s, connection may be stale");
       }
     }, 10000); // Check every 10 seconds
 
@@ -522,7 +514,7 @@ export function useChat({
           const realAssistantMsgId = payload?.assistant_message_id;
           const realUserMsgId = payload?.user_message_id;
 
-          console.log("[use-chat] 📌 Received tracking IDs:", {
+          logger.debug("[use-chat] Received tracking IDs", {
             tempAssistantId: assistantMessageId,
             realAssistantId: realAssistantMsgId,
             realUserId: realUserMsgId,
@@ -569,11 +561,9 @@ export function useChat({
             signature: payload?.signature,
           };
 
-          console.log("[use-chat] 🧠 Received thinking block:", {
-            content: thinkingBlock.content.substring(0, 50) + "...",
-            timestamp: thinkingBlock.timestamp,
-            signature: thinkingBlock.signature,
+          logger.debug("[use-chat] Received thinking block", {
             messageId: getCurrentMsgId(),
+            timestamp: thinkingBlock.timestamp,
           });
 
           setMessages((prev) =>
@@ -595,11 +585,9 @@ export function useChat({
           // Handle direct todo events from the new streaming architecture
           const todos = parseTodosFromToolsEvent(payload, getCurrentMsgId());
           if (todos.length > 0) {
-            console.log(
-              "[use-chat] 📋 Todo event received:",
-              todos.length,
-              "tasks",
-            );
+            logger.debug("[use-chat] Todo event received", {
+              count: todos.length,
+            });
             setActiveTasks(todos);
           }
         } else if (data.type === "file_create") {
@@ -609,16 +597,17 @@ export function useChat({
             // Track this file to avoid duplicates from interaction_log
             // Use just file path for dedup (processedFilesRef is cleared per message)
             if (processedFilesRef.current.has(payload.path)) {
-              console.log(
-                "[use-chat] 📁 Skipping duplicate file:",
-                payload.path,
-              );
+              logger.debug("[use-chat] Skipping duplicate file", {
+                path: payload.path,
+              });
               return;
             }
             processedFilesRef.current.add(payload.path);
 
             const currentMsgId = getCurrentMsgId();
-            console.log("[use-chat] 📁 File create event:", payload.path);
+            logger.debug("[use-chat] File create event", {
+              path: payload.path,
+            });
             onFileCreate({ path: payload.path, content: payload.content });
 
             // Add activity for file operations panel
@@ -730,28 +719,31 @@ export function useChat({
         } else if (data.type === "files_synced") {
           // Backend has synced files from checkpoint to database
           const syncResult = payload;
-          console.log(
-            "[use-chat] 📁 Files synced from checkpoint:",
-            syncResult,
-          );
+          logger.debug("[use-chat] Files synced from checkpoint", {
+            synced: syncResult?.synced,
+          });
 
           // Reload files from database to update file tree with persisted versions
           if (syncResult?.synced > 0) {
-            console.log(`✅ ${syncResult.synced} files persisted to database`);
+            logger.debug("Files persisted to database", {
+              synced: syncResult.synced,
+            });
 
             // Reload files from database
             if (onFilesReloaded) {
               try {
                 await onFilesReloaded();
-                console.log("🔄 Files reloaded from database");
+                logger.debug("Files reloaded from database");
               } catch (error) {
-                console.error("Failed to reload files after sync:", error);
+                logger.error("Failed to reload files after sync", { error });
               }
             }
           }
         } else if (data.type === "files_sync_error") {
           // Non-fatal: file sync failed but generation completed
-          console.warn("[use-chat] ⚠️ File sync error:", payload?.error);
+          logger.warn("[use-chat] File sync error", {
+            error: payload?.error,
+          });
         } else if (data.type === "complete") {
           // Backend may emit "complete" when the agent finishes (before billing/files sync).
           // Treat it as terminal on the frontend so the UI doesn't get stuck disabled if the
@@ -821,7 +813,7 @@ export function useChat({
           setCurrentJobId(null);
         }
       } catch (e) {
-        console.error("[useChat] Error parsing SSE event:", e);
+        logger.error("[useChat] Error parsing SSE event", { error: e });
         if (!hasShownStreamParseErrorRef.current) {
           hasShownStreamParseErrorRef.current = true;
           toast({
@@ -835,7 +827,7 @@ export function useChat({
 
     // PRODUCTION: Robust error recovery with exponential backoff
     eventSource.onerror = (error) => {
-      console.error("[useChat] EventSource error:", error);
+      logger.error("[useChat] EventSource error", { error });
       clearInterval(connectionHealthCheck);
       eventSource.close();
 
@@ -851,7 +843,7 @@ export function useChat({
           }
         }, backoffDelay);
       } else if (retryCount >= MAX_RETRIES) {
-        console.error("[useChat] Max retries exceeded, giving up");
+        logger.error("[useChat] Max retries exceeded, giving up");
         if (!hasShownConnectionLostToastRef.current) {
           hasShownConnectionLostToastRef.current = true;
           toast({
@@ -982,7 +974,7 @@ export function useChat({
       try {
         await jobsApi.cancel(currentJobId);
       } catch (err) {
-        console.error("Error cancelling job:", err);
+        logger.error("Error cancelling job", { error: err });
         toast({
           variant: "error",
           title: "Cancel",

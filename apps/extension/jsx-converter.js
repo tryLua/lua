@@ -459,7 +459,7 @@ function extractAllKeyframes() {
             }
         }
     } catch (e) {
-        console.warn('Error extracting keyframes:', e);
+        logger.warn('Error extracting keyframes:', e);
     }
 
     return keyframes.length > 0 ? keyframes.join('\n\n') : null;
