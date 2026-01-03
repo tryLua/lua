@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from src.config.settings import Config
 from src.database.client import db
@@ -13,6 +14,10 @@ from src.middleware.auth import require_admin
 from src.services.storage import storage_service
 
 router = APIRouter(prefix="/api/admin/library", tags=["admin-library"])
+
+
+class BulkDeleteWebsiteTemplatesRequest(BaseModel):
+    template_ids: List[str] = Field(default_factory=list)
 
 
 def _sort_dir(value: str) -> str:
@@ -376,6 +381,7 @@ async def list_website_templates(
           {has_vector_hints_expr} AS "hasVectorHints",
           cardinality(COALESCE("tags", ARRAY[]::text[])) AS "tagsCount",
           cardinality(COALESCE("industries", ARRAY[]::text[])) AS "industriesCount",
+          (SELECT COUNT(*)::int FROM "website_template_components" WHERE "websiteTemplateId" = "website_templates"."id") AS "componentsCount",
           {similarity_select},
           "createdAt"
         FROM "website_templates"
@@ -417,6 +423,7 @@ async def list_website_templates(
                 "hasVectorHints": bool(r.get("hasVectorHints")),
                 "tagsCount": int(r.get("tagsCount") or 0),
                 "industriesCount": int(r.get("industriesCount") or 0),
+                "componentsCount": int(r.get("componentsCount") or 0),
                 "similarity": r.get("similarity"),
                 "createdAt": r.get("createdAt"),
             }
@@ -490,6 +497,53 @@ async def get_website_template_html(template_id: str, admin=Depends(require_admi
         html = wt.get("html")
 
     return {"id": wt.get("id"), "html": html or ""}
+
+
+@router.get("/website-templates/{template_id}/embedding-document")
+async def get_website_template_embedding_document(template_id: str, admin=Depends(require_admin)):
+    wt = await db.query_first(
+        'SELECT "id", "embeddingDocument" FROM "website_templates" WHERE "id" = $1',
+        template_id,
+    )
+    if not wt:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    return {"id": wt.get("id"), "document": wt.get("embeddingDocument") or ""}
+
+
+@router.delete("/website-templates/{template_id}")
+async def delete_website_template(template_id: str, admin=Depends(require_admin)):
+    wt = await db.websitetemplate.find_unique(where={"id": template_id})
+    if not wt:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    await db.websitetemplate.delete(where={"id": template_id})
+    return {"deleted": True, "template_id": template_id}
+
+
+@router.post("/website-templates/bulk-delete")
+async def bulk_delete_website_templates(
+    payload: BulkDeleteWebsiteTemplatesRequest,
+    admin=Depends(require_admin),
+):
+    template_ids = [t for t in (payload.template_ids or []) if (t or "").strip()]
+    if not template_ids:
+        raise HTTPException(status_code=400, detail="No template_ids provided")
+
+    result = await db.websitetemplate.delete_many(where={"id": {"in": template_ids}})
+
+    deleted_count: Optional[int] = None
+    if isinstance(result, int):
+        deleted_count = result
+    else:
+        deleted_count = getattr(result, "count", None)
+        if deleted_count is None and isinstance(result, dict):
+            deleted_count = result.get("count")
+
+    return {
+        "requested": len(template_ids),
+        "deleted": int(deleted_count or 0),
+    }
 
 
 @router.get("/components")

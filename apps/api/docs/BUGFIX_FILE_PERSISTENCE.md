@@ -1,5 +1,31 @@
 # Bug Fix: File and Thinking Block Persistence Issue
 
+## Appendix: Downloaded Next App fails to compile (Tailwind token classes)
+
+Sometimes the generated “Download Next App” template fails to compile locally with errors like:
+
+```
+./app/globals.css:1:1
+Syntax error: The `border-border` class does not exist.
+If `border-border` is a custom class, make sure it is defined within a `@layer` directive.
+```
+
+### Why this happens
+
+This happens when the AI-generated template uses **shadcn-style design token utilities** (e.g. `border-border`, `bg-background`, `text-foreground`) or `@apply` rules that require a custom Tailwind theme mapping in `tailwind.config.ts`. If that theme mapping is missing, Tailwind treats these as unknown utilities and compilation fails.
+
+### Fix (manual)
+
+- Update `tailwind.config.ts` to map your CSS variables to Tailwind theme colors (border/background/foreground/etc.).
+- If the dev server gets into a corrupted state after the first failure, delete caches and restart:
+    - Stop `npm run dev`
+    - Delete `.next` and `node_modules/.cache`
+    - Re-run `npm install` (only if needed) and `npm run dev`
+
+### Preventing it (system behavior)
+
+The clone agent prompt was updated to avoid these token classes and avoid `@apply` so exported Next apps compile without requiring special Tailwind theme config.
+
 ## 📋 Problem Summary
 
 **Issue:** Files and thinking blocks were not being stored in the database during AI agent streaming.

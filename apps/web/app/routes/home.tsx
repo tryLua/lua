@@ -63,7 +63,7 @@ export default function Home() {
   const [showAllProjects, setShowAllProjects] = useState(false);
 
   // Auth Session
-  const { data: session } = authClient.useSession();
+  const { data: session, isPending } = authClient.useSession();
 
   useEffect(() => {
     const handleScroll = () => {
@@ -159,20 +159,25 @@ export default function Home() {
     });
   };
 
+  if (isPending) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-black">
+        <Loader2 className="h-8 w-8 animate-spin text-neutral-500" />
+      </div>
+    );
+  }
+
   const displayedProjects = showAllProjects ? projects : projects.slice(0, 6);
 
   return (
-    <>
+    <div className="flex min-h-screen flex-col bg-black">
       <Navbar />
 
       <HomeInput />
 
       {/* Show projects grid for authenticated users */}
       {session?.user && (
-        <div
-          className="mx-auto max-w-5xl bg-black px-6 py-16"
-          id="your-projects"
-        >
+        <div className="mx-auto max-w-5xl px-6 py-16" id="your-projects">
           <div className="mb-8 flex items-center justify-between px-2">
             <h2 className="text-2xl font-light text-white">Your Projects</h2>
             {projects.length > 6 && (
@@ -243,6 +248,6 @@ export default function Home() {
       )}
 
       <Footer />
-    </>
+    </div>
   );
 }

@@ -279,10 +279,12 @@ class DeepAgentWrapper:
                         try:
                             if 'model' in chunk:
                                 model_data = chunk.get('model', {})
+                                # Safely handle potential LangGraph/DeepAgents state primitives
+                                model_messages = model_data.get('messages', []) if isinstance(model_data, dict) else getattr(model_data, 'messages', [])
 
-                                if 'messages' in model_data:
+                                if model_messages:
                                     # Extract and emit thinking blocks BEFORE interaction_log
-                                    for msg in model_data['messages']:
+                                    for msg in model_messages:
                                         content = getattr(msg, 'content', None)
                                         if isinstance(content, list):
                                             for block in content:
@@ -296,7 +298,7 @@ class DeepAgentWrapper:
                                                         })
 
                                     # Extract and emit file operations from tool_calls
-                                    for msg in model_data['messages']:
+                                    for msg in model_messages:
                                         tool_calls = getattr(msg, 'tool_calls', None) or []
                                         for tc in tool_calls:
                                             tc_name = tc.get('name') if isinstance(tc, dict) else getattr(tc, 'name', None)
@@ -334,7 +336,7 @@ class DeepAgentWrapper:
                                                     })
 
                                     # Serialize messages to JSON-safe format
-                                    serialized = serialize_messages(model_data['messages'])
+                                    serialized = serialize_messages(model_messages)
                                     yield ("interaction_log", {"model": {"messages": serialized}})
                                 else:
                                     yield ("interaction_log", {"model": json_safe(model_data)})
@@ -386,6 +388,15 @@ class DeepAgentWrapper:
                 if malformed:
                     # Retry if we have attempts left
                     if attempt_idx < max_retries:
+                        # Construct a robust retry message
+                        retry_content = (
+                            "SYSTEM: The previous tool call was malformed (invalid JSON or missing arguments). "
+                            "Please retry the tool call immediately. "
+                            "Ensure all arguments are valid JSON and quotes are escaped."
+                        )
+                        # Append to message list for the next attempt
+                        message_list.append(HumanMessage(content=retry_content))
+                        
                         yield (
                             "agent_retry",
                             {

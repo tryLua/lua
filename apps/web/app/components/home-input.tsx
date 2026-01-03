@@ -125,7 +125,7 @@ export default function HomeInput() {
   return (
     <section
       id="create"
-      className="flex min-h-[60vh] w-full scroll-mt-20 flex-col items-center justify-center bg-black px-4 pt-28 pb-20"
+      className="flex min-h-[60vh] w-full scroll-mt-20 flex-col items-center justify-center px-4 pt-28 pb-20"
     >
       <div className="w-full max-w-2xl space-y-8">
         <h1 className="mb-6 text-center font-serif text-5xl font-light text-white">

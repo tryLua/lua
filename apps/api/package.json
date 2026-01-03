@@ -1,4 +1,9 @@
 {
+  "scripts": {
+    "prisma:generate": "PATH=\"$PWD/.venv/bin:$PATH\" npx prisma generate",
+    "prisma:migrate:dev": "PATH=\"$PWD/.venv/bin:$PATH\" npx prisma migrate dev",
+    "prisma:migrate:deploy": "PATH=\"$PWD/.venv/bin:$PATH\" npx prisma migrate deploy"
+  },
   "devDependencies": {
     "prisma": "5.17.0"
   },

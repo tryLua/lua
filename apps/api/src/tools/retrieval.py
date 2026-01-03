@@ -51,7 +51,7 @@ EMBEDDING_MODEL = _get_str("EMBEDDING_MODEL", "models/text-embedding-004")
 # Default search limits
 SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT = _get_int("SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT", 3)
 SEARCH_COMPONENTS_DEFAULT_LIMIT = _get_int("SEARCH_COMPONENTS_DEFAULT_LIMIT", 3)
-SEARCH_TEMPLATES_DEFAULT_LIMIT = _get_int("SEARCH_TEMPLATES_DEFAULT_LIMIT", 20)
+SEARCH_TEMPLATES_DEFAULT_LIMIT = _get_int("SEARCH_TEMPLATES_DEFAULT_LIMIT", 3)
 USER_LIBRARY_DEFAULT_LIMIT = _get_int("USER_LIBRARY_DEFAULT_LIMIT", 10)
 
 
@@ -78,6 +78,9 @@ class SearchDesignSystemInput(BaseModel):
     query: str = Field(..., description="Semantic query for the design system (e.g., 'Dark mode fintech', 'Playful e-commerce').")
     limit: int = Field(default=SEARCH_DESIGN_SYSTEMS_DEFAULT_LIMIT, description="Number of results to return.")
 
+    class Config:
+        arbitrary_types_allowed = True
+
 class SearchComponentInput(BaseModel):
     query: str = Field(..., description="Semantic query for the component (e.g., 'Bento grid hero', '3-column feature grid').")
     category: Optional[str] = Field(default=None, description="Filter by category (HERO, FEATURE, CTA, etc.)")
@@ -86,6 +89,9 @@ class SearchComponentInput(BaseModel):
     has_image: Optional[bool] = Field(default=None, description="Filter components with images")
     has_form: Optional[bool] = Field(default=None, description="Filter components with forms")
     limit: int = Field(default=SEARCH_COMPONENTS_DEFAULT_LIMIT, description="Max candidates to consider (top N). One result is returned, randomly picked from these candidates.")
+
+    class Config:
+        arbitrary_types_allowed = True
 
 class SearchWebsiteTemplateInput(BaseModel):
     query: str = Field(
@@ -108,9 +114,53 @@ class SearchWebsiteTemplateInput(BaseModel):
         description="Optional seed to make the random choice reproducible.",
     )
 
+    class Config:
+        arbitrary_types_allowed = True
+
 class GetUserLibraryInput(BaseModel):
     user_id: str = Field(..., description="The user's ID to fetch library components from.")
     limit: int = Field(default=USER_LIBRARY_DEFAULT_LIMIT, description="Number of components to return.")
+
+    class Config:
+        arbitrary_types_allowed = True
+
+
+class FindWebsiteTemplateInput(BaseModel):
+    query: str = Field(..., description="Semantic query describing the landing page/template you want.")
+    theme: Optional[str] = Field(default=None, description="Theme filter (e.g., 'dark', 'light', 'minimal').")
+    design: Optional[str] = Field(default=None, description="Design filter (e.g., 'bento', 'editorial', 'split hero').")
+    style: Optional[str] = Field(default=None, description="Style filter (e.g., 'modern', 'playful', 'corporate').")
+    industries: Optional[List[str]] = Field(
+        default=None,
+        description="Industries filter (e.g., ['fintech','saas']). Matches any overlap.",
+    )
+    tags: Optional[List[str]] = Field(
+        default=None,
+        description="Tags filter (e.g., ['landing','pricing','waitlist']). Matches any overlap.",
+    )
+    filter_limit: int = Field(
+        default=10,
+        description="First-stage filter size (apply hard filters, then consider up to this many for semantic ranking).",
+    )
+    top_k: int = Field(
+        default=3,
+        description="Randomly pick one from the top K semantically-ranked templates (after filtering).",
+    )
+    seed: Optional[int] = Field(
+        default=None,
+        description="Optional seed to make the random choice reproducible.",
+    )
+
+    class Config:
+        arbitrary_types_allowed = True
+
+
+class GetWebsiteTemplateFileInput(BaseModel):
+    template_id: str = Field(..., description="WebsiteTemplate ID.")
+    file_path: str = Field(..., description="Relative file path (e.g., 'app/page.tsx', 'components/Hero.tsx').")
+
+    class Config:
+        arbitrary_types_allowed = True
 
 # --- Tool Functions ---
 
@@ -358,6 +408,7 @@ async def search_website_templates(
     Behavior:
     - Fetches up to `limit` best candidates (semantic if embeddings exist).
     - Randomly selects 1 from the top-N so repeated prompts can yield variety.
+    - Returns ONLY the selected template as a single JSON object (no candidates list).
     """
     try:
         _log_tool_use(
@@ -492,21 +543,7 @@ async def search_website_templates(
         if not picked_html:
             picked_html = picked.get("htmlPreview")
 
-        # Keep the response agent-friendly: selected contains full HTML; candidates are brief.
-        candidates = [
-            {
-                "id": r.get("id"),
-                "label": r.get("label"),
-                "theme": r.get("theme"),
-                "design": r.get("design"),
-                "style": r.get("style"),
-                "industries": r.get("industries"),
-                "tags": r.get("tags"),
-                "similarity": float(r.get("similarity")) if r.get("similarity") is not None else None,
-            }
-            for r in rows
-        ]
-
+        # Return only the selected template (no candidates list needed)
         selected = {
             "id": picked.get("id"),
             "label": picked.get("label"),
@@ -523,14 +560,7 @@ async def search_website_templates(
             "source_url": picked.get("sourceUrl"),
         }
 
-        return json.dumps(
-            {
-                "candidates_count": len(rows),
-                "candidates": candidates,
-                "selected": selected,
-            },
-            indent=2,
-        )
+        return json.dumps(selected, indent=2)
 
     except Exception as e:
         logger.error("Error in search_website_templates", exc_info=True)
@@ -592,6 +622,193 @@ async def get_user_library(user_id: str, limit: int = USER_LIBRARY_DEFAULT_LIMIT
         traceback.print_exc()
         return f"Error fetching user library: {str(e)}"
 
+
+async def find_website_template(
+    query: str,
+    filter_limit: int = 10,
+    top_k: int = 3,
+    theme: Optional[str] = None,
+    design: Optional[str] = None,
+    style: Optional[str] = None,
+    industries: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    seed: Optional[int] = None,
+) -> str:
+    """Find the best React-based WebsiteTemplate and return its file manifest.
+
+    Workflow (matches the requested behavior):
+    1) Apply hard filters (theme/design/style/industries/tags)
+    2) Rank semantically inside that filtered pool
+    3) Randomly pick 1 from the top_k
+
+    IMPORTANT: This only returns templates that already have stored component files.
+    """
+    try:
+        from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+        industries = [i.strip() for i in (industries or []) if i and i.strip()]
+        tags = [t.strip() for t in (tags or []) if t and t.strip()]
+        filter_limit = max(1, min(int(filter_limit or 10), 50))
+        top_k = max(1, min(int(top_k or 3), 10))
+
+        api_key = Config.GEMINI_API_KEY
+        if not api_key:
+            return json.dumps({"error": "Embedding API key not configured"})
+
+        embeddings = GoogleGenerativeAIEmbeddings(
+            model=EMBEDDING_MODEL,
+            google_api_key=api_key,
+            task_type="retrieval_query",
+        )
+        query_embedding = embeddings.embed_query(query)
+
+        # Only return templates that already have component files.
+        sql = """
+            SELECT
+              wt.id,
+              wt.label,
+              wt.theme,
+              wt.design,
+              wt.style,
+              wt.industries,
+              wt.tags,
+              wt."sourceUrl" as "sourceUrl",
+              1 - (wt.embedding <=> $1::vector) AS similarity
+            FROM website_templates wt
+            WHERE wt.embedding IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM website_template_components c
+                WHERE c."websiteTemplateId" = wt.id
+              )
+              AND ($2::text IS NULL OR wt.theme ILIKE ('%' || $2 || '%'))
+              AND ($3::text IS NULL OR wt.design ILIKE ('%' || $3 || '%'))
+              AND ($4::text IS NULL OR wt.style ILIKE ('%' || $4 || '%'))
+              AND (cardinality($5::text[]) = 0 OR wt.industries && $5::text[])
+              AND (cardinality($6::text[]) = 0 OR wt.tags && $6::text[])
+            ORDER BY wt.embedding <=> $1::vector
+            LIMIT $7
+        """
+
+        candidates = await db.query_raw(
+            sql,
+            query_embedding,
+            theme,
+            design,
+            style,
+            industries,
+            tags,
+            filter_limit,
+        )
+
+        if not candidates:
+            return json.dumps(
+                {
+                    "error": "No matching templates found (with stored component files)",
+                    "query": query,
+                    "filters": {
+                        "theme": theme,
+                        "design": design,
+                        "style": style,
+                        "industries": industries,
+                        "tags": tags,
+                    },
+                }
+            )
+
+        pool = candidates[: min(top_k, len(candidates))]
+        if seed is not None:
+            rng = random.Random(int(seed))
+            picked = rng.choice(pool)
+        else:
+            picked = pool[secrets.randbelow(len(pool))]
+
+        template_id = picked.get("id")
+        rows = await db.websitetemplatecomponent.find_many(
+            where={"websiteTemplateId": template_id},
+            order={"order": "asc"},
+        )
+        files_manifest = [
+            {
+                "file_path": r.filePath,
+                "file_type": r.fileType,
+                "order": r.order,
+                "description": r.description,
+            }
+            for r in rows
+        ]
+
+        return json.dumps(
+            {
+                "template_id": template_id,
+                "label": picked.get("label"),
+                "source_url": picked.get("sourceUrl"),
+                "theme": picked.get("theme"),
+                "design": picked.get("design"),
+                "style": picked.get("style"),
+                "similarity": float(picked.get("similarity") or 0.0),
+                "files_count": len(files_manifest),
+                "files_manifest": files_manifest,
+                "selection": {
+                    "filter_limit": filter_limit,
+                    "top_k": top_k,
+                    "seed": seed,
+                },
+            },
+            indent=2,
+        )
+
+    except Exception as e:
+        logger.error("Error in find_website_template", exc_info=True)
+        return json.dumps({"error": f"Error finding template: {str(e)}"})
+
+
+async def get_website_template_file(template_id: str, file_path: str) -> str:
+    """Fetch a single stored file for a WebsiteTemplate (no truncation)."""
+    try:
+        file_path = (file_path or "").strip().lstrip("/")
+        if not file_path:
+            return json.dumps({"error": "file_path is required", "template_id": template_id})
+
+        row = await db.websitetemplatecomponent.find_unique(
+            where={
+                "websiteTemplateId_filePath": {
+                    "websiteTemplateId": template_id,
+                    "filePath": file_path,
+                }
+            }
+        )
+
+        if not row:
+            return json.dumps(
+                {
+                    "error": "File not found for template",
+                    "template_id": template_id,
+                    "file_path": file_path,
+                }
+            )
+
+        return json.dumps(
+            {
+                "template_id": template_id,
+                "file_path": row.filePath,
+                "file_type": row.fileType,
+                "order": row.order,
+                "description": row.description,
+                "content": row.content,
+            },
+            indent=2,
+        )
+
+    except Exception as e:
+        logger.error("Error in get_website_template_file", exc_info=True)
+        return json.dumps(
+            {
+                "error": f"Error fetching template file: {str(e)}",
+                "template_id": template_id,
+                "file_path": file_path,
+            }
+        )
+
 # --- Tool Set Class ---
 
 class RetrievalToolSet:
@@ -604,12 +821,21 @@ class RetrievalToolSet:
                 args_schema=SearchComponentInput
             ),
             StructuredTool.from_function(
-                coroutine=search_website_templates,
-                name="searchWebsiteTemplates",
+                coroutine=find_website_template,
+                name="findWebsiteTemplate",
                 description=(
-                    "Search full-HTML website/landing-page templates in the database using theme/style/design/industries/tags "
-                    "and a semantic query, then randomly pick 1 from the top results to provide variety."
+                    "Find the best matching WebsiteTemplate that already has stored React/Next.js component files. "
+                    "Applies hard filters first (theme/design/style/tags/industries), then semantic ranking, then returns a single picked template_id and its files manifest."
                 ),
-                args_schema=SearchWebsiteTemplateInput,
+                args_schema=FindWebsiteTemplateInput,
+            ),
+            StructuredTool.from_function(
+                coroutine=get_website_template_file,
+                name="getWebsiteTemplateFile",
+                description=(
+                    "Fetch a single stored file for a WebsiteTemplate by template_id + file_path (returns full content, no truncation). "
+                    "Use this after findWebsiteTemplate to pull app/page.tsx and component files one-by-one."
+                ),
+                args_schema=GetWebsiteTemplateFileInput,
             ),
         ]

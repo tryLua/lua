@@ -19,7 +19,7 @@ export default function Navbar() {
   };
 
   return (
-    <nav className="sticky top-0 z-50 flex h-14 w-full items-center justify-between border-b border-neutral-800 bg-black">
+    <nav className="sticky top-0 z-50 flex h-14 w-full items-center justify-between border-b border-neutral-800 bg-black/50 backdrop-blur-md">
       {/* Logo Section */}
       <div className="mt-px flex w-72 items-center gap-1 border-r border-neutral-800 px-4 py-2.5">
         <img src="/icon.svg" className="h-9 w-9" alt="" />
