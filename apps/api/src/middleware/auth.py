@@ -182,8 +182,12 @@ async def get_current_user(
     
     # Fall back to cookie
     if not token:
-        # Better Auth uses this cookie name
-        raw_token = request.cookies.get("better-auth.session_token")
+        # Better Auth uses "__Secure-" prefix in production (secure cookies)
+        # Check both variants for compatibility
+        raw_token = (
+            request.cookies.get("__Secure-better-auth.session_token")
+            or request.cookies.get("better-auth.session_token")
+        )
         if raw_token:
             # URL decode the cookie value
             token = unquote(raw_token)
