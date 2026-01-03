@@ -217,13 +217,14 @@ async def get_current_user(
 
     # Bind user_id to log context so request logs automatically include it.
     try:
-        tokens = getattr(getattr(request, "state", None), "log_tokens", None)
-        if isinstance(tokens, dict):
-            tokens.update(bind_log_context(user_id=user_data.get("user_id")))
+        log_tokens = getattr(getattr(request, "state", None), "log_tokens", None)
+        new_tokens = bind_log_context(user_id=user_data.get("user_id"))
+        if isinstance(log_tokens, dict):
+            log_tokens.update(new_tokens)
         else:
-            bind_log_context(user_id=user_data.get("user_id"))
+            request.state.log_tokens = new_tokens
     except Exception:
-        pass
+        logger.warning("Failed to bind user_id to log context", exc_info=True)
     
     return user_data
 
