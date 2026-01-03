@@ -65,15 +65,26 @@ def reset_log_context(tokens: Dict[str, Any]) -> None:
     """Reset context vars using tokens returned from bind_log_context."""
     token = tokens.get("request_id")
     if token is not None:
-        request_id_var.reset(token)
+        try:
+            request_id_var.reset(token)
+        except RuntimeError:
+            # A ContextVar token can only be used once. If something upstream
+            # already reset it, don't let logging cleanup crash the request.
+            pass
 
     token = tokens.get("user_id")
     if token is not None:
-        user_id_var.reset(token)
+        try:
+            user_id_var.reset(token)
+        except RuntimeError:
+            pass
 
     token = tokens.get("job_id")
     if token is not None:
-        job_id_var.reset(token)
+        try:
+            job_id_var.reset(token)
+        except RuntimeError:
+            pass
 
 
 # =====================================================
@@ -264,6 +275,13 @@ def configure_logging(*, force: bool = False) -> None:
     noisy = [
         "httpx",
         "httpcore",
+        "prisma",
+        "prisma._base_client",
+        "prisma._builder",
+        "prisma.engine",
+        "prisma.engine._http",
+        "prisma.engine._query",
+        "prisma.engine.utils",
         "watchfiles",
         "e2b",
         "asyncpg",
@@ -275,6 +293,13 @@ def configure_logging(*, force: bool = False) -> None:
     noisy_level = _parse_level(third_party_level, logging.WARNING)
     for name in noisy:
         logging.getLogger(name).setLevel(noisy_level)
+
+    # Some libraries (notably Prisma) may create child loggers with an explicit
+    # DEBUG level. Clamp any existing prisma.* loggers to the configured
+    # third-party level to avoid log storms during connection retries.
+    for name in list(logging.root.manager.loggerDict.keys()):
+        if str(name).startswith("prisma"):
+            logging.getLogger(name).setLevel(noisy_level)
 
     # Optional Slack alerts
     webhook = os.getenv("SLACK_WEBHOOK_URL")

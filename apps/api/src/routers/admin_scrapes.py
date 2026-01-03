@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -86,10 +87,34 @@ async def cancel_scrape_run(
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 
+    # Idempotent cancel.
+    if run.status == "CANCELLED":
+        return {"status": "cancelled"}
+
+    now = datetime.now(timezone.utc)
+
+    # IMPORTANT: also cancel tasks so the admin UI stops polling immediately.
+    # Otherwise tasks can remain PENDING/RUNNING until the background executor
+    # happens to pick them up and observe run cancellation.
+    updated = await db.websitetemplatescrapetask.update_many(
+        where={"runId": run_id, "status": {"in": ["PENDING", "RUNNING"]}},
+        data={"status": "CANCELLED", "completedAt": now},
+    )
+
     await db.websitetemplatescraperun.update(
         where={"id": run_id},
-        data={"status": "CANCELLED"},
+        data={"status": "CANCELLED", "completedAt": now},
     )
+
+    try:
+        count = getattr(updated, "count", None)
+        logger.info("Cancelled scrape run", extra={"run_id": run_id, "tasks_cancelled": count})
+    except Exception:
+        logger.warning(
+            "Failed to log scrape run cancellation details",
+            extra={"run_id": run_id},
+            exc_info=True,
+        )
     return {"status": "cancelled"}
 
 
