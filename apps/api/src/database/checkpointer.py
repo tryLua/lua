@@ -59,6 +59,7 @@ def _sanitize_database_url(database_url: str) -> str:
             "sslcompression",
             "sslsni",
             # Connection/session
+            "host",  # Required for Cloud SQL Unix socket (e.g., host=/cloudsql/project:region:instance)
             "connect_timeout",
             "application_name",
             "target_session_attrs",
