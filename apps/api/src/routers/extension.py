@@ -203,7 +203,17 @@ async def capture_from_extension(
                 formatted_spec=formatted_spec
             )
 
-            print(extracted_component)
+            try:
+                logger.debug(
+                    "Extracted component via LLM",
+                    extra={
+                        "category": extracted_component.get("category"),
+                        "layout": extracted_component.get("layout"),
+                        "variant_name": extracted_component.get("variant_name"),
+                    },
+                )
+            except Exception:
+                pass
             
             # Generate embedding from description
             logger.info("embeddings generation...")

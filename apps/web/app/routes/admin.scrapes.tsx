@@ -69,6 +69,15 @@ export default function AdminScrapes() {
   const runDetailsInFlightRef = useRef(false);
   const taskLogsInFlightRef = useRef(false);
   const pollRunsTickRef = useRef(0);
+  const pollBackoffMsRef = useRef(0);
+  const pollStateRef = useRef({
+    anyRunActive: false,
+    shouldPollFast: false,
+    shouldPollLogs: false,
+    shouldPollAnything: false,
+    selectedRunId: null as string | null,
+    selectedTaskId: null as string | null,
+  });
 
   useEffect(() => {
     if (isPending) return;
@@ -82,27 +91,42 @@ export default function AdminScrapes() {
   useEffect(() => {
     if (loading) return;
 
+    let cancelled = false;
+    const controller = new AbortController();
+
     const verifyAdmin = async () => {
       setAdminChecking(true);
+      setAdminAllowed(false);
       setError(null);
       try {
         // Use an admin-only endpoint as the source of truth.
-        const res = await fetch("/api/admin/template-scrapes/runs?limit=1");
+        const res = await fetch("/api/admin/template-scrapes/runs?limit=1", {
+          signal: controller.signal,
+        });
         if (res.status === 403) {
           navigate("/");
+          return;
+        }
+        if (res.status === 401) {
+          navigate("/login");
           return;
         }
         if (!res.ok) {
           setError(await res.text());
           return;
         }
-        setAdminAllowed(true);
+        if (!cancelled) setAdminAllowed(true);
       } finally {
-        setAdminChecking(false);
+        if (!cancelled) setAdminChecking(false);
       }
     };
 
     void verifyAdmin();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading]);
 
@@ -113,16 +137,28 @@ export default function AdminScrapes() {
       .filter(Boolean);
   }, [urlsText]);
 
-  const fetchRuns = async () => {
-    if (runsInFlightRef.current) return;
+  const fetchRuns = async (signal?: AbortSignal): Promise<boolean> => {
+    if (runsInFlightRef.current) return false;
     runsInFlightRef.current = true;
     setRunsLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/admin/template-scrapes/runs?limit=50");
+      const res = await fetch("/api/admin/template-scrapes/runs?limit=50", {
+        signal,
+      });
+      if (res.status === 401) {
+        setAdminAllowed(false);
+        navigate("/login");
+        return false;
+      }
+      if (res.status === 403) {
+        setAdminAllowed(false);
+        navigate("/");
+        return false;
+      }
       if (!res.ok) {
         setError(await res.text());
-        return;
+        return false;
       }
       const data = (await res.json()) as { runs: Run[] };
       setRuns(data.runs || []);
@@ -131,14 +167,24 @@ export default function AdminScrapes() {
           (data.runs || []).find((r) => r.id === selectedRunId) || null;
         setSelectedRun(updatedSelected);
       }
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return false;
+      }
+      setError(String(err));
+      return false;
     } finally {
       setRunsLoading(false);
       runsInFlightRef.current = false;
     }
   };
 
-  const fetchRunDetails = async (runId: string) => {
-    if (runDetailsInFlightRef.current) return;
+  const fetchRunDetails = async (
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (runDetailsInFlightRef.current) return false;
     runDetailsInFlightRef.current = true;
     setRunDetailsLoading(true);
     setError(null);
@@ -147,45 +193,89 @@ export default function AdminScrapes() {
     setTaskLogs([]);
 
     try {
-      const res = await fetch(`/api/admin/template-scrapes/runs/${runId}`);
+      const res = await fetch(`/api/admin/template-scrapes/runs/${runId}`, {
+        signal,
+      });
+      if (res.status === 401) {
+        setAdminAllowed(false);
+        navigate("/login");
+        return false;
+      }
+      if (res.status === 403) {
+        setAdminAllowed(false);
+        navigate("/");
+        return false;
+      }
       if (!res.ok) {
         setError(await res.text());
-        return;
+        return false;
       }
 
       const data = (await res.json()) as { run: Run; tasks: Task[] };
       setSelectedRun(data.run || null);
       setTasks(data.tasks || []);
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return false;
+      }
+      setError(String(err));
+      return false;
     } finally {
       setRunDetailsLoading(false);
       runDetailsInFlightRef.current = false;
     }
   };
 
-  const refreshRunDetails = async (runId: string) => {
-    if (runDetailsInFlightRef.current) return;
+  const refreshRunDetails = async (
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (runDetailsInFlightRef.current) return false;
     runDetailsInFlightRef.current = true;
     setRunDetailsLoading(true);
     setError(null);
 
     try {
-      const res = await fetch(`/api/admin/template-scrapes/runs/${runId}`);
+      const res = await fetch(`/api/admin/template-scrapes/runs/${runId}`, {
+        signal,
+      });
+      if (res.status === 401) {
+        setAdminAllowed(false);
+        navigate("/login");
+        return false;
+      }
+      if (res.status === 403) {
+        setAdminAllowed(false);
+        navigate("/");
+        return false;
+      }
       if (!res.ok) {
         setError(await res.text());
-        return;
+        return false;
       }
 
       const data = (await res.json()) as { run: Run; tasks: Task[] };
       setSelectedRun(data.run || null);
       setTasks(data.tasks || []);
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return false;
+      }
+      setError(String(err));
+      return false;
     } finally {
       setRunDetailsLoading(false);
       runDetailsInFlightRef.current = false;
     }
   };
 
-  const fetchTaskLogs = async (taskId: string) => {
-    if (taskLogsInFlightRef.current) return;
+  const fetchTaskLogs = async (
+    taskId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (taskLogsInFlightRef.current) return false;
     taskLogsInFlightRef.current = true;
     setTaskLogsLoading(true);
     setError(null);
@@ -193,34 +283,73 @@ export default function AdminScrapes() {
     try {
       const res = await fetch(
         `/api/admin/template-scrapes/tasks/${taskId}/logs?limit=200`,
+        { signal },
       );
+      if (res.status === 401) {
+        setAdminAllowed(false);
+        navigate("/login");
+        return false;
+      }
+      if (res.status === 403) {
+        setAdminAllowed(false);
+        navigate("/");
+        return false;
+      }
       if (!res.ok) {
         setError(await res.text());
-        return;
+        return false;
       }
       const data = (await res.json()) as { logs: LogRow[] };
       setTaskLogs(data.logs || []);
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return false;
+      }
+      setError(String(err));
+      return false;
     } finally {
       setTaskLogsLoading(false);
       taskLogsInFlightRef.current = false;
     }
   };
 
-  const refreshTaskLogs = async (taskId: string) => {
-    if (taskLogsInFlightRef.current) return;
+  const refreshTaskLogs = async (
+    taskId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (taskLogsInFlightRef.current) return false;
     taskLogsInFlightRef.current = true;
     setTaskLogsLoading(true);
     setError(null);
     try {
       const res = await fetch(
         `/api/admin/template-scrapes/tasks/${taskId}/logs?limit=200`,
+        { signal },
       );
+      if (res.status === 401) {
+        setAdminAllowed(false);
+        navigate("/login");
+        return false;
+      }
+      if (res.status === 403) {
+        setAdminAllowed(false);
+        navigate("/");
+        return false;
+      }
       if (!res.ok) {
         setError(await res.text());
-        return;
+        return false;
       }
       const data = (await res.json()) as { logs: LogRow[] };
       setTaskLogs(data.logs || []);
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return false;
+      }
+      setError(String(err));
+      return false;
     } finally {
       setTaskLogsLoading(false);
       taskLogsInFlightRef.current = false;
@@ -337,59 +466,95 @@ export default function AdminScrapes() {
 
   useEffect(() => {
     if (loading || adminChecking || !adminAllowed) return;
-    fetchRuns();
+    void fetchRuns();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, adminChecking, adminAllowed]);
+
+  useEffect(() => {
+    pollStateRef.current = {
+      anyRunActive,
+      shouldPollFast,
+      shouldPollLogs,
+      shouldPollAnything,
+      selectedRunId,
+      selectedTaskId,
+    };
+  }, [
+    anyRunActive,
+    shouldPollFast,
+    shouldPollLogs,
+    shouldPollAnything,
+    selectedRunId,
+    selectedTaskId,
+  ]);
 
   // Live polling so RUNNING -> COMPLETED updates without manual refresh.
   useEffect(() => {
     if (loading || adminChecking || !adminAllowed) return;
-    if (!shouldPollAnything) return;
 
     let cancelled = false;
     let timeout: number | null = null;
+    let controller: AbortController | null = null;
 
     const tick = async () => {
       if (cancelled) return;
-
       pollRunsTickRef.current += 1;
 
+      const {
+        anyRunActive: anyActive,
+        shouldPollFast: pollFast,
+        shouldPollLogs: pollLogs,
+        shouldPollAnything: pollAnything,
+        selectedRunId: runId,
+        selectedTaskId: taskId,
+      } = pollStateRef.current;
+
+      // If nothing is active, stop hitting the API (but keep a slow timer alive).
+      if (!pollAnything) {
+        pollBackoffMsRef.current = 0;
+        timeout = window.setTimeout(tick, 15000);
+        return;
+      }
+
+      controller?.abort();
+      controller = new AbortController();
+
+      let ok = true;
+
       // Keep the runs list fresh while something is running.
-      if (anyRunActive || !selectedRunId || pollRunsTickRef.current % 6 === 1) {
-        await fetchRuns();
+      if (anyActive || !runId || pollRunsTickRef.current % 6 === 1) {
+        ok = (await fetchRuns(controller.signal)) && ok;
       }
 
-      if (selectedRunId && (shouldPollFast || shouldPollLogs)) {
-        await refreshRunDetails(selectedRunId);
+      if (runId && (pollFast || pollLogs)) {
+        ok = (await refreshRunDetails(runId, controller.signal)) && ok;
       }
 
-      if (selectedTaskId && shouldPollLogs) {
-        await refreshTaskLogs(selectedTaskId);
+      if (taskId && pollLogs) {
+        ok = (await refreshTaskLogs(taskId, controller.signal)) && ok;
       }
 
-      const nextDelayMs = 2500;
+      const baseDelayMs = pollFast || pollLogs ? 2500 : 7500;
+      if (!ok) {
+        const prev = pollBackoffMsRef.current || baseDelayMs;
+        pollBackoffMsRef.current = Math.min(prev * 2, 60000);
+      } else {
+        pollBackoffMsRef.current = 0;
+      }
+
+      const nextDelayMs = pollBackoffMsRef.current || baseDelayMs;
       timeout = window.setTimeout(tick, nextDelayMs);
     };
 
-    // Start immediately.
     void tick();
 
     return () => {
       cancelled = true;
+      controller?.abort();
       if (timeout) window.clearTimeout(timeout);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    loading,
-    adminChecking,
-    adminAllowed,
-    selectedRunId,
-    selectedTaskId,
-    shouldPollFast,
-    shouldPollLogs,
-    anyRunActive,
-    shouldPollAnything,
-  ]);
+  }, [loading, adminChecking, adminAllowed]);
 
   if (loading || adminChecking) {
     return (
@@ -481,7 +646,7 @@ export default function AdminScrapes() {
                 </span>
               </button>
               <button
-                onClick={fetchRuns}
+                onClick={() => void fetchRuns()}
                 disabled={runsLoading}
                 className={cn(
                   "mt-2 w-full border border-neutral-800 bg-black px-4 py-2 text-sm font-light text-neutral-400 transition hover:border-neutral-600",

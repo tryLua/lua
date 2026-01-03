@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { billingApi } from "~/api/endpoints/billing";
+import { logger } from "~/utils/logger";
 import type { BillingInfo, Transaction } from "~/api/types";
 
 interface SubscriptionStatus {
@@ -38,7 +39,7 @@ export function useBilling(userId: string | undefined) {
       setTransactions(txData.transactions || []);
       setError(null);
     } catch (err) {
-      console.error("useBilling: Error fetching billing", err);
+      logger.error("useBilling: Error fetching billing", { error: err });
       setError(err instanceof Error ? err.message : "Failed to load billing");
     } finally {
       setLoading(false);

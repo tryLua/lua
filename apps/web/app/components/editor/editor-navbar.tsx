@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { authClient } from "~/utils/auth-client";
 import { projectsApi } from "~/api/endpoints/projects";
+import { logger } from "~/utils/logger";
 import { useToast } from "~/components/ui/toast";
 import type { ViewMode } from "./types";
 
@@ -65,7 +66,7 @@ export function EditorNavbar({
         setIsPublic(project.visibility === "PUBLIC");
         setProjectName(project.name || "");
       } catch (error) {
-        console.error("Failed to fetch project data:", error);
+        logger.error("Failed to fetch project data", { error, projectId });
       } finally {
         setIsLoadingVisibility(false);
       }
@@ -102,7 +103,7 @@ export function EditorNavbar({
         setIsDownloading(false);
       }, 500);
     } catch (error) {
-      console.error("Download failed:", error);
+      logger.error("Download failed", { error, projectId });
       setIsDownloading(false);
     }
   };
@@ -121,7 +122,11 @@ export function EditorNavbar({
       await projectsApi.updateVisibility(projectId, makePublic);
       setIsPublic(makePublic);
     } catch (error) {
-      console.error("Failed to update visibility:", error);
+      logger.error("Failed to update visibility", {
+        error,
+        projectId,
+        makePublic,
+      });
       // Revert the UI state if the API call fails
     } finally {
       setIsUpdatingVisibility(false);
@@ -137,7 +142,7 @@ export function EditorNavbar({
       // Redirect to home page after successful deletion
       navigate("/");
     } catch (error) {
-      console.error("Failed to delete project:", error);
+      logger.error("Failed to delete project", { error, projectId });
       toast({
         title: "Error",
         message: "Failed to delete project. Please try again.",

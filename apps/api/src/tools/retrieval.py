@@ -13,11 +13,16 @@ from typing import List, Optional, Dict, Any
 import os
 import random
 import secrets
+import logging
 from pydantic import BaseModel, Field
 from langchain_core.tools import StructuredTool
 from src.database.client import db
 from src.config.settings import Config
+from src.utils.logging import get_logger
 import json
+
+
+logger = get_logger(__name__)
 
 
 # =====================================================
@@ -59,9 +64,13 @@ def _log_tool_use(tool_name: str, **kwargs: Any) -> None:
         if isinstance(payload.get("query"), str):
             payload["query"] = payload["query"][:200]
 
-        print(f"🛠️ [tool_used] {tool_name} {json.dumps(payload, default=str)}")
+        logger.debug(
+            "tool_used %s",
+            tool_name,
+            extra={"tool": tool_name, **payload},
+        )
     except Exception:
-        print(f"🛠️ [tool_used] {tool_name}")
+        logger.debug("tool_used %s", tool_name, extra={"tool": tool_name})
 
 # --- Input Schemas ---
 
@@ -114,7 +123,10 @@ async def search_design_systems(query: str, limit: int = SEARCH_DESIGN_SYSTEMS_D
         
         # Debug: Print API key status
         api_key = Config.GEMINI_API_KEY
-        print(f"🔑 Using API key: {api_key[:20] if api_key else 'MISSING'}...")
+        logger.debug(
+            "Embedding API key status",
+            extra={"has_api_key": bool(api_key)},
+        )
         
         # Use configurable embedding model (default: text-embedding-004 with 768 dimensions)
         embeddings = GoogleGenerativeAIEmbeddings(
@@ -124,9 +136,9 @@ async def search_design_systems(query: str, limit: int = SEARCH_DESIGN_SYSTEMS_D
         )
         
         # Generate embedding for the query
-        print(f"🧮 Generating embedding for query: {query}")
+        logger.debug("Generating embedding", extra={"query": query[:200] if isinstance(query, str) else str(query)})
         query_embedding = embeddings.embed_query(query)
-        print(f"✅ Generated embedding with {len(query_embedding)} dimensions")
+        logger.debug("Embedding generated", extra={"dimensions": len(query_embedding)})
         
         # Use raw SQL for vector similarity search (pgvector)
         # Note: Prisma Python doesn't have native vector support yet, so we use raw SQL
@@ -161,7 +173,7 @@ async def search_design_systems(query: str, limit: int = SEARCH_DESIGN_SYSTEMS_D
         return json.dumps(formatted_results, indent=2)
         
     except Exception as e:
-        print(f"❌ Error in search_design_systems: {e}")
+        logger.error("Error in search_design_systems", exc_info=True)
         import traceback
         traceback.print_exc()
         return f"Error searching design systems: {str(e)}"
@@ -200,7 +212,7 @@ async def search_components(
         
         # Debug: Print API key status
         api_key = Config.GEMINI_API_KEY
-        print(f"🔑 [searchComponents] Using API key: {api_key[:20] if api_key else 'MISSING'}...")
+        logger.debug("[searchComponents] Embedding API key status", extra={"has_api_key": bool(api_key)})
         
         # Use configurable embedding model (default: text-embedding-004 with 768 dimensions)
         embeddings = GoogleGenerativeAIEmbeddings(
@@ -248,9 +260,12 @@ async def search_components(
         
         # Stage 2: Generate query embedding for semantic search
         # Note: We already have the embeddings instance created above with the API key
-        print(f"🧮 [searchComponents] Generating embedding for query: {query}")
+        logger.debug(
+            "[searchComponents] Generating embedding",
+            extra={"query": query[:200] if isinstance(query, str) else str(query)},
+        )
         query_embedding = embeddings.embed_query(query)
-        print(f"✅ [searchComponents] Generated embedding with {len(query_embedding)} dimensions")
+        logger.debug("[searchComponents] Embedding generated", extra={"dimensions": len(query_embedding)})
         
         # Add query embedding as next parameter
         params.insert(0, query_embedding)  # Put embedding as $1
@@ -375,7 +390,10 @@ async def search_website_templates(
                 )
                 query_embedding = embeddings.embed_query(query)
         except Exception as e:
-            print(f"⚠️ [searchWebsiteTemplates] Embedding generation failed, falling back to keyword search: {e}")
+            logger.warning(
+                "[searchWebsiteTemplates] Embedding generation failed; falling back to keyword search",
+                extra={"error": str(e)},
+            )
             query_embedding = None
 
         rows: List[Dict[str, Any]] = []
@@ -515,7 +533,7 @@ async def search_website_templates(
         )
 
     except Exception as e:
-        print(f"❌ Error in search_website_templates: {e}")
+        logger.error("Error in search_website_templates", exc_info=True)
         import traceback
 
         traceback.print_exc()
@@ -528,7 +546,7 @@ async def get_user_library(user_id: str, limit: int = USER_LIBRARY_DEFAULT_LIMIT
     to use components they've captured before.
     """
     try:
-        print(f"📚 Fetching library for user: {user_id}")
+        logger.debug("Fetching user library", extra={"user_id": user_id, "limit": limit})
         
         # Query user's saved components with full component details
         user_components = await db.user_components.find_many(
@@ -562,11 +580,14 @@ async def get_user_library(user_id: str, limit: int = USER_LIBRARY_DEFAULT_LIMIT
                     "saved_at": uc.savedAt.isoformat() if uc.savedAt else None
                 })
         
-        print(f"✅ Returning {len(formatted_results)} components from user's library")
+        logger.debug(
+            "Returning components from user library",
+            extra={"user_id": user_id, "count": len(formatted_results)},
+        )
         return json.dumps(formatted_results, indent=2)
         
     except Exception as e:
-        print(f"❌ Error in get_user_library: {e}")
+        logger.error("Error in get_user_library", exc_info=True, extra={"user_id": user_id})
         import traceback
         traceback.print_exc()
         return f"Error fetching user library: {str(e)}"

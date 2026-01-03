@@ -5,28 +5,16 @@ Provides RESTful API endpoints for the AI agent
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 import os
-import logging
 import time
 import secrets
 from src.database.client import connect_db, disconnect_db
 from src.middleware import SecurityHeadersMiddleware
 from src.routers import health, projects, users, payments, generation, extension, components, admin_scrapes, admin_library
 from src.services.pubsub import PostgresPubSub
+from src.utils.logging import configure_logging, get_logger, bind_log_context, reset_log_context
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%H:%M:%S"
-)
-
-# Reduce noise from third-party libraries
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpcore").setLevel(logging.WARNING)
-logging.getLogger("e2b").setLevel(logging.WARNING)
-logging.getLogger("watchfiles").setLevel(logging.WARNING)
-
-logger = logging.getLogger("api")
+configure_logging()
+logger = get_logger("api")
 
 app = FastAPI(title="Lua AI Builder API", version="1.0.0")
 
@@ -35,19 +23,30 @@ app = FastAPI(title="Lua AI Builder API", version="1.0.0")
 async def request_timing_middleware(request: Request, call_next):
     request_id = secrets.token_hex(4)
     request.state.request_id = request_id
+    tokens = bind_log_context(request_id=request_id)
+    # Allow downstream dependencies/routers to extend the same token set
+    # (e.g., bind user_id/job_id) so we can reset everything at request end.
+    request.state.log_tokens = tokens
     start = time.perf_counter()
     response = await call_next(request)
     duration_ms = (time.perf_counter() - start) * 1000.0
 
-    # Keep this low-noise: only log slower requests.
-    if duration_ms >= 250:
+    # Logging policy:
+    # - In prod, keep it low-noise by default and log only slow requests
+    # - In dev, log every request for deeper debugging
+    app_env = os.getenv("APP_ENV", "development").lower().strip()
+    is_prod = app_env in {"prod", "production"}
+    log_all = os.getenv("LOG_REQUESTS", "1" if not is_prod else "0") == "1"
+    slow_ms = float(os.getenv("LOG_SLOW_REQUEST_MS", "250"))
+
+    if log_all or duration_ms >= slow_ms:
         logger.info(
-            "⏱️  [%s] %s %s -> %s in %.1fms",
-            request_id,
+            "request %s %s -> %s in %.1fms",
             request.method,
             request.url.path,
             getattr(response, "status_code", "?"),
             duration_ms,
+            extra={"duration_ms": round(duration_ms, 1)},
         )
 
     # Also expose a header so the browser/network tab can show exact server time.
@@ -56,6 +55,12 @@ async def request_timing_middleware(request: Request, call_next):
         response.headers["X-Request-Id"] = request_id
     except Exception:
         pass
+
+    # Reset any context vars bound during the request.
+    try:
+        reset_log_context(getattr(request.state, "log_tokens", tokens))
+    except Exception:
+        reset_log_context(tokens)
 
     return response
 
@@ -132,8 +137,7 @@ app.include_router(admin_library.router)
 def start_server(host: str = "0.0.0.0", port: int = 8000):
     """Start the FastAPI server"""
     import uvicorn
-    print(f"🚀 Starting Lua AI Builder API server on {host}:{port}")
-    print(f"📚 API Documentation: http://{host}:{port}/docs")
+    logger.info("Starting API server on %s:%s", host, port)
     # Use import string for reload support
     uvicorn.run("src.server:app", host=host, port=port, reload=True)
 

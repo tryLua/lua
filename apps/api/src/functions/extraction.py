@@ -3,6 +3,7 @@ AI Extraction Logic for Chrome Extension Data
 Uses LangChain to process Global Scans and Component Captures.
 """
 import json
+import logging
 from typing import Dict, Any, Optional, Literal
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -13,6 +14,8 @@ from pydantic import BaseModel, Field
 from pathlib import Path
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
+
+logger = logging.getLogger(__name__)
 
 def load_prompt(filename: str) -> str:
     """Loads a prompt from the prompts directory."""
@@ -134,7 +137,7 @@ async def process_global_scan(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         })
         return result
     except Exception as e:
-        print(f"Error extracting Design System: {e}")
+        logger.error("Error extracting Design System", exc_info=True)
         raise e
 
 async def extract_component_metadata(screenshot_base64: str, generated_code: str) -> Dict[str, Any]:
@@ -173,7 +176,7 @@ async def extract_component_metadata(screenshot_base64: str, generated_code: str
         result = await (llm | parser).ainvoke(messages)
         return result
     except Exception as e:
-        print(f"Error extracting component metadata: {e}")
+        logger.error("Error extracting component metadata", exc_info=True)
         # Return defaults if metadata extraction fails
         return {
             "category": "FEATURE",
@@ -275,5 +278,5 @@ async def process_component_capture(raw_html: Optional[str] = None, styles: Opti
             "react_code": generated_code.strip()
         }
     except Exception as e:
-        print(f"Error reconstructing Component: {e}")
+        logger.error("Error reconstructing Component", exc_info=True)
         raise e

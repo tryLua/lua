@@ -25,6 +25,10 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import asyncpg
 
 from src.config.settings import Config
+from src.utils.logging import get_logger
+
+
+logger = get_logger(__name__)
 
 
 def _parse_cloud_sql_url(db_url: str) -> tuple[str, Optional[str]]:
@@ -128,10 +132,13 @@ class PostgresPubSub:
                     # For Cloud SQL Unix socket, pass host separately
                     if socket_host:
                         pool_kwargs["host"] = socket_host
-                        print(f"🔌 Using Cloud SQL socket: {socket_host}")
+                        logger.info("Using Cloud SQL socket", extra={"socket_host": socket_host})
                     
                     cls._pool = await asyncpg.create_pool(cleaned_url, **pool_kwargs)
-                    print(f"✅ PostgreSQL pub/sub pool created (min={PUBSUB_POOL_MIN_SIZE}, max={PUBSUB_POOL_MAX_SIZE})")
+                    logger.info(
+                        "PostgreSQL pub/sub pool created",
+                        extra={"min_size": PUBSUB_POOL_MIN_SIZE, "max_size": PUBSUB_POOL_MAX_SIZE},
+                    )
         return cls._pool
     
     @classmethod
@@ -148,11 +155,9 @@ class PostgresPubSub:
         close_timeout_s = 5.0
         try:
             await asyncio.wait_for(pool.close(), timeout=close_timeout_s)
-            print("🔌 PostgreSQL pub/sub pool closed")
+            logger.info("PostgreSQL pub/sub pool closed")
         except asyncio.TimeoutError:
-            print(
-                "⚠️ PostgreSQL pub/sub pool close timed out; terminating open connections"
-            )
+            logger.warning("PostgreSQL pub/sub pool close timed out; terminating open connections")
             pool.terminate()
         except asyncio.CancelledError:
             # Ensure we don't leak sockets on forced shutdown.
@@ -203,7 +208,11 @@ class PostgresPubSub:
             return True
             
         except Exception as e:
-            print(f"❌ Pub/sub publish error: {e}")
+            logger.error(
+                "Pub/sub publish error",
+                exc_info=True,
+                extra={"job_id": job_id, "error": str(e)},
+            )
             return False
     
     @classmethod
@@ -248,7 +257,7 @@ class PostgresPubSub:
         try:
             # Add listener
             await conn.add_listener(channel, on_notify)
-            print(f"📡 Subscribed to channel: {channel}")
+            logger.info("Subscribed to channel", extra={"job_id": job_id, "channel": channel})
             
             while True:
                 try:
@@ -261,7 +270,10 @@ class PostgresPubSub:
                     # Note: "complete" is the agent's internal signal, "completed" is the final job status
                     event_type = event.get("type", "")
                     if event_type in ["complete", "completed", "failed", "cancelled"]:
-                        print(f"📡 Terminal event received: {event_type}")
+                        logger.info(
+                            "Terminal event received",
+                            extra={"job_id": job_id, "channel": channel, "event_type": event_type},
+                        )
                         break
                         
                 except asyncio.TimeoutError:
@@ -269,11 +281,15 @@ class PostgresPubSub:
                     yield {"type": "heartbeat", "data": {}}
                     
         except asyncio.CancelledError:
-            print(f"📡 Subscription cancelled: {channel}")
+            logger.info("Subscription cancelled", extra={"job_id": job_id, "channel": channel})
             raise
             
         except Exception as e:
-            print(f"❌ Subscription error: {e}")
+            logger.error(
+                "Subscription error",
+                exc_info=True,
+                extra={"job_id": job_id, "channel": channel, "error": str(e)},
+            )
             yield {"type": "error", "data": {"message": str(e)}}
             
         finally:
@@ -283,7 +299,7 @@ class PostgresPubSub:
             except Exception:
                 pass
             await pool.release(conn)
-            print(f"📡 Unsubscribed from channel: {channel}")
+            logger.info("Unsubscribed from channel", extra={"job_id": job_id, "channel": channel})
 
 
 # Convenience functions for direct use

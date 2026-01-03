@@ -10,7 +10,7 @@ const configContent = fs.readFileSync(configPath, 'utf8');
 const webUrlMatch = configContent.match(/WEB_URL:\s*['"]([^'"]+)['"]/);
 const webUrl = webUrlMatch ? webUrlMatch[1] : 'http://localhost:5173';
 
-console.log(`Building manifest.json with WEB_URL: ${webUrl}`);
+process.stdout.write(`Building manifest.json with WEB_URL: ${webUrl}\n`);
 
 // Read the template
 const templatePath = path.join(__dirname, 'manifest.template.json');
@@ -23,4 +23,4 @@ const manifestContent = templateContent.replace(/{{WEB_URL}}/g, webUrl);
 const manifestPath = path.join(__dirname, 'manifest.json');
 fs.writeFileSync(manifestPath, manifestContent);
 
-console.log('✅ manifest.json generated successfully!');
+process.stdout.write('manifest.json generated successfully!\n');

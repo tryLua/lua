@@ -6,6 +6,7 @@ import { authClient } from "~/utils/auth-client";
 import { usePromptStore } from "../stores/prompt-store";
 import { billingApi } from "~/api/endpoints/billing";
 import { projectsApi } from "~/api/endpoints/projects";
+import { logger } from "~/utils/logger";
 
 import { EditorNavbar } from "./editor/editor-navbar";
 import { ActiveTasks } from "./editor/active-tasks";
@@ -62,7 +63,9 @@ export default function EditorWorkspace({
           subscription?.plan === "PRO" && subscription?.is_active;
         setIsPro(isProUser);
       } catch (error) {
-        console.error("[EditorWorkspace] Failed to fetch subscription:", error);
+        logger.error("[EditorWorkspace] Failed to fetch subscription", {
+          error,
+        });
         setIsPro(false);
       }
     }
@@ -135,7 +138,7 @@ export default function EditorWorkspace({
           handleSandboxUrlChange(data.url);
         }
       } catch (error) {
-        console.error("[EditorWorkspace] Failed to start preview:", error);
+        logger.error("[EditorWorkspace] Failed to start preview", { error });
       } finally {
         if (!cancelled) {
           setIsPreviewLoading(false);
@@ -157,9 +160,9 @@ export default function EditorWorkspace({
     try {
       const files = await projectsApi.getFiles(projectId);
       reloadFiles(files);
-      console.log("✅ Reloaded", files.length, "files from database");
+      logger.debug("Reloaded files from database", { count: files.length });
     } catch (error) {
-      console.error("Failed to reload files:", error);
+      logger.error("Failed to reload files", { error });
     }
   };
 
@@ -209,7 +212,10 @@ export default function EditorWorkspace({
   // --- Download Handler ---
   const handleDownload = async () => {
     if (!projectId || !isPro) {
-      console.error("Download requires a saved project and Pro subscription");
+      logger.warn("Download requires a saved project and Pro subscription", {
+        projectId,
+        isPro,
+      });
       return;
     }
 
@@ -226,7 +232,7 @@ export default function EditorWorkspace({
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (error) {
-      console.error("Download failed:", error);
+      logger.error("Download failed", { error, projectId });
     }
   };
 

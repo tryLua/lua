@@ -13,6 +13,7 @@ import time
 from src.database.client import db
 from src.database.redis import redis_client
 from src.config.settings import Config
+from src.utils.logging import bind_log_context
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +195,7 @@ async def get_current_user(
             logger.debug(f"Got token from cookie: {token[:20]}...")
     
     if not token:
-        logger.debug(f"No token found. Cookies: {list(request.cookies.keys())}")
+        logger.debug("No token found", extra={"cookie_keys": list(request.cookies.keys())})
         raise HTTPException(
             status_code=401,
             detail="Not authenticated"
@@ -213,6 +214,16 @@ async def get_current_user(
             status_code=401,
             detail="Invalid or expired session"
         )
+
+    # Bind user_id to log context so request logs automatically include it.
+    try:
+        tokens = getattr(getattr(request, "state", None), "log_tokens", None)
+        if isinstance(tokens, dict):
+            tokens.update(bind_log_context(user_id=user_data.get("user_id")))
+        else:
+            bind_log_context(user_id=user_data.get("user_id"))
+    except Exception:
+        pass
     
     return user_data
 
