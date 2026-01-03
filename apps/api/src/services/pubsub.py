@@ -21,9 +21,46 @@ import asyncio
 import os
 from typing import AsyncGenerator, Optional, Callable, Any
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import asyncpg
 
 from src.config.settings import Config
+
+
+def _parse_cloud_sql_url(db_url: str) -> tuple[str, Optional[str]]:
+    """
+    Parse database URL and extract Cloud SQL socket host if present.
+    
+    asyncpg doesn't properly handle the ?host=/cloudsql/... query parameter,
+    so we need to extract it and pass it separately.
+    
+    Returns:
+        (cleaned_url, socket_host) - socket_host is None if not a Cloud SQL URL
+    """
+    parsed = urlparse(db_url)
+    query_params = parse_qs(parsed.query)
+    
+    # Check for Cloud SQL socket host parameter
+    socket_host = None
+    if 'host' in query_params:
+        host_values = query_params['host']
+        if host_values and host_values[0].startswith('/cloudsql/'):
+            socket_host = host_values[0]
+            # Remove host from query params
+            del query_params['host']
+    
+    # Rebuild URL without the host parameter
+    new_query = urlencode(query_params, doseq=True)
+    cleaned_url = urlunparse((
+        parsed.scheme,
+        parsed.netloc,
+        parsed.path,
+        parsed.params,
+        new_query,
+        parsed.fragment
+    ))
+    
+    return cleaned_url, socket_host
 
 
 # =====================================================
@@ -77,17 +114,23 @@ class PostgresPubSub:
                     # - Use a clean direct connection string (DIRECT_URL) for non-Prisma drivers
                     db_url = Config.DIRECT_URL or Config.DATABASE_URL
                     
-                    # asyncpg needs slightly different format for Cloud SQL socket
-                    # Standard format: postgresql://user:pass@host:port/db
-                    # Cloud SQL socket: postgresql://user:pass@/db?host=/cloudsql/project:region:instance
+                    # asyncpg doesn't properly handle Cloud SQL socket URL format
+                    # Extract the host parameter and pass it separately
+                    cleaned_url, socket_host = _parse_cloud_sql_url(db_url)
                     
-                    cls._pool = await asyncpg.create_pool(
-                        db_url,
-                        min_size=PUBSUB_POOL_MIN_SIZE,
-                        max_size=PUBSUB_POOL_MAX_SIZE,
-                        command_timeout=PUBSUB_COMMAND_TIMEOUT,
-                        statement_cache_size=0,  # Disable for LISTEN/NOTIFY
-                    )
+                    pool_kwargs = {
+                        "min_size": PUBSUB_POOL_MIN_SIZE,
+                        "max_size": PUBSUB_POOL_MAX_SIZE,
+                        "command_timeout": PUBSUB_COMMAND_TIMEOUT,
+                        "statement_cache_size": 0,  # Disable for LISTEN/NOTIFY
+                    }
+                    
+                    # For Cloud SQL Unix socket, pass host separately
+                    if socket_host:
+                        pool_kwargs["host"] = socket_host
+                        print(f"🔌 Using Cloud SQL socket: {socket_host}")
+                    
+                    cls._pool = await asyncpg.create_pool(cleaned_url, **pool_kwargs)
                     print(f"✅ PostgreSQL pub/sub pool created (min={PUBSUB_POOL_MIN_SIZE}, max={PUBSUB_POOL_MAX_SIZE})")
         return cls._pool
     
