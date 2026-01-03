@@ -203,7 +203,7 @@ async def capture_from_extension(
                 formatted_spec=formatted_spec
             )
 
-            try:
+            if isinstance(extracted_component, dict):
                 logger.debug(
                     "Extracted component via LLM",
                     extra={
@@ -212,8 +212,11 @@ async def capture_from_extension(
                         "variant_name": extracted_component.get("variant_name"),
                     },
                 )
-            except Exception:
-                pass
+            else:
+                logger.warning(
+                    "Extracted component via LLM (unexpected type)",
+                    extra={"type": type(extracted_component).__name__},
+                )
             
             # Generate embedding from description
             logger.info("embeddings generation...")

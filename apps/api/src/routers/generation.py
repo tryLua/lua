@@ -18,6 +18,18 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+
+def _bind_job_id_to_request_log_context(http_request: Request, job_id: str) -> None:
+    try:
+        log_tokens = getattr(getattr(http_request, "state", None), "log_tokens", None)
+        new_tokens = bind_log_context(job_id=job_id)
+        if isinstance(log_tokens, dict):
+            log_tokens.update(new_tokens)
+        else:
+            http_request.state.log_tokens = new_tokens
+    except Exception:
+        logger.warning("Failed to bind job_id to log context", extra={"job_id": job_id}, exc_info=True)
+
 # Input validation constants
 MAX_PROMPT_LENGTH = 50000  # 50k characters max
 
@@ -72,14 +84,7 @@ async def generate(
         )
 
         # Bind job_id for request-scoped log correlation.
-        try:
-            tokens = bind_log_context(job_id=job["job_id"])
-            if isinstance(getattr(http_request.state, "log_tokens", None), dict):
-                http_request.state.log_tokens.update(tokens)
-            else:
-                http_request.state.log_tokens = tokens
-        except Exception:
-            pass
+        _bind_job_id_to_request_log_context(http_request, job["job_id"])
 
         # Start execution in background if this is a newly created job.
         # If create_job returned an existing running job, execute_job will no-op.
@@ -367,17 +372,14 @@ async def create_job(
         try:
             job_service.register_task(job["job_id"], task)
         except Exception:
-            pass
+            logger.warning(
+                "Failed to register background task (non-fatal)",
+                extra={"job_id": job["job_id"]},
+                exc_info=True,
+            )
 
         # Bind job_id for request-scoped log correlation.
-        try:
-            tokens = bind_log_context(job_id=job["job_id"])
-            if isinstance(getattr(http_request.state, "log_tokens", None), dict):
-                http_request.state.log_tokens.update(tokens)
-            else:
-                http_request.state.log_tokens = tokens
-        except Exception:
-            pass
+        _bind_job_id_to_request_log_context(http_request, job["job_id"])
         
         return job
         
@@ -404,14 +406,7 @@ async def get_job(
     current_user: dict = Depends(get_current_user)
 ):
     """Get job status and details."""
-    try:
-        tokens = bind_log_context(job_id=job_id)
-        if isinstance(getattr(http_request.state, "log_tokens", None), dict):
-            http_request.state.log_tokens.update(tokens)
-        else:
-            http_request.state.log_tokens = tokens
-    except Exception:
-        pass
+    _bind_job_id_to_request_log_context(http_request, job_id)
 
     job = await job_service.get_job(job_id)
     
@@ -440,14 +435,7 @@ async def stream_job(
     """
     user_id = current_user["user_id"]
 
-    try:
-        tokens = bind_log_context(job_id=job_id)
-        if isinstance(getattr(http_request.state, "log_tokens", None), dict):
-            http_request.state.log_tokens.update(tokens)
-        else:
-            http_request.state.log_tokens = tokens
-    except Exception:
-        pass
+    _bind_job_id_to_request_log_context(http_request, job_id)
     
     async def event_generator():
         try:
@@ -475,14 +463,7 @@ async def cancel_job(
     current_user: dict = Depends(get_current_user)
 ):
     """Cancel a running job."""
-    try:
-        tokens = bind_log_context(job_id=job_id)
-        if isinstance(getattr(http_request.state, "log_tokens", None), dict):
-            http_request.state.log_tokens.update(tokens)
-        else:
-            http_request.state.log_tokens = tokens
-    except Exception:
-        pass
+    _bind_job_id_to_request_log_context(http_request, job_id)
 
     try:
         result = await job_service.cancel_job(job_id, current_user["user_id"])
