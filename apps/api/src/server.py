@@ -60,7 +60,7 @@ async def request_timing_middleware(request: Request, call_next):
     try:
         reset_log_context(getattr(request.state, "log_tokens", tokens))
     except Exception:
-        reset_log_context(tokens)
+        pass
 
     return response
 
