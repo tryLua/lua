@@ -55,13 +55,14 @@ async def verify_session(session_token: str, request_id: Optional[str] = None) -
                     rid,
                     redis_session_get_ms,
                     total_ms,
+                    extra={"user_id": cached_session_value.get("user_id")},
                 )
             return cached_session_value
 
         user_id = cached_session_value
 
         if not user_id:
-            logger.debug(f"Looking up session token: {token_part[:10]}...")
+            logger.debug("Looking up session token")
             t1 = time.perf_counter()
             session = await db.session.find_first(
                 where={"token": token_part},
@@ -104,6 +105,7 @@ async def verify_session(session_token: str, request_id: Optional[str] = None) -
                     redis_session_get_ms,
                     redis_user_get_ms,
                     total_ms,
+                    extra={"user_id": user_id},
                 )
             return cached_user_data
 
@@ -155,6 +157,7 @@ async def verify_session(session_token: str, request_id: Optional[str] = None) -
                 db_user_ms,
                 redis_user_set_ms,
                 total_ms,
+                extra={"user_id": user_data.get("user_id")},
             )
         
         return user_data
@@ -192,7 +195,6 @@ async def get_current_user(
         if raw_token:
             # URL decode the cookie value
             token = unquote(raw_token)
-            logger.debug(f"Got token from cookie: {token[:20]}...")
     
     if not token:
         logger.debug("No token found", extra={"cookie_keys": list(request.cookies.keys())})
@@ -205,15 +207,22 @@ async def get_current_user(
     start = time.perf_counter()
     user_data = await verify_session(token, request_id=request_id)
     total_ms = (time.perf_counter() - start) * 1000.0
-    if total_ms >= 250:
-        rid = request_id or "-"
-        logger.info("⏱️  [%s] auth.get_current_user: total=%.1fms", rid, total_ms)
     
     if not user_data:
+        if total_ms >= 250:
+            rid = request_id or "-"
+            logger.info("⏱️  [%s] auth.get_current_user: total=%.1fms", rid, total_ms)
         raise HTTPException(
             status_code=401,
             detail="Invalid or expired session"
         )
+
+    # Persist user_id on request.state so it is available across task boundaries
+    # (BaseHTTPMiddleware/call_next may execute downstream in a different task).
+    try:
+        request.state.user_id = user_data.get("user_id")
+    except Exception:
+        logger.warning("Failed to persist user_id on request.state", exc_info=True)
 
     # Bind user_id to log context so request logs automatically include it.
     try:
@@ -225,6 +234,11 @@ async def get_current_user(
             request.state.log_tokens = new_tokens
     except Exception:
         logger.warning("Failed to bind user_id to log context", exc_info=True)
+
+    # Log after binding so the line includes user_id.
+    if total_ms >= 250:
+        rid = request_id or "-"
+        logger.info("⏱️  [%s] auth.get_current_user: total=%.1fms", rid, total_ms)
     
     return user_data
 

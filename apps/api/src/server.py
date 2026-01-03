@@ -31,6 +31,16 @@ async def request_timing_middleware(request: Request, call_next):
     response = await call_next(request)
     duration_ms = (time.perf_counter() - start) * 1000.0
 
+    # If auth bound user_id in a different task (possible with BaseHTTPMiddleware),
+    # re-bind from request.state so the request log line includes the user.
+    late_tokens = None
+    try:
+        state_user_id = getattr(getattr(request, "state", None), "user_id", None)
+        if state_user_id:
+            late_tokens = bind_log_context(user_id=state_user_id)
+    except Exception:
+        late_tokens = None
+
     # Logging policy:
     # - In prod, keep it low-noise by default and log only slow requests
     # - In dev, log every request for deeper debugging
@@ -57,10 +67,17 @@ async def request_timing_middleware(request: Request, call_next):
         pass
 
     # Reset any context vars bound during the request.
+    # Never let logging cleanup crash the request.
     try:
         reset_log_context(getattr(request.state, "log_tokens", tokens))
     except Exception:
         pass
+
+    if late_tokens:
+        try:
+            reset_log_context(late_tokens)
+        except Exception:
+            pass
 
     return response
 

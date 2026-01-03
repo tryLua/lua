@@ -400,6 +400,11 @@ export default function AdminScrapes() {
         setError(await res.text());
         return;
       }
+
+      // Cancelling a run should stop log streaming/polling immediately.
+      setSelectedTaskId(null);
+      setTaskLogs([]);
+
       await fetchRuns();
       if (selectedRunId === runId) {
         await refreshRunDetails(runId);
@@ -442,6 +447,7 @@ export default function AdminScrapes() {
 
   const shouldPollFast = useMemo(() => {
     if (!selectedRunId) return false;
+    if (selectedRun?.status?.startsWith("CANCEL")) return false;
     if (selectedRun?.status === "RUNNING") return true;
     return tasks.some(
       (t) =>
@@ -453,12 +459,13 @@ export default function AdminScrapes() {
 
   const shouldPollLogs = useMemo(() => {
     if (!selectedTaskId || !selectedTask) return false;
+    if (selectedRun?.status?.startsWith("CANCEL")) return false;
     return (
       selectedTask.status === "RUNNING" ||
       selectedTask.status === "PENDING" ||
       selectedTask.status === "QUEUED"
     );
-  }, [selectedTaskId, selectedTask]);
+  }, [selectedTaskId, selectedTask, selectedRun?.status]);
 
   const shouldPollAnything = useMemo(() => {
     return anyRunActive || shouldPollFast || shouldPollLogs;
