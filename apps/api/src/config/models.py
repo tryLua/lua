@@ -87,7 +87,7 @@ def _build_models() -> dict[str, ModelConfig]:
         "gemini-2.5-flash": ModelConfig(
             id="gemini-2.5-flash",
             provider="google",
-            model_name=_get_str("AI_FREE_MODEL_NAME", "gemini-2.5-pro"),
+            model_name=_get_str("AI_FREE_MODEL_NAME", "gemini-2.5-flash"),
             display_name="Gemini 2.5 Flash",
             tier="free",
             cost_per_1m_input=_get_float("AI_FREE_COST_INPUT_PER_1M", 0.10),
@@ -102,7 +102,7 @@ def _build_models() -> dict[str, ModelConfig]:
         "gemini-2.5-pro": ModelConfig(
             id="gemini-2.5-pro",
             provider="google",
-            model_name=_get_str("AI_PRO_MODEL_NAME", "gemini-3-flash-preview"),
+            model_name=_get_str("AI_PRO_MODEL_NAME", "gemini-2.5-pro"),
             display_name="Gemini 2.5 Pro",
             tier="pro",
             cost_per_1m_input=_get_float("AI_PRO_COST_INPUT_PER_1M", 2.00),

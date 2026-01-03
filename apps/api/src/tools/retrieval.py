@@ -76,7 +76,7 @@ class SearchComponentInput(BaseModel):
     visual_density: Optional[str] = Field(default=None, description="Filter by density (LOW, MEDIUM, HIGH)")
     has_image: Optional[bool] = Field(default=None, description="Filter components with images")
     has_form: Optional[bool] = Field(default=None, description="Filter components with forms")
-    limit: int = Field(default=SEARCH_COMPONENTS_DEFAULT_LIMIT, description="Number of results to return.")
+    limit: int = Field(default=SEARCH_COMPONENTS_DEFAULT_LIMIT, description="Max candidates to consider (top N). One result is returned, randomly picked from these candidates.")
 
 class SearchWebsiteTemplateInput(BaseModel):
     query: str = Field(
@@ -191,6 +191,11 @@ async def search_components(
             has_image=has_image,
             has_form=has_form,
         )
+
+        # We keep the existing UX of retrieving the top-N semantic matches (default: 3),
+        # but we return only ONE component (picked randomly) so tool-calling produces a
+        # single actionable result.
+        limit = max(1, min(int(limit or SEARCH_COMPONENTS_DEFAULT_LIMIT), SEARCH_COMPONENTS_DEFAULT_LIMIT))
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
         
         # Debug: Print API key status
@@ -281,35 +286,43 @@ async def search_components(
             filters = ", ".join(filter_desc) if filter_desc else "given filters"
             return f"No matching components found for query '{query}' with {filters}."
             
-        formatted_results = []
-        for row in results:
-            structure = row.get("structureJson")
-            if isinstance(structure, str):
-                try:
-                    structure = json.loads(structure)
-                except Exception:
-                    structure = None
-            offline_html = None
-            if isinstance(structure, dict):
-                offline_html = structure.get("offlineHtml")
+        picked = results[secrets.randbelow(len(results))]
 
-            formatted_results.append({
-                "category": row["category"],
-                "layout": row["layout"],
-                "variant_name": row["variantName"],
-                "visual_density": row["visualDensity"],
-                "description": row["description"],
-                "has_image": row["hasImage"],
-                "has_video": row["hasVideo"],
-                "has_form": row["hasForm"],
-                "similarity": float(row["similarity"]),
-                "react_code": row["reactCode"],
-                "screenshot": row.get("screenshot"),
-                "offline_html": offline_html,
-                "props": json.loads(row["propsDefinition"]) if row["propsDefinition"] else []
-            })
-            
-        return json.dumps(formatted_results, indent=2)
+        structure = picked.get("structureJson")
+        if isinstance(structure, str):
+            try:
+                structure = json.loads(structure)
+            except json.JSONDecodeError:
+                structure = None
+        offline_html = None
+        if isinstance(structure, dict):
+            offline_html = structure.get("offlineHtml")
+
+        selected = {
+            "category": picked["category"],
+            "layout": picked["layout"],
+            "variant_name": picked["variantName"],
+            "visual_density": picked["visualDensity"],
+            "description": picked["description"],
+            "has_image": picked["hasImage"],
+            "has_video": picked["hasVideo"],
+            "has_form": picked["hasForm"],
+            "similarity": float(picked["similarity"]),
+            "react_code": picked["reactCode"],
+            "screenshot": picked.get("screenshot"),
+            "offline_html": offline_html,
+            "props": [],
+        }
+
+        props_definition = picked.get("propsDefinition")
+        if props_definition:
+            try:
+                selected["props"] = json.loads(props_definition)
+            except json.JSONDecodeError:
+                selected["props"] = []
+
+        # Keep response shape compatible (JSON array), but ensure it contains exactly one item.
+        return json.dumps([selected], indent=2)
         
     except Exception as e:
         return f"Error searching components: {str(e)}"

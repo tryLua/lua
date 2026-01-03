@@ -92,6 +92,9 @@ def setup_langfuse_tracing():
     """
     Initialize Langfuse tracing if credentials are configured.
     
+    For LangGraph/DeepAgents, we use the langfuse.langchain.CallbackHandler
+    which automatically captures all LangChain events.
+    
     Returns:
         CallbackHandler instance or None if setup fails
     """
@@ -99,57 +102,48 @@ def setup_langfuse_tracing():
 
     public_key = os.getenv("LANGFUSE_PUBLIC_KEY")
     secret_key = os.getenv("LANGFUSE_SECRET_KEY")
-    base_url = os.getenv("LANGFUSE_BASE_URL")
+    base_url = os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com")
 
     # If Langfuse isn't configured, don't attempt initialization.
     if not (public_key and secret_key):
+        print("⚠️ Langfuse credentials not found - tracing disabled")
         return None
 
-    # Langfuse has multiple Python SDK major versions in the wild:
-    # - v3: `from langfuse.langchain import CallbackHandler` (handler usually takes no keys)
-    # - v2: `from langfuse.callback import CallbackHandler` (handler takes public/secret keys)
     try:
-        # Prefer the langchain integration when available, but gracefully fall back.
-        langchain_available = True
+        # Langfuse v3 SDK - initialize the client first (required for proper tracing)
+        from langfuse import Langfuse
+        from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
+
+        # Initialize the Langfuse client singleton (reads from env vars)
+        # This ensures the client is properly configured before creating handlers
+        Langfuse(
+            public_key=public_key,
+            secret_key=secret_key,
+            host=base_url,
+        )
+        
+        # Create the callback handler - it will inherit the client configuration
+        handler = LangfuseCallbackHandler()
+        
+        print(f"\033[92m✓ Langfuse tracing enabled (v3) - {base_url}\033[0m")
+        return handler
+
+    except ImportError:
+        # Fall back to v2 SDK
         try:
-            import langchain  # noqa: F401
-        except Exception:
-            langchain_available = False
+            from langfuse.callback import CallbackHandler as LangfuseCallbackHandler
 
-        if langchain_available:
-            try:
-                from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler  # type: ignore
-
-                try:
-                    handler = LangfuseCallbackHandler()
-                except TypeError:
-                    # Some installs accept explicit credentials.
-                    handler = LangfuseCallbackHandler(
-                        public_key=public_key,
-                        secret_key=secret_key,
-                        host=base_url,
-                    )
-
-                print("\033[92m✓ Langfuse tracing enabled (v3)\033[0m")
-                return handler
-            except Exception:
-                # If langfuse.langchain exists but can't import due to missing extras,
-                # fall back to the non-langchain callback handler.
-                pass
-
-        from langfuse.callback import CallbackHandler as LangfuseCallbackHandler  # type: ignore
-
-        try:
             if base_url:
                 handler = LangfuseCallbackHandler(public_key, secret_key, host=base_url)
             else:
                 handler = LangfuseCallbackHandler(public_key, secret_key)
-        except TypeError:
-            # Older handler signatures may not accept host/base_url.
-            handler = LangfuseCallbackHandler(public_key, secret_key)
 
-        print("\033[92m✓ Langfuse tracing enabled (v2)\033[0m")
-        return handler
+            print("\033[92m✓ Langfuse tracing enabled (v2)\033[0m")
+            return handler
+        except Exception as e:
+            print(f"\033[93m⚠ Langfuse v2 setup failed: {e}\033[0m")
+            return None
+
     except Exception as e:
         print(f"\033[93m⚠ Langfuse setup failed: {e}\033[0m")
         return None
