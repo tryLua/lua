@@ -258,8 +258,9 @@ class PostgresPubSub:
                     yield event
                     
                     # Check for terminal events
+                    # Note: "complete" is the agent's internal signal, "completed" is the final job status
                     event_type = event.get("type", "")
-                    if event_type in ["completed", "failed", "cancelled"]:
+                    if event_type in ["complete", "completed", "failed", "cancelled"]:
                         print(f"📡 Terminal event received: {event_type}")
                         break
                         

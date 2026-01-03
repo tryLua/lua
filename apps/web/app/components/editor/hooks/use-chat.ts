@@ -752,6 +752,25 @@ export function useChat({
         } else if (data.type === "files_sync_error") {
           // Non-fatal: file sync failed but generation completed
           console.warn("[use-chat] ⚠️ File sync error:", payload?.error);
+        } else if (data.type === "complete") {
+          // Backend may emit "complete" when the agent finishes (before billing/files sync).
+          // Treat it as terminal on the frontend so the UI doesn't get stuck disabled if the
+          // stream closes before we receive the final "completed" event.
+          clearInterval(connectionHealthCheck); // Stop health monitoring
+
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === getCurrentMsgId()
+                ? { ...msg, status: "completed" as const }
+                : msg,
+            ),
+          );
+          setActiveTasks((prev) =>
+            prev.map((t) => ({ ...t, status: "done" as const })),
+          );
+          eventSource.close();
+          setIsLoading(false);
+          setCurrentJobId(null);
         } else if (data.type === "completed") {
           clearInterval(connectionHealthCheck); // Stop health monitoring
 

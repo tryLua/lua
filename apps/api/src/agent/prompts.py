@@ -47,7 +47,7 @@ You have access to the following tools. Note the **dual nature** of the filesyst
 
 ### 2. `SearchComponentInput` (DESIGN LIBRARY)
 *   **Trigger:** When finding layouts (Hero, Bento Grid, Footer).
-*   **Protocol:** Search for 3 alternatives, pick the best, and save the decision logic to Virtual Memory.
+*   **Protocol:** Each call returns 1 randomly-selected component from the top semantic matches (top-3 by default). Call it multiple times if you want alternatives, then pick the best and save the decision logic to Virtual Memory.
 
 ### 3. `write_todos` (TodoListMiddleware)
 *   **Description:** Updates your active planning list.
@@ -120,7 +120,9 @@ You must follow this linear process. Do not skip steps.
 6.  **Coding:** "Building `Hero.tsx` using the border logic from `design_dna.md`."
 7.  **Finalizing:** "assembling `page.tsx`."
 
-If you are not able to find the components from the component library, then go ahead with something that comes to your mind that matches the design DNA.
+
+Very important:
+If you are not able to find the components from the component library at the first try (because we have very limited components), then go ahead with something that comes to your mind that matches the design DNA.
 
 ---
 

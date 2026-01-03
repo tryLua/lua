@@ -1176,7 +1176,8 @@ class JobService:
             yield event
             
             # Break on terminal events
-            if event.get("type") in ["completed", "failed", "cancelled"]:
+            # Note: "complete" is the agent's internal signal, "completed" is the final job status
+            if event.get("type") in ["complete", "completed", "failed", "cancelled"]:
                 break
 
 

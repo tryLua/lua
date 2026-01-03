@@ -10,7 +10,7 @@ pydantic
 python-dotenv
 fastapi
 uvicorn[standard]
-langfuse
+langfuse>=3.0.0
 prisma
 dodopayments
 standardwebhooks

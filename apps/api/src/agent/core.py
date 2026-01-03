@@ -403,6 +403,16 @@ class DeepAgentWrapper:
                 break
 
             logger.info("Agent stream completed successfully")
+            
+            # Flush Langfuse traces to ensure they're sent before the request ends
+            # This is important in serverless environments like Cloud Run
+            try:
+                from langfuse import get_client
+                langfuse_client = get_client()
+                langfuse_client.flush()
+                logger.debug("Langfuse traces flushed")
+            except Exception as e:
+                logger.debug(f"Langfuse flush skipped: {e}")
 
             # Yield final token usage
             if total_input_tokens > 0 or total_output_tokens > 0:
