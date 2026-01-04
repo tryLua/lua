@@ -123,12 +123,49 @@ function handleLoginSuccess(request, sendResponse) {
 }
 
 function handleCheckAuth(sendResponse) {
-    chrome.storage.local.get(["isAuthenticated", "user"], (result) => {
-        console.log("checkAuth - storage contents:", result);
-        sendResponse({
-            isAuthenticated: result.isAuthenticated,
-            user: result.user
-        });
+    // Validate live session token from cookies (source of truth)
+    chrome.cookies.get({ url: config.WEB_URL, name: "better-auth.session_token" }, async (cookie) => {
+        const sessionToken = cookie ? cookie.value : null;
+
+        if (!sessionToken) {
+            chrome.storage.local.remove(["isAuthenticated", "user", "sessionToken"], () => {
+                sendResponse({ isAuthenticated: false, user: null });
+            });
+            return;
+        }
+
+        try {
+            const res = await fetch(`${config.API_URL}/api/extension/me`, {
+                method: "GET",
+                headers: {
+                    "Authorization": `Bearer ${sessionToken}`
+                }
+            });
+
+            if (!res.ok) {
+                chrome.storage.local.remove(["isAuthenticated", "user", "sessionToken"], () => {
+                    sendResponse({ isAuthenticated: false, user: null });
+                });
+                return;
+            }
+
+            const data = await res.json();
+            const user = data?.user || null;
+
+            chrome.storage.local.set(
+                {
+                    isAuthenticated: true,
+                    user,
+                    sessionToken
+                },
+                () => {
+                    sendResponse({ isAuthenticated: true, user });
+                }
+            );
+        } catch (e) {
+            console.error("checkAuth validation failed", e);
+            sendResponse({ isAuthenticated: false, user: null });
+        }
     });
 }
 

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from src.database.client import db
 from src.middleware import get_current_user
 from prisma import Json
+from src.services.storage import storage_service
 import json
 import re
 import html as html_lib
@@ -16,6 +17,7 @@ import logging
 import traceback
 from google import genai
 from google.genai import types
+from typing import List, Dict, Set
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +76,15 @@ def _filter_classes(class_set: Set[str], regex_pattern: str) -> List[str]:
 class ExtensionCaptureRequest(BaseModel):
     type: str  # "GLOBAL_SCAN" or "COMPONENT_CAPTURE"
     data: Dict[str, Any]
-    user_id: str
+    # Legacy field from early extension versions. We now derive the user from auth.
+    user_id: Optional[str] = None
     url: str
 
 @router.post("/api/extension/capture")
-async def capture_from_extension(request: ExtensionCaptureRequest):
+async def capture_from_extension(
+    request: ExtensionCaptureRequest,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Handle data captured from the Chrome Extension.
     """
@@ -108,23 +114,25 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             
         elif request.type == "COMPONENT_CAPTURE":
             # --- LIMIT CHECK ---
-            user = await db.user.find_unique(where={"id": request.user_id})
+            # Use authenticated user ID from session, not request body
+            authed_user_id = current_user.get("user_id")
+            user = await db.user.find_unique(where={"id": authed_user_id})
             if not user:
                 raise HTTPException(status_code=404, detail="User not found")
                 
             # Handler plan enum/string
             plan_value = user.plan.value if hasattr(user.plan, 'value') else str(user.plan)
-            logger.info(f"👤 User: {user.email} (ID: {request.user_id}) Plan: {plan_value}")
+            logger.info(f"👤 User: {user.email} (ID: {authed_user_id}) Plan: {plan_value}")
             
             if plan_value == "FREE":
                 from src.config.pricing import FREE_COMPONENT_CAPTURE_LIMIT
                 limit = FREE_COMPONENT_CAPTURE_LIMIT
                 
-                current_count = await db.user_components.count(where={"userId": request.user_id})
+                current_count = await db.user_components.count(where={"userId": authed_user_id})
                 logger.info(f"📊 Capture Count: {current_count}/{limit}")
                 
                 if current_count >= limit:
-                    logger.warning(f"⛔️ Limit reached for user {request.user_id}")
+                    logger.warning(f"⛔️ Limit reached for user {authed_user_id}")
                     raise HTTPException(
                         status_code=403,
                         detail=f"Free plan capture limit reached ({limit}). Upgrade to Pro for unlimited captures."
@@ -142,8 +150,6 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 screenshot_base64_clean = screenshot.split("base64,")[1]
 
             # Upload to GCP if enabled
-            from src.services.storage import storage_service
-            
             if storage_service.is_gcp_enabled() and screenshot:
                 logger.info("Uploading screenshot to GCP...")
                 screenshot_url, uploaded_blob_name = storage_service.upload_screenshot(screenshot)
@@ -203,13 +209,13 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             logger.info(f"💾 Saving component to DB for user {request.user_id}...")
             component = await db.component.create(data={
                 # Granular classification
-                "category": extracted_component.get("category"),
-                "layout": extracted_component.get("layout"),
-                "style": extracted_component.get("style"),  # Default style
-                "theme": extracted_component.get("theme"),    # Default theme
+                "category": extracted_component.get("category", "OTHER"),
+                "layout": extracted_component.get("layout", "OTHER"),
+                "style": extracted_component.get("style", "MINIMAL"),
+                "theme": extracted_component.get("theme", "LIGHT"),
                 "screenshot": component_data.get("screenshot"),
-                "variantName": extracted_component.get("variant_name"),
-                "visualDensity": extracted_component.get("visual_density"),
+                "variantName": extracted_component.get("variant_name", "generated_component"),
+                "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
                 
                 # Feature Flags
                 "hasImage": extracted_component.get("has_image", False),
@@ -219,12 +225,13 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
                 
                 # Artifacts
                 "reactCode": extracted_component.get("react_code", "// Code generation failed"),
-                "structureJson": json.dumps(component_data), # Save original payload
-                "propsDefinition": json.dumps(extracted_component.get("props_definition")),
+                "structureJson": Json(component_data or {}),
+                "propsDefinition": Json(extracted_component.get("props_definition") or []),
                 
+                "userId": authed_user_id,
                 "visualDescription": extracted_component.get("visual_description"),
                 "structureDescription": extracted_component.get("structure_description"),
-                "designTokens": json.dumps(extracted_component.get("design_tokens")),
+                "designTokens": Json(extracted_component.get("design_tokens") or {}),
                 "tags": extracted_component.get("tags"),
             })
             logger.info(f"✅ Component saved successfully! ID: {component.id}")
@@ -239,10 +246,10 @@ async def capture_from_extension(request: ExtensionCaptureRequest):
             
             # Link component to user via UserComponent join table
             await db.user_components.create(data={
-                "userId": request.user_id,
+                "userId": authed_user_id,
                 "componentId": component.id
             })
-            logger.info(f"✅ Linked component {component.id} to user {request.user_id}")
+            logger.info(f"✅ Linked component {component.id} to user {authed_user_id}")
 
             return {"status": "success", "id": component.id, "type": "component"}
         
