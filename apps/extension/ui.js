@@ -10,11 +10,7 @@ const panelHTML = `
         <div class="cc-panel-body">
             <!-- Auth Section -->
             <div id="cc-auth-section" class="cc-auth-section">
-                <div id="cc-auth-loading" class="cc-auth-loading">
-                    <span class="cc-spinner" aria-hidden="true"></span>
-                    <span>Checking session…</span>
-                </div>
-                <button id="cc-login-btn" class="cc-btn-login hidden">Login</button>
+                <button id="cc-login-btn" class="cc-btn-login">Login to Lua</button>
                 <div id="cc-user-info" class="cc-user-info hidden">
                     <div class="cc-user-avatar">
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -23,6 +19,7 @@ const panelHTML = `
                         </svg>
                     </div>
                     <span class="cc-user-status">User</span>
+                    <button id="cc-logout-btn" class="cc-btn-logout">Logout</button>
                 </div>
             </div>
 
@@ -30,7 +27,7 @@ const panelHTML = `
             <div id="cc-main-content" class="hidden">
                 <!-- Help section for keyboard navigation -->
                 <div class="cc-help-section">
-                    <div class="cc-help-title">Keyboard shortcuts</div>
+                    <div class="cc-help-title">⌨️ Keyboard Navigation</div>
                     <div class="cc-help-content">
                         <div class="cc-help-item">
                             <span class="cc-key">↑</span> <strong>Up:</strong> Select parent
@@ -52,6 +49,8 @@ const panelHTML = `
                         <input type="text" id="cc-component-name" placeholder="e.g., 'Primary Button'">
                     </div>
                     <button id="cc-select-component-btn" class="cc-btn-primary">Select Component</button>
+                    <button id="cc-global-scan-btn" class="cc-btn-secondary" style="margin-top: 10px; width: 100%;">Global Scan</button>
+                    <button id="cc-save-scan-btn" class="cc-btn-primary hidden" style="margin-top: 10px; width: 100%;">Save Design System</button>
                 </div>
                 
                 <!-- View after a component has been captured -->
@@ -74,28 +73,18 @@ const panelHTML = `
 
 // CSS for the UI panel
 const panelCSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Instrument+Serif&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif&display=swap');
     
     #component-capture-panel {
         position: fixed;
         top: 20px;
         right: 20px;
         width: 360px;
-        background: #000000;
-        border: 1px solid rgb(38 38 38);
-        border-radius: 0px;
-        clip-path: polygon(
-            12px 0,
-            calc(100% - 12px) 0,
-            100% 12px,
-            100% calc(100% - 12px),
-            calc(100% - 12px) 100%,
-            12px 100%,
-            0 calc(100% - 12px),
-            0 12px
-        );
-        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-        backdrop-filter: blur(12px);
+        background: #0a0a0a;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
+        backdrop-filter: blur(20px);
         z-index: 2147483647;
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
@@ -109,7 +98,7 @@ const panelCSS = `
         justify-content: space-between;
         align-items: center;
         padding: 16px 20px;
-        border-bottom: 1px solid rgb(38 38 38);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
     
     .cc-logo {
@@ -147,36 +136,7 @@ const panelCSS = `
     .cc-auth-section {
         margin-bottom: 20px;
         padding-bottom: 20px;
-        border-bottom: 1px solid rgb(38 38 38);
-    }
-
-    .cc-auth-loading {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        width: 100%;
-        padding: 12px 12px;
-        background: rgb(10 10 10);
-        border: 1px solid rgb(38 38 38);
-        border-radius: 0px;
-        color: rgba(255, 255, 255, 0.8);
-        font-size: 13px;
-        font-weight: 300;
-    }
-
-    .cc-spinner {
-        width: 14px;
-        height: 14px;
-        border-radius: 9999px;
-        border: 2px solid rgba(255, 255, 255, 0.18);
-        border-top-color: rgba(255, 255, 255, 0.75);
-        animation: cc-spin 0.8s linear infinite;
-        flex: 0 0 auto;
-    }
-
-    @keyframes cc-spin {
-        to { transform: rotate(360deg); }
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
     
     .cc-btn-login {
@@ -185,8 +145,8 @@ const panelCSS = `
         background: #ffffff;
         color: #000000;
         border: none;
-        border-radius: 10px;
-        font-weight: 500;
+        border-radius: 9999px;
+        font-weight: 600;
         font-size: 14px;
         cursor: pointer;
         transition: all 0.2s;
@@ -200,9 +160,8 @@ const panelCSS = `
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 10px 12px;
-        background: rgb(10 10 10);
-        border: 1px solid rgb(38 38 38);
+        padding: 8px 12px;
+        background: rgba(255, 255, 255, 0.05);
         border-radius: 12px;
     }
     
@@ -210,7 +169,7 @@ const panelCSS = `
         width: 32px;
         height: 32px;
         border-radius: 50%;
-        background: rgb(23 23 23);
+        background: rgba(255, 255, 255, 0.1);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -219,27 +178,42 @@ const panelCSS = `
     
     .cc-user-status {
         flex: 1;
-        font-weight: 300;
+        font-weight: 500;
         font-size: 14px;
         color: #ffffff;
     }
     
+    .cc-btn-logout {
+        background: none;
+        border: none;
+        color: rgba(255, 255, 255, 0.6);
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 500;
+        padding: 4px 8px;
+        border-radius: 6px;
+        transition: all 0.2s;
+    }
+    
+    .cc-btn-logout:hover {
+        color: #ffffff;
+        background: rgba(255, 255, 255, 0.1);
+    }
+    
     /* Help Section */
     .cc-help-section {
-        background: rgb(10 10 10);
-        border: 1px solid rgb(38 38 38);
+        background: linear-gradient(135deg, rgba(102, 126, 234, 0.15) 0%, rgba(118, 75, 162, 0.15) 100%);
+        border: 1px solid rgba(102, 126, 234, 0.2);
         border-radius: 12px;
         padding: 14px;
         margin-bottom: 20px;
     }
     
     .cc-help-title {
-        font-weight: 500;
-        font-size: 12px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
+        font-weight: 600;
+        font-size: 13px;
         margin-bottom: 10px;
-        color: rgba(255, 255, 255, 0.75);
+        color: rgba(255, 255, 255, 0.9);
     }
     
     .cc-help-content {
@@ -258,8 +232,8 @@ const panelCSS = `
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        background: rgb(23 23 23);
-        border: 1px solid rgb(38 38 38);
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.2);
         border-radius: 4px;
         padding: 2px 8px;
         font-size: 11px;
@@ -276,7 +250,7 @@ const panelCSS = `
     .cc-form-group label {
         display: block;
         margin-bottom: 8px;
-        font-weight: 300;
+        font-weight: 500;
         font-size: 13px;
         color: rgba(255, 255, 255, 0.7);
     }
@@ -285,8 +259,8 @@ const panelCSS = `
     #component-capture-panel select {
         width: 100%;
         padding: 10px 14px;
-        background: rgb(0 0 0);
-        border: 1px solid rgb(38 38 38);
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.1);
         border-radius: 8px;
         box-sizing: border-box;
         color: #ffffff;
@@ -298,8 +272,8 @@ const panelCSS = `
     #component-capture-panel input[type="text"]:focus,
     #component-capture-panel select:focus {
         outline: none;
-        border-color: rgba(255, 255, 255, 0.25);
-        background: rgb(0 0 0);
+        border-color: rgba(255, 255, 255, 0.3);
+        background: rgba(255, 255, 255, 0.08);
     }
     
     #component-capture-panel input::placeholder {
@@ -325,7 +299,7 @@ const panelCSS = `
         padding: 10px 16px;
         border: none;
         border-radius: 8px;
-        font-weight: 500;
+        font-weight: 600;
         font-size: 14px;
         transition: all 0.2s;
         font-family: inherit;
@@ -341,16 +315,17 @@ const panelCSS = `
     
     .cc-btn-primary:hover {
         background: rgba(255, 255, 255, 0.9);
+        transform: translateY(-1px);
     }
     
     .cc-btn-secondary {
-        background: rgb(10 10 10);
+        background: rgba(255, 255, 255, 0.1);
         color: #ffffff;
-        border: 1px solid rgb(38 38 38);
+        border: 1px solid rgba(255, 255, 255, 0.2);
     }
     
     .cc-btn-secondary:hover {
-        border-color: rgba(255, 255, 255, 0.25);
+        background: rgba(255, 255, 255, 0.15);
     }
     
     .cc-button-group {
@@ -385,9 +360,9 @@ const panelCSS = `
         max-height: 200px;
         overflow-y: auto;
         overflow-x: hidden;
-        border: 1px solid rgb(38 38 38);
+        border: 1px solid rgba(255, 255, 255, 0.1);
         border-radius: 8px;
-        background: rgb(0 0 0);
+        background: rgba(255, 255, 255, 0.02);
         display: block;
     }
     
@@ -403,21 +378,10 @@ const panelCSS = `
         font-size: 13px;
         padding: 8px;
         border-radius: 6px;
-        color: rgba(255, 255, 255, 0.85);
     }
     
     .cc-status:not(:empty) {
-        background: rgb(10 10 10);
-        border: 1px solid rgb(38 38 38);
-    }
-
-    .cc-status.cc-status--error {
-        color: rgba(255, 255, 255, 0.95);
-        border-color: rgba(255, 255, 255, 0.22);
-    }
-
-    .cc-status.cc-status--ok {
-        color: rgba(255, 255, 255, 0.95);
+        background: rgba(255, 255, 255, 0.05);
     }
     
     #component-capture-panel .hidden {
@@ -429,26 +393,11 @@ export const uiManager = {
     panel: null,
     capturedBlueprint: null,
     isPanelVisible: false,
-    authChecking: false,
 
     createPanel() {
         const existingPanel = document.getElementById('component-capture-panel');
         if (existingPanel) {
-            // If the DOM panel persists across extension reloads, it may not match the current
-            // template (or may be partially removed). Recreate it if required elements are missing.
-            const hasRequiredElements = Boolean(
-                existingPanel.querySelector('#cc-close-btn') &&
-                existingPanel.querySelector('#cc-auth-loading') &&
-                existingPanel.querySelector('#cc-login-btn') &&
-                existingPanel.querySelector('#cc-select-component-btn') &&
-                existingPanel.querySelector('#cc-save-btn') &&
-                existingPanel.querySelector('#cc-reset-btn')
-            );
-
-            if (!hasRequiredElements) {
-                try { existingPanel.remove(); } catch (_) {}
-            } else {
-                this.panel = existingPanel;
+            this.panel = existingPanel;
             // Re-attach listeners just in case, though usually not needed if element persisted
             // But if the script was reloaded, the old listeners are gone (attached to old script context? no, DOM listeners persist if element persists, but the callbacks are gone if the script context is gone)
             // Actually, if the extension reloads, the content script is re-injected. The old DOM element is there.
@@ -460,7 +409,6 @@ export const uiManager = {
             this.addEventListeners();
             this.checkAuth();
             return;
-            }
         }
 
         // Inject CSS
@@ -479,26 +427,6 @@ export const uiManager = {
         this.checkAuth();
     },
 
-    setAuthCheckingState(isChecking) {
-        this.authChecking = Boolean(isChecking);
-
-        const root = this.panel || document;
-        const authLoading = root.querySelector('#cc-auth-loading');
-        const mainContent = root.querySelector('#cc-main-content');
-        const loginBtn = root.querySelector('#cc-login-btn');
-        const userInfo = root.querySelector('#cc-user-info');
-
-        if (!authLoading || !mainContent || !loginBtn || !userInfo) return;
-
-        authLoading.classList.toggle('hidden', !this.authChecking);
-
-        if (this.authChecking) {
-            loginBtn.classList.add('hidden');
-            userInfo.classList.add('hidden');
-            mainContent.classList.add('hidden');
-        }
-    },
-
     togglePanel() {
         if (!this.panel) this.createPanel();
         this.isPanelVisible = !this.isPanelVisible;
@@ -506,43 +434,34 @@ export const uiManager = {
     },
 
     addEventListeners() {
-        const root = this.panel || document;
-        const get = (id) => root.querySelector(`#${id}`);
-        const bind = (id, event, handler) => {
-            const el = get(id);
-            if (!el) {
-                logger.warn(`UI panel missing #${id}; skipping listener.`);
-                return;
-            }
-            el.addEventListener(event, handler);
-        };
-
         // Main actions
-        bind('cc-select-component-btn', 'click', () => this.startSelection());
-        bind('cc-close-btn', 'click', () => this.togglePanel());
+        document.getElementById('cc-select-component-btn').addEventListener('click', () => this.startSelection());
+        document.getElementById('cc-global-scan-btn').addEventListener('click', () => this.handleGlobalScan());
+        document.getElementById('cc-save-scan-btn').addEventListener('click', () => this.saveGlobalScan());
+        document.getElementById('cc-close-btn').addEventListener('click', () => this.togglePanel());
 
         // Auth actions
-        bind('cc-login-btn', 'click', () => this.login());
+        document.getElementById('cc-login-btn').addEventListener('click', () => this.login());
+        document.getElementById('cc-logout-btn').addEventListener('click', () => this.logout());
 
-        // Capture actions
-        bind('cc-save-btn', 'click', () => this.save());
-        bind('cc-reset-btn', 'click', () => this.reset());
+        // Dummy actions
+        // Dummy actions
+        // Dummy actions
+        // document.getElementById('cc-create-folder-btn').addEventListener('click', () => this.createFolder());
+        document.getElementById('cc-save-btn').addEventListener('click', () => this.save());
+        document.getElementById('cc-reset-btn').addEventListener('click', () => this.reset());
     },
 
     checkAuth() {
-        this.setAuthCheckingState(true);
         try {
             chrome.runtime.sendMessage({ action: "checkAuth" }, (response) => {
                 if (chrome.runtime.lastError) {
-                    logger.warn("Check auth error", chrome.runtime.lastError.message);
-                    this.setAuthCheckingState(false);
-                    this.setAuthenticatedState(false);
+                    console.log("Check auth error:", chrome.runtime.lastError.message);
                     // If context invalidated, we can't do much but maybe show a message if we could
                     return;
                 }
 
-                logger.debug("checkAuth response", response);
-                this.setAuthCheckingState(false);
+                console.log("checkAuth response:", response);
                 if (response && response.isAuthenticated) {
                     this.setAuthenticatedState(true, response.user);
                 } else {
@@ -550,30 +469,18 @@ export const uiManager = {
                 }
             });
         } catch (e) {
-            logger.warn("Check auth exception", e);
-            this.setAuthCheckingState(false);
-            this.setAuthenticatedState(false);
+            console.log("Check auth exception:", e);
         }
     },
 
     setAuthenticatedState(isAuthenticated, user) {
-        logger.debug("setAuthenticatedState called with", { isAuthenticated, user });
+        console.log("setAuthenticatedState called with:", { isAuthenticated, user });
 
-        const root = this.panel || document;
-        const authSection = root.querySelector('#cc-auth-section');
-        const mainContent = root.querySelector('#cc-main-content');
-        const loginBtn = root.querySelector('#cc-login-btn');
-        const userInfo = root.querySelector('#cc-user-info');
-        const userStatus = userInfo ? userInfo.querySelector('.cc-user-status') : null;
-        const authLoading = root.querySelector('#cc-auth-loading');
-
-        if (!authSection || !mainContent || !loginBtn || !userInfo || !userStatus || !authLoading) {
-            logger.warn('UI elements missing; cannot update auth state.');
-            return;
-        }
-
-        // Auth check completed at this point.
-        authLoading.classList.add('hidden');
+        const authSection = document.getElementById('cc-auth-section');
+        const mainContent = document.getElementById('cc-main-content');
+        const loginBtn = document.getElementById('cc-login-btn');
+        const userInfo = document.getElementById('cc-user-info');
+        const userStatus = userInfo.querySelector('.cc-user-status');
 
         if (isAuthenticated) {
             loginBtn.classList.add('hidden');
@@ -581,13 +488,13 @@ export const uiManager = {
             mainContent.classList.remove('hidden');
 
             if (user && user.name) {
-                logger.debug("Setting user name", user.name);
+                console.log("Setting user name:", user.name);
                 userStatus.textContent = user.name;
             } else if (user && user.email) {
-                logger.debug("Setting user email", user.email);
+                console.log("Setting user email:", user.email);
                 userStatus.textContent = user.email;
             } else {
-                logger.debug("No user name or email, showing 'User'");
+                console.log("No user name or email, showing 'User'");
                 userStatus.textContent = 'User';
             }
         } else {
@@ -601,11 +508,11 @@ export const uiManager = {
         try {
             chrome.runtime.sendMessage({ action: "login" }, (response) => {
                 if (chrome.runtime.lastError) {
-                    logger.error("Login error", chrome.runtime.lastError.message);
+                    console.error("Login error:", chrome.runtime.lastError.message);
                 }
             });
         } catch (e) {
-            logger.error("Login exception", e);
+            console.error("Login exception:", e);
         }
     },
 
@@ -613,19 +520,19 @@ export const uiManager = {
         try {
             chrome.runtime.sendMessage({ action: "logout" }, (response) => {
                 if (chrome.runtime.lastError) {
-                    logger.error("Logout error", chrome.runtime.lastError.message);
+                    console.error("Logout error:", chrome.runtime.lastError.message);
                     return;
                 }
                 this.setAuthenticatedState(false);
             });
         } catch (e) {
-            logger.error("Logout exception", e);
+            console.error("Logout exception:", e);
         }
     },
 
     async startSelection() {
         if (!chrome.runtime?.id) {
-            logger.error("Extension context invalidated");
+            console.error("Extension context invalidated");
             this.showStatus("Extension updated. Please reload the page.", true);
             return;
         }
@@ -642,7 +549,7 @@ export const uiManager = {
                 const src = chrome.runtime.getURL('selector.js');
                 selectorModule = await import(src);
             } catch (err) {
-                logger.error("Failed to load selector module", err);
+                console.error("Failed to load selector module:", err);
                 this.panel.classList.remove('hidden');
                 this.showStatus("Error loading selector. Please reload page.", true);
                 return;
@@ -677,7 +584,7 @@ export const uiManager = {
             });
 
         } catch (e) {
-            logger.error("Start selection exception", e);
+            console.error("Start selection exception:", e);
             this.showStatus("Error starting selection. Please reload page.", true);
             this.panel.classList.remove('hidden');
         }
@@ -692,14 +599,17 @@ export const uiManager = {
             const componentName = document.getElementById('cc-component-name').value || 'GeneratedComponent';
 
             if (!this.capturedBlueprint) {
-                this.showStatus("No component captured to save.", true);
+                this.showStatus("Please capture a component first.", true);
                 return;
             }
 
             const saveBtn = document.getElementById('cc-save-btn');
             const originalText = saveBtn.textContent;
-            saveBtn.textContent = 'Saving...';
+            saveBtn.textContent = 'Sending...';
             saveBtn.disabled = true;
+
+            // Show immediate feedback
+            this.showStatus("Sending request...", false);
 
             // Generate code automatically
             const payload = {
@@ -708,7 +618,7 @@ export const uiManager = {
                 timestamp: new Date().toISOString()
             };
 
-            logger.debug("Saving component", payload);
+            console.log("Saving component:", payload);
 
             chrome.runtime.sendMessage({
                 action: "saveComponent",
@@ -719,12 +629,12 @@ export const uiManager = {
                 saveBtn.disabled = false;
 
                 if (chrome.runtime.lastError) {
-                    logger.error("Save error", chrome.runtime.lastError.message);
+                    console.error("Save error:", chrome.runtime.lastError.message);
                     this.showStatus("Error saving component. Please reload page.", true);
                     return;
                 }
 
-                logger.debug("Save response", response);
+                console.log("Save response:", response);
                 if (response && response.success) {
                     this.showStatus("Component saved!", false);
                     setTimeout(() => this.reset(), 2000);
@@ -734,7 +644,7 @@ export const uiManager = {
             });
 
         } catch (e) {
-            logger.error("Save exception", e);
+            console.error("Save exception:", e);
             this.showStatus("Error saving. Please reload page.", true);
         }
     },
@@ -751,15 +661,14 @@ export const uiManager = {
 
             this.showStatus("", false);
         } catch (e) {
-            logger.error("Reset exception", e);
+            console.error("Reset exception:", e);
         }
     },
 
     showStatus(message, isError) {
         const statusEl = document.getElementById('cc-status-message');
         statusEl.textContent = message;
-        statusEl.classList.remove('cc-status--error', 'cc-status--ok');
-        statusEl.classList.add(isError ? 'cc-status--error' : 'cc-status--ok');
+        statusEl.style.color = isError ? '#ff4444' : '#00C851';
 
         if (message) {
             setTimeout(() => {
@@ -768,4 +677,61 @@ export const uiManager = {
         }
     },
 
+    handleGlobalScan() {
+        try {
+            this.showStatus("Scanning global system...", false);
+
+            import(chrome.runtime.getURL('global-scanner.js'))
+                .then(module => {
+                    const result = module.scanGlobalSystem();
+                    console.log('🌍 GLOBAL SYSTEM SCAN:', result);
+
+                    // Store result for saving
+                    this.scannedDesignSystem = result;
+
+                    this.showStatus("Scan Complete! Ready to save.", false);
+
+                    // Toggle buttons
+                    document.getElementById('cc-global-scan-btn').classList.add('hidden');
+                    document.getElementById('cc-save-scan-btn').classList.remove('hidden');
+                })
+                .catch(err => {
+                    console.error("Failed to load global scanner module:", err);
+                    this.showStatus("Error loading scanner. Please reload page.", true);
+                });
+        } catch (e) {
+            console.error("Global scan exception:", e);
+            this.showStatus("Error during scan. Please reload page.", true);
+        }
+    },
+
+    saveGlobalScan() {
+        if (!this.scannedDesignSystem) {
+            this.showStatus("No scan data found.", true);
+            return;
+        }
+
+        this.showStatus("Saving Design System...", false);
+
+        chrome.runtime.sendMessage({
+            action: "saveDesignSystem",
+            payload: this.scannedDesignSystem
+        }, (response) => {
+            if (chrome.runtime.lastError) {
+                console.error("Save error:", chrome.runtime.lastError.message);
+                this.showStatus("Error saving scan.", true);
+                return;
+            }
+
+            if (response && response.success) {
+                this.showStatus("Design System Saved Successfully!", false);
+                // Reset UI
+                document.getElementById('cc-save-scan-btn').classList.add('hidden');
+                document.getElementById('cc-global-scan-btn').classList.remove('hidden');
+                this.scannedDesignSystem = null;
+            } else {
+                this.showStatus("Failed to save: " + (response?.error || "Unknown error"), true);
+            }
+        });
+    }
 };
