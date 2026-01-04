@@ -11,8 +11,7 @@
         "debugger"
     ],
     "host_permissions": [
-        "http://localhost:5173/*",
-        "http://localhost:8000/*"
+        "http://localhost:5173/*"
     ],
     "externally_connectable": {
         "matches": [
@@ -35,7 +34,6 @@
             ],
             "js": [
                 "config.js",
-                "logger.js",
                 "content.js"
             ]
         },
@@ -45,7 +43,6 @@
             ],
             "js": [
                 "config.js",
-                "logger.js",
                 "auth-content.js"
             ]
         }
@@ -54,7 +51,9 @@
         {
             "resources": [
                 "selector.js",
-                "ui.js"
+                "ui.js",
+                "global-scanner.js",
+                "jsx-converter.js"
             ],
             "matches": [
                 "<all_urls>"

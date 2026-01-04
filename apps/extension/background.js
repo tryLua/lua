@@ -1,4 +1,4 @@
-importScripts('config.js', 'logger.js');
+importScripts('config.js');
 
 chrome.action.onClicked.addListener(async (tab) => {
     if (!tab.id) return;
@@ -8,7 +8,7 @@ chrome.action.onClicked.addListener(async (tab) => {
         await chrome.tabs.sendMessage(tab.id, { action: "toggleUIPanel" });
     } catch (error) {
         // Content script not loaded, inject it first
-        logger.info("Content script not found, injecting...");
+        console.log("Content script not found, injecting...");
 
         try {
             // Inject CSS
@@ -20,14 +20,14 @@ chrome.action.onClicked.addListener(async (tab) => {
             // Inject content script
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
-                files: ['config.js', 'logger.js', 'content.js'] // Inject config + logger for manual injection
+                files: ['config.js', 'content.js'] // Inject config here too if needed for manual injection
             });
 
             // Wait a bit for content script to initialize
             // Wait for content script to initialize using retry logic
             await sendMessageWithRetry(tab.id, { action: "toggleUIPanel" });
         } catch (injectionError) {
-            logger.error("Failed to inject content script", injectionError);
+            console.error("Failed to inject content script:", injectionError);
         }
     }
 });
@@ -50,8 +50,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         case "saveComponent":
             handleSaveComponent(request, sender, sendResponse);
             return true;
+        case "saveDesignSystem":
+            handleSaveDesignSystem(request, sender, sendResponse);
+            return true;
         case "takeScreenshot":
             handleTakeScreenshot(request, sender, sendResponse);
+            return true;
+        case "takeCDPScreenshot":
+            handleCDPScreenshot(request, sender, sendResponse);
             return true;
         default:
             return false;
@@ -69,7 +75,7 @@ function handleLoginSuccess(request, sendResponse) {
 
     // Validate that we have required user data
     if (!userData.id) {
-        logger.error("Login failed - missing user ID");
+        console.error("Login failed - missing user ID");
         sendResponse({ status: "error", message: "Missing user ID" });
         return;
     }
@@ -79,9 +85,9 @@ function handleLoginSuccess(request, sendResponse) {
         const sessionToken = cookie ? cookie.value : null;
 
         if (!sessionToken) {
-            logger.warn("Session token cookie not found");
+            console.warn("Session token cookie not found");
         } else {
-            logger.debug("Session token found", sessionToken.substring(0, 10) + "...");
+            console.log("Session token found:", sessionToken.substring(0, 10) + "...");
         }
 
         // Sanitize user data - keep necessary fields including ID
@@ -97,7 +103,7 @@ function handleLoginSuccess(request, sendResponse) {
             user: userToStore,
             sessionToken: sessionToken
         }, () => {
-            logger.info("User authenticated and token stored", userToStore);
+            console.log("User authenticated and token stored", userToStore);
             sendResponse({ status: "success" });
 
             // Broadcast to all tabs that auth state has changed
@@ -157,14 +163,14 @@ function handleCheckAuth(sendResponse) {
                 }
             );
         } catch (e) {
-            logger.error("checkAuth validation failed", e);
+            console.error("checkAuth validation failed", e);
             sendResponse({ isAuthenticated: false, user: null });
         }
     });
 }
 
 function handleLogout(sendResponse) {
-    logger.info("Logging out from extension (clearing local storage only)");
+    console.log("Logging out from extension (clearing local storage only)");
     // Clear local storage
     chrome.storage.local.remove(["isAuthenticated", "user", "sessionToken"], () => {
         sendResponse({ status: "logged_out" });
@@ -172,13 +178,14 @@ function handleLogout(sendResponse) {
 }
 
 function handleSaveComponent(request, sender, sendResponse) {
-    logger.debug("BACKGROUND: Received Component Data", {
-        name: request?.payload?.name,
-        folder: request?.payload?.folder,
-        generatedCodePreview: request?.payload?.generatedCode
-            ? request.payload.generatedCode.substring(0, 100) + "..."
-            : "None",
-    });
+    console.log("--------------------------------------------------");
+    console.log("📥 BACKGROUND: Received Component Data");
+    console.log("--------------------------------------------------");
+    console.log("Name:", request.payload.name);
+    console.log("Folder:", request.payload.folder);
+    console.log("Generated Code Preview:", request.payload.generatedCode ? request.payload.generatedCode.substring(0, 100) + "..." : "None");
+    console.log("Full Payload:", request.payload);
+    console.log("--------------------------------------------------");
 
     // Get auth data from storage
     chrome.storage.local.get(["user", "sessionToken"], async (result) => {
@@ -186,40 +193,40 @@ function handleSaveComponent(request, sender, sendResponse) {
         const sessionToken = result.sessionToken;
 
         if (!user || !sessionToken) {
-            logger.warn("Save failed: User not authenticated");
+            console.error("❌ Save failed: User not authenticated");
             sendResponse({ success: false, error: "Not authenticated" });
             return;
         }
 
         try {
+            // Construct payload for API
+            // API expects: { type: "COMPONENT_CAPTURE", data: { component: { html: ..., structure: { styles: ... } } }, user_id: ..., url: ... }
+
+            // The blueprint from ui.js has styles at the root. We need to restructure it.
+            // The blueprint from ui.js has styles at the root. We need to restructure it.
             const blueprint = request.payload.data;
 
-            const meta = {
-                folder: request.payload.folder,
-                name: request.payload.name,
-                timestamp: request.payload.timestamp
+            // Simplified Payload: We prioritize screenshot and formattedSpec text.
+            const restructuredComponent = {
+                screenshot: blueprint.screenshot,
+                formattedSpec: blueprint.formattedSpec
             };
-
-            if (!blueprint || !blueprint.offlineHtml) {
-                throw new Error("Missing offlineHtml from selection capture");
-            }
 
             const apiPayload = {
                 type: "COMPONENT_CAPTURE",
                 data: {
-                    component: {
-                        screenshot: blueprint.screenshot,
-                        offlineHtml: blueprint.offlineHtml,
-                        name: request.payload.name || meta.name || "CapturedComponent",
-                        sourceUrl: sender.tab.url
-                    },
-                    meta
+                    component: restructuredComponent,
+                    meta: {
+                        folder: request.payload.folder,
+                        name: request.payload.name,
+                        timestamp: request.payload.timestamp
+                    }
                 },
                 user_id: user.id || "unknown",
                 url: sender.tab.url
             };
 
-            logger.debug("Sending to API", apiPayload);
+            console.log("🚀 Sending to API:", apiPayload);
 
             const response = await fetch(`${config.API_URL}/api/extension/capture`, {
                 method: "POST",
@@ -229,14 +236,6 @@ function handleSaveComponent(request, sender, sendResponse) {
                 },
                 body: JSON.stringify(apiPayload)
             });
-
-            if (response.status === 401) {
-                chrome.storage.local.remove(["isAuthenticated", "user", "sessionToken"], () => {
-                    // cleared
-                });
-                sendResponse({ success: false, error: "Session expired. Please login again." });
-                return;
-            }
 
             if (!response.ok) {
                 const errorText = await response.text();
@@ -251,15 +250,14 @@ function handleSaveComponent(request, sender, sendResponse) {
             }
 
             const responseData = await response.json();
-            logger.info("Component saved successfully", responseData);
+            console.log("✅ Component saved successfully:", responseData);
             sendResponse({ success: true, data: responseData });
 
         } catch (error) {
-            logger.error("Save failed", {
-                name: error?.name,
-                message: error?.message,
-                apiUrl: config.API_URL,
-            });
+            console.error("❌ Save failed:", error);
+            console.error("Error name:", error.name);
+            console.error("Error message:", error.message);
+            console.error("API URL:", config.API_URL);
 
             // Provide more helpful error message
             let userMessage = error.message;
@@ -272,24 +270,175 @@ function handleSaveComponent(request, sender, sendResponse) {
     });
 }
 
-function handleTakeScreenshot(request, sender, sendResponse) {
-    try {
-        const windowId = sender?.tab?.windowId;
-        chrome.tabs.captureVisibleTab(
-            windowId,
-            { format: "png" },
-            (dataUrl) => {
-                if (chrome.runtime.lastError) {
-                    logger.error("Capture failed", chrome.runtime.lastError.message);
-                    sendResponse({ error: chrome.runtime.lastError.message });
-                } else {
-                    sendResponse({ dataUrl: dataUrl });
-                }
+function handleSaveDesignSystem(request, sender, sendResponse) {
+    console.log("--------------------------------------------------");
+    console.log("📥 BACKGROUND: Received Design System Data");
+    console.log("--------------------------------------------------");
+
+    // Get auth data from storage
+    chrome.storage.local.get(["user", "sessionToken"], async (result) => {
+        const user = result.user;
+        const sessionToken = result.sessionToken;
+
+        if (!user || !sessionToken) {
+            console.error("❌ Save failed: User not authenticated");
+            sendResponse({ success: false, error: "Not authenticated" });
+            return;
+        }
+
+        try {
+            const apiPayload = {
+                type: "GLOBAL_SCAN",
+                data: request.payload,
+                user_id: user.id || "unknown",
+                url: sender.tab.url
+            };
+
+            console.log("🚀 Sending Design System to API:", apiPayload);
+
+            const response = await fetch(`${config.API_URL}/api/extension/capture`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${sessionToken}`
+                },
+                body: JSON.stringify(apiPayload)
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`API Error ${response.status}: ${errorText}`);
             }
-        );
-    } catch (e) {
-        logger.error("handleTakeScreenshot exception", e);
-        sendResponse({ error: e?.message || "Screenshot capture failed" });
+
+            const responseData = await response.json();
+            console.log("✅ Design System saved successfully:", responseData);
+            sendResponse({ success: true, data: responseData });
+
+        } catch (error) {
+            console.error("❌ Save failed:", error);
+            sendResponse({ success: false, error: error.message });
+        }
+    });
+}
+
+function handleTakeScreenshot(request, sender, sendResponse) {
+    if (!sender.tab?.id) return;
+
+    // Use native API to capture the visible tab
+    chrome.tabs.captureVisibleTab(
+        sender.tab.windowId,
+        { format: "png" },
+        (dataUrl) => {
+            if (chrome.runtime.lastError) {
+                console.error("Capture failed:", chrome.runtime.lastError.message);
+                sendResponse({ error: chrome.runtime.lastError.message });
+            } else {
+                sendResponse({ dataUrl: dataUrl });
+            }
+        }
+    );
+
+    // Asynchronous response
+    return true;
+}
+
+/**
+ * Handle CDP-based screenshot using chrome.debugger API.
+ * This captures a specific region of the page using Chrome DevTools Protocol.
+ */
+async function handleCDPScreenshot(request, sender, sendResponse) {
+    const tabId = sender.tab?.id;
+    if (!tabId) {
+        sendResponse({ error: "No tab ID" });
+        return;
+    }
+
+    const { clip, devicePixelRatio = 1 } = request;
+    const debuggeeId = { tabId: tabId };
+
+    console.log("📸 CDP request received:", { tabId, clip, devicePixelRatio });
+
+    try {
+        // Attach debugger to the tab
+        await new Promise((resolve, reject) => {
+            chrome.debugger.attach(debuggeeId, "1.3", () => {
+                if (chrome.runtime.lastError) {
+                    reject(new Error(chrome.runtime.lastError.message));
+                } else {
+                    resolve();
+                }
+            });
+        });
+
+        console.log("📸 CDP: Debugger attached to tab", tabId);
+
+        // Take screenshot with clip region
+        // Note: clip coordinates are viewport-relative (from getBoundingClientRect)
+        const screenshotParams = {
+            format: "png",
+            quality: 100,
+            clip: {
+                x: Math.max(0, clip.x),  // Ensure non-negative
+                y: Math.max(0, clip.y),  // Ensure non-negative
+                width: clip.width,
+                height: clip.height,
+                scale: 1
+            },
+            // Enable captureBeyondViewport to ensure we capture the full element
+            // even if part of it extends beyond the current viewport
+            captureBeyondViewport: true,
+            // Optimize for quality
+            optimizeForSpeed: false
+        };
+
+        console.log("📸 CDP: Taking screenshot with params:", JSON.stringify(screenshotParams, null, 2));
+
+        const result = await new Promise((resolve, reject) => {
+            chrome.debugger.sendCommand(
+                debuggeeId,
+                "Page.captureScreenshot",
+                screenshotParams,
+                (response) => {
+                    if (chrome.runtime.lastError) {
+                        reject(new Error(chrome.runtime.lastError.message));
+                    } else if (response && response.data) {
+                        resolve(response.data);
+                    } else {
+                        reject(new Error("No screenshot data in CDP response"));
+                    }
+                }
+            );
+        });
+
+        console.log("✅ CDP: Screenshot captured");
+
+        // Detach debugger
+        await new Promise((resolve) => {
+            chrome.debugger.detach(debuggeeId, () => {
+                if (chrome.runtime.lastError) {
+                    console.warn("CDP detach warning:", chrome.runtime.lastError.message);
+                }
+                resolve();
+            });
+        });
+
+        // Convert base64 to data URL
+        const dataUrl = `data:image/png;base64,${result}`;
+        sendResponse({ dataUrl: dataUrl });
+
+    } catch (error) {
+        console.error("❌ CDP screenshot error:", error);
+
+        // Try to detach debugger on error
+        try {
+            await new Promise((resolve) => {
+                chrome.debugger.detach(debuggeeId, () => resolve());
+            });
+        } catch (detachError) {
+            // Ignore detach errors
+        }
+
+        sendResponse({ error: error.message });
     }
 }
 
@@ -301,7 +450,7 @@ async function sendMessageWithRetry(tabId, message, maxRetries = 5) {
             return; // Success
         } catch (error) {
             if (i === maxRetries - 1) {
-                logger.error(`Failed to send message after ${maxRetries} attempts`, error);
+                console.error(`Failed to send message after ${maxRetries} attempts:`, error);
                 throw error;
             }
             // Exponential backoff: 100ms, 200ms, 400ms, 800ms, 1600ms

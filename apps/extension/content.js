@@ -1,4 +1,4 @@
-logger.info("Component Capture content script loaded.");
+console.log("Component Capture content script loaded.");
 
 let uiManager = null;
 
@@ -33,7 +33,7 @@ async function togglePanel() {
             // Create the panel for the first time
             uiManager.createPanel();
         } catch (err) {
-            logger.error("Failed to load UI manager", err);
+            console.error("Failed to load UI manager:", err);
             return;
         }
     }

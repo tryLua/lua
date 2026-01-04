@@ -528,6 +528,7 @@ enum ComponentCategory {
   FOOTER
   PRICING
   FAQ
+  OTHER
 }
 
 enum ComponentLayout {

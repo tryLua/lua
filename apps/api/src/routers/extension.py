@@ -8,19 +8,73 @@ from urllib.parse import urlparse
 from src.database.client import db
 from src.middleware import get_current_user
 from prisma import Json
+from src.services.storage import storage_service
 import json
 import re
 import html as html_lib
 from datetime import datetime, timezone
 import logging
 import traceback
+from google import genai
+from google.genai import types
+from typing import List, Dict, Set
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+def extract_tailwind_utility_classes(react_code: str) -> Dict[str, List[str]]:
+    """
+    Main function to analyze React code and return a dictionary of unique 
+    design tokens categorized by their visual role.
+    """
+    # 1. Extract all class names from the code (handles "", '', and {})
+    all_classes = _get_all_class_names(react_code)
+    
+    # 2. Categorize them into Design Tokens
+    return {
+        "backgrounds": _filter_classes(all_classes, r"^bg-(?!opacity|clip|origin|repeat|attachment|blend)"),
+        "text_colors": _filter_classes(all_classes, r"^text-(?!left|right|center|justify|wrap|nowrap|break|truncate|overflow)"),
+        "borders": _filter_classes(all_classes, r"^border-(?!solid|dashed|dotted|double|hidden|none|collapse|separate)"),
+        "roundness": _filter_classes(all_classes, r"^rounded"),
+        "shadows": _filter_classes(all_classes, r"^shadow"),
+        "fonts": _filter_classes(all_classes, r"^font-(?!bold|medium|light|semibold|extrabold|black)"), # Tries to grab font-family (sans, serif, mono)
+        "font_weights": _filter_classes(all_classes, r"^font-(bold|medium|light|semibold|extrabold|black|thin|normal)"),
+        "gradients": _filter_classes(all_classes, r"^from-|^to-|^via-"),
+    }
+
+def _get_all_class_names(code: str) -> Set[str]:
+    """
+    Parses React code to find className="..." attributes and splits them into individual classes.
+    """
+    # Regex to find className attributes: 
+    # Matches className="...", className='...', and className={`...`} (simple backticks)
+    class_attr_pattern = re.compile(r'className=["\'`{]([^"\'`}]*)["\'`}]')
+    
+    matches = class_attr_pattern.findall(code)
+    
+    unique_classes = set()
+    for match in matches:
+        # Split by whitespace to get individual classes (e.g. "bg-red-500 p-4")
+        # Filter out dynamic variables like ${props} if simple parsing leaves them
+        classes = match.split()
+        for cls in classes:
+            # Clean generic noise
+            clean_cls = cls.strip("`'\"$,{}") 
+            if clean_cls and not clean_cls.startswith("${") and not clean_cls.startswith("?"):
+                unique_classes.add(clean_cls)
+                
+    return unique_classes
+
+def _filter_classes(class_set: Set[str], regex_pattern: str) -> List[str]:
+    """
+    Helper to return a sorted list of classes matching a specific regex pattern.
+    """
+    pattern = re.compile(regex_pattern)
+    return sorted([cls for cls in class_set if pattern.match(cls)])
+
 class ExtensionCaptureRequest(BaseModel):
-    type: str  # "GLOBAL_SCAN", "COMPONENT_CAPTURE", "WEBSITE_TEMPLATE_CAPTURE"
+    type: str  # "GLOBAL_SCAN" or "COMPONENT_CAPTURE"
     data: Dict[str, Any]
     # Legacy field from early extension versions. We now derive the user from auth.
     user_id: Optional[str] = None
@@ -34,13 +88,8 @@ async def capture_from_extension(
     """
     Handle data captured from the Chrome Extension.
     """
-    uploaded_blob_name: Optional[str] = None
-
     try:
-        authed_user_id = current_user.get("user_id")
-        if not authed_user_id:
-            raise HTTPException(status_code=401, detail="Not authenticated")
-
+        uploaded_blob_name = None
         logger.info(f"📥 Received Extension Capture: {request.type} from {request.url}")
         
         # 1. Ensure Website exists
@@ -65,6 +114,8 @@ async def capture_from_extension(
             
         elif request.type == "COMPONENT_CAPTURE":
             # --- LIMIT CHECK ---
+            # Use authenticated user ID from session, not request body
+            authed_user_id = current_user.get("user_id")
             user = await db.user.find_unique(where={"id": authed_user_id})
             if not user:
                 raise HTTPException(status_code=404, detail="User not found")
@@ -92,12 +143,6 @@ async def capture_from_extension(
             component_data = request.data.get("component", {})
             screenshot = component_data.get("screenshot")
             formatted_spec = component_data.get("formattedSpec")
-            offline_html = component_data.get("offlineHtml")
-            component_name = (
-                component_data.get("name")
-                or request.data.get("meta", {}).get("name")
-                or "captured_component"
-            )
             
             # Remove data:image/png;base64, prefix if present
             screenshot_base64_clean = screenshot
@@ -105,7 +150,6 @@ async def capture_from_extension(
                 screenshot_base64_clean = screenshot.split("base64,")[1]
 
             # Upload to GCP if enabled
-            from src.services.storage import storage_service
             if storage_service.is_gcp_enabled() and screenshot:
                 logger.info("Uploading screenshot to GCP...")
                 screenshot_url, uploaded_blob_name = storage_service.upload_screenshot(screenshot)
@@ -114,121 +158,49 @@ async def capture_from_extension(
                     component_data["screenshot"] = screenshot_url
                     logger.info(f"Screenshot uploaded: {screenshot_url}")
 
-            extracted_component = None
-            embedding_vector = None
-
-            # New flow: user-selected component capture sends offlineHtml + screenshot.
-            # Store offlineHtml directly into Component.structureJson (and generate an embedding from text).
-            if offline_html:
-                logger.info("🧾 COMPONENT_CAPTURE (offlineHtml): storing captured HTML directly")
-
-                # Heuristic text extraction for embeddings/search (no LLM required)
-                try:
-                    # Strip scripts/styles then tags
-                    cleaned = re.sub(r"<script[\s\S]*?</script>", " ", offline_html, flags=re.IGNORECASE)
-                    cleaned = re.sub(r"<style[\s\S]*?</style>", " ", cleaned, flags=re.IGNORECASE)
-                    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
-                    cleaned = html_lib.unescape(cleaned)
-                    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-                except Exception:
-                    cleaned = ""
-
-                # Create semantic text for embedding
-                semantic_text = f"{component_name}. {domain}. {cleaned[:2000]}".strip()
-
-                logger.info("embeddings generation (offlineHtml)...")
-                try:
-                    embeddings = GoogleGenerativeAIEmbeddings(
-                        model="models/text-embedding-004",
-                        google_api_key=Config.GEMINI_API_KEY,
-                    )
-                    embedding_vector = embeddings.embed_query(semantic_text)
-                except Exception as embed_err:
-                    logger.error(f"⚠️ Embedding failed (non-fatal): {embed_err}")
-                    embedding_vector = None
-
-                has_image = "<img" in offline_html.lower()
-                has_form = "<form" in offline_html.lower()
-                has_video = ("<video" in offline_html.lower()) or ("youtube" in offline_html.lower())
-
-                logger.info(f"💾 Saving captured component (offlineHtml) to components for user {request.user_id}...")
-                component = await db.component.create(
-                    data={
-                        "category": "FEATURE",
-                        "layout": "CENTER",
-                        "style": "MINIMAL",
-                        "theme": "LIGHT",
-                        "screenshot": component_data.get("screenshot"),
-                        "variantName": component_name,
-                        "visualDensity": "MEDIUM",
-                        "hasImage": has_image,
-                        "hasVideo": has_video,
-                        "hasForm": has_form,
-                        "hasBackgroundPattern": False,
-                        "reactCode": "// Captured HTML component (offlineHtml stored in structureJson)",
-                        "structureJson": Json(
-                            {
-                                "offlineHtml": offline_html,
-                                "sourceUrl": component_data.get("sourceUrl") or request.url,
-                                "capturedAt": datetime.now(timezone.utc).isoformat(),
-                            }
-                        ),
-                        "propsDefinition": Json([]),
-                        "description": (cleaned[:500] if cleaned else f"Captured component: {component_name}"),
-                        "tags": [],
-                        "userId": authed_user_id,
-                    }
-                )
-
-                if embedding_vector:
-                    await db.execute_raw(
-                        'UPDATE "components" SET "embedding" = $1::vector WHERE "id" = $2',
-                        embedding_vector,
-                        component.id,
-                    )
-
-                await db.user_components.create(
-                    data={
-                        "userId": authed_user_id,
-                        "componentId": component.id,
-                    }
-                )
-
-                return {"status": "success", "id": component.id, "type": "component"}
-
-            # Legacy flow: screenshot + formattedSpec -> LLM extraction -> reactCode + metadata
             logger.info("🧠 invoking LLM for component extraction...")
             extracted_component = await process_component_capture(
                 screenshot_base64=screenshot_base64_clean,
                 formatted_spec=formatted_spec
             )
 
-            if isinstance(extracted_component, dict):
-                logger.debug(
-                    "Extracted component via LLM",
-                    extra={
-                        "category": extracted_component.get("category"),
-                        "layout": extracted_component.get("layout"),
-                        "variant_name": extracted_component.get("variant_name"),
-                    },
-                )
-            else:
-                logger.warning(
-                    "Extracted component via LLM (unexpected type)",
-                    extra={"type": type(extracted_component).__name__},
-                )
+            print(extracted_component)
             
             # Generate embedding from description
             logger.info("embeddings generation...")
             try:
-                embeddings = GoogleGenerativeAIEmbeddings(
-                    model="models/text-embedding-004",
-                    google_api_key=Config.GEMINI_API_KEY
-                )
+                from google import genai
+                
+                client = genai.Client(api_key=Config.GEMINI_API_KEY)
                 
                 # Create semantic text for embedding (combining category, layout, and description)
-                semantic_text = f"{extracted_component.get('category', 'FEATURE')} component. {extracted_component.get('description', '')}"
-                embedding_vector = embeddings.embed_query(semantic_text)
+                tokens = extract_tailwind_utility_classes(extracted_component.get('react_code'))
+
+                # 2. Flatten lists for the embedding string
+                def join_tokens(token_list):
+                    return ", ".join(token_list) if token_list else "None"
+
+                # 3. Build the Semantic Text (The "Style DNA")
+                semantic_text = f"""
+                Visual Description: {extracted_component.get('visual_description')}
+                Visual Density: {extracted_component.get('visual_density')}
+
+                Design Tokens:
+                - Background Colors: {join_tokens(tokens.get('backgrounds'))}
+                - Text Colors: {join_tokens(tokens.get('text_colors'))}
+                - Border Radius: {join_tokens(tokens.get('roundness'))}
+                - Shadows: {join_tokens(tokens.get('shadows'))}
+                - Font Families: {join_tokens(tokens.get('fonts'))}
+                - Gradients: {join_tokens(tokens.get('gradients'))}
+                """
+                
+                # Use native Google GenAI SDK with proper dimensionality config
+                result = client.models.embed_content(
+                    model="gemini-embedding-001",
+                    contents=semantic_text,
+                    config=types.EmbedContentConfig(output_dimensionality=768)
+                )
+                embedding_vector = result.embeddings[0].values
             except Exception as embed_err:
                  logger.error(f"⚠️ Embedding failed (non-fatal): {embed_err}")
                  embedding_vector = None
@@ -237,10 +209,10 @@ async def capture_from_extension(
             logger.info(f"💾 Saving component to DB for user {request.user_id}...")
             component = await db.component.create(data={
                 # Granular classification
-                "category": extracted_component.get("category", "FEATURE"),
-                "layout": extracted_component.get("layout", "CENTER"),
-                "style": extracted_component.get("style", "MINIMAL"),  # Default style
-                "theme": extracted_component.get("theme", "LIGHT"),    # Default theme
+                "category": extracted_component.get("category", "OTHER"),
+                "layout": extracted_component.get("layout", "OTHER"),
+                "style": extracted_component.get("style", "MINIMAL"),
+                "theme": extracted_component.get("theme", "LIGHT"),
                 "screenshot": component_data.get("screenshot"),
                 "variantName": extracted_component.get("variant_name", "generated_component"),
                 "visualDensity": extracted_component.get("visual_density", "MEDIUM"),
@@ -253,13 +225,14 @@ async def capture_from_extension(
                 
                 # Artifacts
                 "reactCode": extracted_component.get("react_code", "// Code generation failed"),
-                # Prisma Json fields expect native dict/list values (not JSON strings)
-                "structureJson": Json(component_data or {}),  # Save original payload
+                "structureJson": Json(component_data or {}),
                 "propsDefinition": Json(extracted_component.get("props_definition") or []),
                 
-                "description": extracted_component.get("description", "No description generated"),
-                "tags": extracted_component.get("tags", []),
                 "userId": authed_user_id,
+                "visualDescription": extracted_component.get("visual_description"),
+                "structureDescription": extracted_component.get("structure_description"),
+                "designTokens": Json(extracted_component.get("design_tokens") or {}),
+                "tags": extracted_component.get("tags"),
             })
             logger.info(f"✅ Component saved successfully! ID: {component.id}")
             
@@ -276,69 +249,56 @@ async def capture_from_extension(
                 "userId": authed_user_id,
                 "componentId": component.id
             })
-            logger.info(f"✅ Linked component {component.id} to user {request.user_id}")
+            logger.info(f"✅ Linked component {component.id} to user {authed_user_id}")
 
             return {"status": "success", "id": component.id, "type": "component"}
-
-        elif request.type == "WEBSITE_TEMPLATE_CAPTURE":
-            user = await db.user.find_unique(where={"id": authed_user_id})
-            if not user:
-                raise HTTPException(status_code=404, detail="User not found")
-
-            template_data = request.data.get("template", {})
-            label = template_data.get("label") or request.data.get("meta", {}).get("name") or "CapturedTemplate"
-            html = template_data.get("html")
-            if not html:
-                raise HTTPException(status_code=400, detail="Missing template.html")
-
-            screenshot_value = template_data.get("screenshot")
-            if screenshot_value:
-                from src.services.storage import storage_service
-                if storage_service.is_gcp_enabled():
-                    try:
-                        logger.info("Uploading template screenshot to GCP...")
-                        uploaded_url, template_blob_name = storage_service.upload_screenshot(screenshot_value)
-                        if uploaded_url:
-                            screenshot_value = uploaded_url
-                            uploaded_blob_name = template_blob_name
-                            logger.info(f"Template screenshot uploaded: {uploaded_url}")
-                    except Exception as upload_err:
-                        logger.error(f"⚠️ Template screenshot upload failed (non-fatal): {upload_err}")
-
-            created = await db.websitetemplate.create(data={
-                "label": label,
-                "html": html,
-                "description": template_data.get("description"),
-                "theme": template_data.get("theme"),
-                "design": template_data.get("design"),
-                "style": template_data.get("style"),
-                "colorPalette": Json(template_data.get("colorPalette")) if template_data.get("colorPalette") is not None else None,
-                "typography": Json(template_data.get("typography")) if template_data.get("typography") is not None else None,
-                "vectorHints": Json(template_data.get("vectorHints")) if template_data.get("vectorHints") is not None else None,
-                "industries": template_data.get("industries") or [],
-                "tags": template_data.get("tags") or [],
-                "sourceUrl": template_data.get("sourceUrl") or request.url,
-                "screenshot": screenshot_value,
-            })
-
-            return {"status": "success", "id": created.id, "type": "website_template"}
         
         else:
             raise HTTPException(status_code=400, detail="Invalid capture type")
 
     except Exception as e:
         logger.error(f"❌ Error processing capture: {e}\n{traceback.format_exc()}")
-
-        # Cleanup uploaded screenshot if it exists and we failed after upload.
+        
+        # Cleanup uploaded screenshot if it exists and we failed
         if uploaded_blob_name:
+            logger.info(f"🧹 Cleaning up orphan screenshot: {uploaded_blob_name}")
             try:
-                from src.services.storage import storage_service
-
-                logger.info(f"🧹 Cleaning up orphan screenshot: {uploaded_blob_name}")
                 storage_service.delete_file(uploaded_blob_name)
             except Exception as del_err:
                 logger.error(f"Failed to cleanup screenshot: {del_err}")
+                
+        raise HTTPException(status_code=500, detail=str(e))
 
+@router.get("/api/extension/user/usage")
+async def check_user_usage(user_id: str):
+    """
+    Check user's current usage and plan limits.
+    """
+    try:
+        user = await db.user.find_unique(where={"id": user_id})
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+            
+        plan_value = user.plan.value if hasattr(user.plan, 'value') else str(user.plan)
+        
+        # Get Limit
+        limit = -1 # Unlimited
+        if plan_value == "FREE":
+            from src.config.pricing import FREE_COMPONENT_CAPTURE_LIMIT
+            limit = FREE_COMPONENT_CAPTURE_LIMIT
+            
+        current_count = await db.user_components.count(where={"userId": user_id})
+        
+        return {
+            "status": "success",
+            "plan": plan_value,
+            "usage": current_count,
+            "limit": limit,
+            "is_limit_reached": (limit != -1 and current_count >= limit)
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Error checking usage: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

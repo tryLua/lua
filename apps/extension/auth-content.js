@@ -1,13 +1,11 @@
-logger.info("Auth content script loaded on extension-success page");
+console.log("Auth content script loaded on extension-success page");
 
 const MAX_RETRIES = 5;
 
 // Function to fetch user session from the backend using cookies
 async function fetchUserSession(retryCount = 0) {
     try {
-        logger.debug(
-            `Fetching user session from backend... (Attempt ${retryCount + 1}/${MAX_RETRIES + 1})`,
-        );
+        console.log(`Fetching user session from backend... (Attempt ${retryCount + 1}/${MAX_RETRIES + 1})`);
 
         // The cookies are automatically sent with this fetch request
         // because we have host_permissions for the web URL
@@ -16,13 +14,13 @@ async function fetchUserSession(retryCount = 0) {
         });
 
         if (!response.ok) {
-            logger.error("Failed to fetch session", response.status);
+            console.error("Failed to fetch session:", response.status);
             handleRetry(retryCount);
             return;
         }
 
         const data = await response.json();
-        logger.debug("Session data from backend", data);
+        console.log("Session data from backend:", data);
 
         if (data.session && data.user) {
             const user = {
@@ -31,7 +29,7 @@ async function fetchUserSession(retryCount = 0) {
                 email: data.user.email
             };
 
-            logger.info("Found user session, sending to background", user);
+            console.log("Found user session, sending to background:", user);
 
             // Notify background script that login was successful
             chrome.runtime.sendMessage({
@@ -39,20 +37,17 @@ async function fetchUserSession(retryCount = 0) {
                 user: user
             }, (response) => {
                 if (chrome.runtime.lastError) {
-                    logger.error(
-                        "Error sending message",
-                        chrome.runtime.lastError.message,
-                    );
+                    console.error("Error sending message:", chrome.runtime.lastError.message);
                     return;
                 }
-                logger.debug("Login success message sent to background", response);
+                console.log("Login success message sent to background", response);
             });
         } else {
-            logger.debug("No session found in response.");
+            console.log("No session found in response.");
             handleRetry(retryCount);
         }
     } catch (error) {
-        logger.error("Error fetching session", error);
+        console.error("Error fetching session:", error);
         handleRetry(retryCount);
     }
 }
@@ -60,10 +55,10 @@ async function fetchUserSession(retryCount = 0) {
 function handleRetry(retryCount) {
     if (retryCount < MAX_RETRIES) {
         const delay = 1000 * Math.pow(2, retryCount); // Exponential backoff: 1s, 2s, 4s, 8s, 16s
-        logger.debug(`Retrying in ${delay}ms...`);
+        console.log(`Retrying in ${delay}ms...`);
         setTimeout(() => fetchUserSession(retryCount + 1), delay);
     } else {
-        logger.error("Max retries reached. Stopping session fetch.");
+        console.error("Max retries reached. Stopping session fetch.");
     }
 }
 
