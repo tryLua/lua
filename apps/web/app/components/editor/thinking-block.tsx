@@ -48,7 +48,7 @@ export function ThinkingBlock({ blocks }: ThinkingBlockProps) {
                 )}
                 {/* Thinking content */}
                 <div className="prose prose-invert prose-xs max-w-none prose-p:my-0.5 prose-p:text-neutral-500 prose-strong:text-neutral-400 prose-headings:text-neutral-400 prose-headings:my-1 font-mono text-[10px] leading-relaxed text-neutral-500">
-                  <ReactMarkdown>{block.content}</ReactMarkdown>
+                  <ReactMarkdown>{block.content || ""}</ReactMarkdown>
                 </div>
               </div>
             ))}
