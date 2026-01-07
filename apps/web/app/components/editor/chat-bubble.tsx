@@ -45,12 +45,13 @@ export function ChatBubble({
       </div>
 
       <div
-        className={`max-w-[95%] border p-3 text-xs leading-relaxed font-light ${isAssistant
-          ? message.status === "error"
-            ? "border-red-800/50 bg-red-900/20 text-red-400"
-            : "border-neutral-800 bg-neutral-900/50 text-neutral-400"
-          : "border-neutral-800 bg-neutral-800 text-white"
-          }`}
+        className={`max-w-[95%] border p-3 text-xs leading-relaxed font-light ${
+          isAssistant
+            ? message.status === "error"
+              ? "border-red-800/50 bg-red-900/20 text-red-400"
+              : "border-neutral-800 bg-neutral-900/50 text-neutral-400"
+            : "border-neutral-800 bg-neutral-800 text-white"
+        }`}
       >
         {/* Attached components (user prompts only) */}
         {!isAssistant && attachedComponents.length > 0 && (
@@ -71,13 +72,13 @@ export function ChatBubble({
               ))}
               {(message.selectedComponents?.length || 0) >
                 attachedComponents.length && (
-                  <div className="inline-flex items-center border border-neutral-700 bg-black px-2 py-0.5 text-[10px] text-neutral-500">
-                    +
-                    {(message.selectedComponents?.length || 0) -
-                      attachedComponents.length}{" "}
-                    more
-                  </div>
-                )}
+                <div className="inline-flex items-center border border-neutral-700 bg-black px-2 py-0.5 text-[10px] text-neutral-500">
+                  +
+                  {(message.selectedComponents?.length || 0) -
+                    attachedComponents.length}{" "}
+                  more
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -116,7 +117,7 @@ export function ChatBubble({
             <span className="text-[10px]">Thinking...</span>
           </div>
         ) : (
-          <div className="prose prose-invert prose-sm max-w-none prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-headings:my-2 prose-strong:text-white prose-code:bg-neutral-800 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-neutral-300 prose-pre:bg-neutral-800 prose-pre:p-2">
+          <div className="prose prose-invert prose-sm prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-headings:my-2 prose-strong:text-white prose-code:bg-neutral-800 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-neutral-300 prose-pre:bg-neutral-800 prose-pre:p-2 max-w-none">
             <ReactMarkdown>{message.content || ""}</ReactMarkdown>
           </div>
         )}
