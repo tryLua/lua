@@ -1,5 +1,6 @@
 import { Brain, ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
+import ReactMarkdown from "react-markdown";
 import type { ThinkingBlock as ThinkingBlockType } from "./types";
 
 interface ThinkingBlockProps {
@@ -46,8 +47,8 @@ export function ThinkingBlock({ blocks }: ThinkingBlockProps) {
                   </div>
                 )}
                 {/* Thinking content */}
-                <div className="font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-neutral-500">
-                  {block.content}
+                <div className="prose prose-invert prose-xs max-w-none prose-p:my-0.5 prose-p:text-neutral-500 prose-strong:text-neutral-400 prose-headings:text-neutral-400 prose-headings:my-1 font-mono text-[10px] leading-relaxed text-neutral-500">
+                  <ReactMarkdown>{block.content || ""}</ReactMarkdown>
                 </div>
               </div>
             ))}

@@ -1,4 +1,5 @@
 import { Brain, FilePlus, FileText, Loader2 } from "lucide-react";
+import ReactMarkdown from "react-markdown";
 import type { FileNode, Message } from "./types";
 import { ThinkingBlock } from "./thinking-block";
 import { FEATURES } from "../../config/features";
@@ -116,7 +117,9 @@ export function ChatBubble({
             <span className="text-[10px]">Thinking...</span>
           </div>
         ) : (
-          <div className="whitespace-pre-wrap">{message.content}</div>
+          <div className="prose prose-invert prose-sm prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-headings:my-2 prose-strong:text-white prose-code:bg-neutral-800 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-neutral-300 prose-pre:bg-neutral-800 prose-pre:p-2 max-w-none">
+            <ReactMarkdown>{message.content || ""}</ReactMarkdown>
+          </div>
         )}
 
         {/* Show stopped message */}
