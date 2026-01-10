@@ -5,13 +5,22 @@ from e2b_code_interpreter import Sandbox
 from src.tools.actions import save_content, read_content, run_command
 
 class CreateOrUpdateFilesInput(BaseModel):
-    files: List[dict] = Field(description="List of files to create or update. Each item must have 'path' (relative) and 'content'.")
+    files: List[dict] = Field(..., description="List of files to create or update. Each item must have 'path' (relative) and 'content'.")
+
+    class Config:
+        arbitrary_types_allowed = True
 
 class ReadFilesInput(BaseModel):
-    paths: List[str] = Field(description="List of relative paths to read.")
+    paths: List[str] = Field(..., description="List of relative paths to read.")
+
+    class Config:
+        arbitrary_types_allowed = True
 
 class TerminalInput(BaseModel):
-    command: str = Field(description="Shell command to execute.")
+    command: str = Field(..., description="Shell command to execute.")
+
+    class Config:
+        arbitrary_types_allowed = True
 
 class E2BToolSet:
     def __init__(self, sandbox: Sandbox):
@@ -29,7 +38,7 @@ class E2BToolSet:
             results.append(res)
         return "\n".join(results)
 
-    def read_files(self, paths: List[str]) -> str:
+    def read_files_sandbox(self, paths: List[str]) -> str:
         results = []
         for p in paths:
             content = read_content(self.sandbox, p)
@@ -48,8 +57,8 @@ class E2BToolSet:
                 args_schema=CreateOrUpdateFilesInput
             ),
             StructuredTool.from_function(
-                func=self.read_files,
-                name="readFiles",
+                func=self.read_files_sandbox,
+                name="readFilesSandbox",
                 description="Read files from the sandbox.",
                 args_schema=ReadFilesInput
             ),

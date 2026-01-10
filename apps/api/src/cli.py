@@ -3,13 +3,21 @@ CLI interface for Lua AI Builder
 """
 import argparse
 import asyncio
+import logging
 import sys
-from src.functions.generate import generate_code
+from src.functions.generate_v2 import generate_code
 from src.database.client import connect_db, disconnect_db
+from src.utils.logging import configure_logging
+
+
+logger = logging.getLogger(__name__)
 
 async def run_cli_async(prompt: str):
     """Run the AI agent with the given prompt"""
-    print(f"🤖 Running Lua AI Builder with prompt: {prompt}\n")
+    configure_logging()
+    logger.info("Running Lua AI Builder", extra={"prompt": prompt})
+    sys.stdout.write(f"🤖 Running Lua AI Builder with prompt: {prompt}\n\n")
+    sys.stdout.flush()
     
     # Ensure DB is connected (for persistence)
     await connect_db()
@@ -22,19 +30,27 @@ async def run_cli_async(prompt: str):
             if event_type == "content":
                 # Print content chunks directly
                 if data and "text" in data:
-                    print(data["text"], end="", flush=True)
+                    sys.stdout.write(str(data["text"]))
+                    sys.stdout.flush()
             elif event_type == "interaction_log":
                 # Print tool calls or other logs nicely
                 if data:
                     # Simplified log printing
                     pass
             elif event_type == "error":
-                print(f"\n❌ Error: {data.get('error')}")
+                err = data.get("error") if isinstance(data, dict) else data
+                logger.error("CLI event error", extra={"error": str(err)})
+                sys.stdout.write(f"\n❌ Error: {err}")
+                sys.stdout.flush()
                 
-        print("\n\n✅ Done!")
+        logger.info("CLI completed successfully")
+        sys.stdout.write("\n\n✅ Done!\n")
+        sys.stdout.flush()
         
     except Exception as e:
-        print(f"\n❌ CLI Error: {e}")
+        logger.error("CLI error", exc_info=True)
+        sys.stdout.write(f"\n❌ CLI Error: {e}\n")
+        sys.stdout.flush()
     finally:
         await disconnect_db()
 
@@ -49,7 +65,9 @@ def main():
     try:
         asyncio.run(run_cli_async(args.prompt))
     except KeyboardInterrupt:
-        print("\n👋 Exiting...")
+        logger.info("CLI interrupted by user")
+        sys.stdout.write("\n👋 Exiting...\n")
+        sys.stdout.flush()
         sys.exit(0)
 
 if __name__ == "__main__":

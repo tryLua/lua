@@ -17,7 +17,7 @@ import os
 from enum import Enum
 from dataclasses import dataclass
 from typing import Optional
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 
 class Plan(str, Enum):
@@ -184,7 +184,7 @@ def calculate_credits(model_id: str, input_tokens: int, output_tokens: int) -> f
     model = MODELS.get(model_id)
     if not model:
         # Fallback: use Pro model costs
-        model = MODELS.get("gemini-2.5-pro")
+        model = MODELS.get("gemini-2.5-flash")
     
     # Calculate actual cost in dollars
     input_cost = (input_tokens / 1_000_000) * model.cost_per_1m_input
@@ -197,7 +197,7 @@ def calculate_credits(model_id: str, input_tokens: int, output_tokens: int) -> f
 # Legacy alias for backwards compatibility
 def calculate_points(input_tokens: int, output_tokens: int) -> float:
     """Legacy alias - uses Pro model for calculation."""
-    return calculate_credits("gemini-2.5-pro", input_tokens, output_tokens)
+    return calculate_credits("gemini-2.5-flash", input_tokens, output_tokens)
 
 
 def estimate_credits(model_id: str, estimated_input: int, estimated_output: int) -> float:
@@ -207,7 +207,7 @@ def estimate_credits(model_id: str, estimated_input: int, estimated_output: int)
 
 def estimate_points(estimated_input: int, estimated_output: int) -> float:
     """Legacy alias."""
-    return calculate_credits("gemini-2.5-pro", estimated_input, estimated_output)
+    return calculate_credits("gemini-2.5-flash", estimated_input, estimated_output)
 
 
 # =====================================================
@@ -225,10 +225,8 @@ def get_reset_delta(period: ResetPeriod) -> Optional[timedelta]:
     return deltas.get(period)
 
 
-def should_reset_credits(plan: Plan, last_reset: Optional["datetime"]) -> bool:
+def should_reset_credits(plan: Plan, last_reset: Optional[datetime]) -> bool:
     """Check if a user's free credits should be reset."""
-    from datetime import datetime, timezone
-    
     if plan != Plan.FREE:
         return False
     
@@ -249,7 +247,7 @@ def should_reset_credits(plan: Plan, last_reset: Optional["datetime"]) -> bool:
 
 
 # Legacy alias for backwards compatibility
-def should_reset_points(plan: Plan, last_reset: Optional["datetime"]) -> bool:
+def should_reset_points(plan: Plan, last_reset: Optional[datetime]) -> bool:
     """Legacy alias - calls should_reset_credits"""
     return should_reset_credits(plan, last_reset)
 
@@ -272,6 +270,10 @@ DODO_PRODUCT_IDS = {
 }
 
 
+# Load at module level
+FREE_COMPONENT_CAPTURE_LIMIT = _get_int("FREE_COMPONENT_CAPTURE_LIMIT", 4)
+
+
 # =====================================================
 # SUMMARY: Environment Variables Reference
 # =====================================================
@@ -282,6 +284,7 @@ CREDITS CONFIG (all optional, has defaults):
 FREE_CREDITS=2.00           # Credits for free users per period (float)
 FREE_RESET_PERIOD=WEEKLY    # DAILY, WEEKLY, MONTHLY, or LIFETIME
 FREE_FEATURES=...           # Comma-separated feature list
+FREE_COMPONENT_CAPTURE_LIMIT=4 # Max components a free user can capture
 
 PRO_CREDITS=50.00           # Credits for pro users per period (float)
 PRO_PRICE_CENTS=4000        # $40.00

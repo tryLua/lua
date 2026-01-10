@@ -8,15 +8,96 @@ For Cloud SQL:
 - Direct connection, no pooler issues
 - Each subscriber uses 1 connection
 - Works perfectly with LISTEN/NOTIFY
+
+Configurable via environment variables:
+- PUBSUB_POOL_MIN_SIZE: Minimum connection pool size (default: 2)
+- PUBSUB_POOL_MAX_SIZE: Maximum connection pool size (default: 20)
+- PUBSUB_COMMAND_TIMEOUT: Command timeout in seconds (default: 60)
+- PUBSUB_HEARTBEAT_INTERVAL: Heartbeat interval in seconds (default: 30)
 """
 
 import json
 import asyncio
+import os
 from typing import AsyncGenerator, Optional, Callable, Any
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import asyncpg
 
 from src.config.settings import Config
+from src.utils.logging import get_logger
+
+
+logger = get_logger(__name__)
+
+
+def _parse_cloud_sql_url(db_url: str) -> tuple[str, Optional[str]]:
+    """
+    Parse database URL and extract Cloud SQL socket host if present.
+    
+    asyncpg doesn't properly handle the ?host=/cloudsql/... query parameter,
+    so we need to extract it and pass it separately.
+    
+    Returns:
+        (cleaned_url, socket_host) - socket_host is None if not a Cloud SQL URL
+    """
+    parsed = urlparse(db_url)
+    query_params = parse_qs(parsed.query)
+    
+    # Check for Cloud SQL socket host parameter
+    socket_host = None
+    if 'host' in query_params:
+        host_values = query_params['host']
+        if host_values and host_values[0].startswith('/cloudsql/'):
+            socket_host = host_values[0]
+            # Remove host from query params
+            del query_params['host']
+    
+    # Rebuild URL without the host parameter
+    new_query = urlencode(query_params, doseq=True)
+    cleaned_url = urlunparse((
+        parsed.scheme,
+        parsed.netloc,
+        parsed.path,
+        parsed.params,
+        new_query,
+        parsed.fragment
+    ))
+    
+    return cleaned_url, socket_host
+
+
+# =====================================================
+# ENVIRONMENT CONFIGURATION
+# =====================================================
+
+def _get_int(key: str, default: int) -> int:
+    """Get int from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return int(val)
+        except ValueError:
+            pass
+    return default
+
+
+def _get_float(key: str, default: float) -> float:
+    """Get float from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return float(val)
+        except ValueError:
+            pass
+    return default
+
+
+# Pool configuration
+PUBSUB_POOL_MIN_SIZE = _get_int("PUBSUB_POOL_MIN_SIZE", 2)
+PUBSUB_POOL_MAX_SIZE = _get_int("PUBSUB_POOL_MAX_SIZE", 20)
+PUBSUB_COMMAND_TIMEOUT = _get_int("PUBSUB_COMMAND_TIMEOUT", 60)
+PUBSUB_HEARTBEAT_INTERVAL = _get_float("PUBSUB_HEARTBEAT_INTERVAL", 30.0)
 
 
 class PostgresPubSub:
@@ -32,45 +113,56 @@ class PostgresPubSub:
         if cls._pool is None:
             async with cls._pool_lock:
                 if cls._pool is None:
-                    # Parse DATABASE_URL for asyncpg
-                    # Remove Prisma-specific parameters (schema, connection_limit, etc.)
-                    db_url = Config.DATABASE_URL
+                    # Industry standard:
+                    # - Keep Prisma datasource url (DATABASE_URL) possibly containing schema/search_path params
+                    # - Use a clean direct connection string (DIRECT_URL) for non-Prisma drivers
+                    db_url = Config.DIRECT_URL or Config.DATABASE_URL
                     
-                    # Strip only Prisma-specific query parameters that asyncpg doesn't recognize
-                    from urllib.parse import urlencode, parse_qsl
-                    if '?' in db_url:
-                        base_url, query_string = db_url.split('?', 1)
-                        parsed_query = parse_qsl(query_string)
-                        
-                        # Remove Prisma-specific params, keep valid asyncpg params
-                        supported_params = [item for item in parsed_query if item[0] not in ['schema', 'connection_limit', 'pool_timeout', 'statement_cache_size']]
-                        
-                        if supported_params:
-                            db_url = f"{base_url}?{urlencode(supported_params)}"
-                        else:
-                            db_url = base_url
+                    # asyncpg doesn't properly handle Cloud SQL socket URL format
+                    # Extract the host parameter and pass it separately
+                    cleaned_url, socket_host = _parse_cloud_sql_url(db_url)
                     
-                    # asyncpg needs slightly different format for Cloud SQL socket
-                    # Standard format: postgresql://user:pass@host:port/db
-                    # Cloud SQL socket: postgresql://user:pass@/db?host=/cloudsql/project:region:instance
+                    pool_kwargs = {
+                        "min_size": PUBSUB_POOL_MIN_SIZE,
+                        "max_size": PUBSUB_POOL_MAX_SIZE,
+                        "command_timeout": PUBSUB_COMMAND_TIMEOUT,
+                        "statement_cache_size": 0,  # Disable for LISTEN/NOTIFY
+                    }
                     
-                    cls._pool = await asyncpg.create_pool(
-                        db_url,
-                        min_size=2,      # Keep 2 connections ready
-                        max_size=20,     # Max 20 for pub/sub (plenty for streaming)
-                        command_timeout=60,
-                        statement_cache_size=0,  # Disable for LISTEN/NOTIFY
+                    # For Cloud SQL Unix socket, pass host separately
+                    if socket_host:
+                        pool_kwargs["host"] = socket_host
+                        logger.info("Using Cloud SQL socket", extra={"socket_host": socket_host})
+                    
+                    cls._pool = await asyncpg.create_pool(cleaned_url, **pool_kwargs)
+                    logger.info(
+                        "PostgreSQL pub/sub pool created",
+                        extra={"min_size": PUBSUB_POOL_MIN_SIZE, "max_size": PUBSUB_POOL_MAX_SIZE},
                     )
-                    print("✅ PostgreSQL pub/sub pool created")
         return cls._pool
     
     @classmethod
     async def close_pool(cls):
         """Close the connection pool."""
-        if cls._pool:
-            await cls._pool.close()
-            cls._pool = None
-            print("🔌 PostgreSQL pub/sub pool closed")
+        if not cls._pool:
+            return
+
+        pool = cls._pool
+        cls._pool = None
+
+        # In dev (reload) and during Ctrl+C, long-lived subscribers may still
+        # hold checked-out connections, which can cause Pool.close() to hang.
+        close_timeout_s = 5.0
+        try:
+            await asyncio.wait_for(pool.close(), timeout=close_timeout_s)
+            logger.info("PostgreSQL pub/sub pool closed")
+        except asyncio.TimeoutError:
+            logger.warning("PostgreSQL pub/sub pool close timed out; terminating open connections")
+            pool.terminate()
+        except asyncio.CancelledError:
+            # Ensure we don't leak sockets on forced shutdown.
+            pool.terminate()
+            raise
     
     @staticmethod
     def get_channel(job_id: str) -> str:
@@ -116,14 +208,18 @@ class PostgresPubSub:
             return True
             
         except Exception as e:
-            print(f"❌ Pub/sub publish error: {e}")
+            logger.error(
+                "Pub/sub publish error",
+                exc_info=True,
+                extra={"job_id": job_id, "error": str(e)},
+            )
             return False
     
     @classmethod
     async def subscribe(
         cls, 
         job_id: str,
-        timeout: float = 30.0
+        timeout: float = PUBSUB_HEARTBEAT_INTERVAL
     ) -> AsyncGenerator[dict, None]:
         """
         Subscribe to job events.
@@ -135,7 +231,7 @@ class PostgresPubSub:
         
         Args:
             job_id: The job ID to subscribe to
-            timeout: Seconds to wait before sending heartbeat
+            timeout: Seconds to wait before sending heartbeat (default from PUBSUB_HEARTBEAT_INTERVAL)
             
         Yields:
             Event dicts with 'type' and 'data' keys
@@ -161,7 +257,7 @@ class PostgresPubSub:
         try:
             # Add listener
             await conn.add_listener(channel, on_notify)
-            print(f"📡 Subscribed to channel: {channel}")
+            logger.info("Subscribed to channel", extra={"job_id": job_id, "channel": channel})
             
             while True:
                 try:
@@ -171,9 +267,13 @@ class PostgresPubSub:
                     yield event
                     
                     # Check for terminal events
+                    # Note: "complete" is the agent's internal signal, "completed" is the final job status
                     event_type = event.get("type", "")
-                    if event_type in ["completed", "failed", "cancelled"]:
-                        print(f"📡 Terminal event received: {event_type}")
+                    if event_type in ["complete", "completed", "failed", "cancelled"]:
+                        logger.info(
+                            "Terminal event received",
+                            extra={"job_id": job_id, "channel": channel, "event_type": event_type},
+                        )
                         break
                         
                 except asyncio.TimeoutError:
@@ -181,11 +281,15 @@ class PostgresPubSub:
                     yield {"type": "heartbeat", "data": {}}
                     
         except asyncio.CancelledError:
-            print(f"📡 Subscription cancelled: {channel}")
+            logger.info("Subscription cancelled", extra={"job_id": job_id, "channel": channel})
             raise
             
         except Exception as e:
-            print(f"❌ Subscription error: {e}")
+            logger.error(
+                "Subscription error",
+                exc_info=True,
+                extra={"job_id": job_id, "channel": channel, "error": str(e)},
+            )
             yield {"type": "error", "data": {"message": str(e)}}
             
         finally:
@@ -195,7 +299,7 @@ class PostgresPubSub:
             except Exception:
                 pass
             await pool.release(conn)
-            print(f"📡 Unsubscribed from channel: {channel}")
+            logger.info("Unsubscribed from channel", extra={"job_id": job_id, "channel": channel})
 
 
 # Convenience functions for direct use

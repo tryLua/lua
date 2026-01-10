@@ -2,20 +2,8 @@ import { Link } from "react-router";
 
 export default function Footer() {
   return (
-    <footer className="flex h-10 w-full items-center justify-between border-t border-neutral-800 bg-black text-white">
+    <footer className="flex h-10 w-full items-center justify-between border-t border-neutral-800 bg-black/50 text-white backdrop-blur-md">
       <div className="flex h-full items-center justify-center divide-x divide-neutral-800 text-sm lowercase">
-        <Link
-          to="/"
-          className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"
-        >
-          Manifesto
-        </Link>
-        <Link
-          to="/careers"
-          className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"
-        >
-          Careers
-        </Link>
         <Link
           to="/help"
           className="flex h-full items-center px-6 text-center transition-colors hover:bg-neutral-800"

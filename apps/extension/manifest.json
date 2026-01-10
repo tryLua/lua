@@ -7,7 +7,8 @@
         "activeTab",
         "scripting",
         "storage",
-        "cookies"
+        "cookies",
+        "debugger"
     ],
     "host_permissions": [
         "http://localhost:5173/*"
@@ -51,7 +52,8 @@
             "resources": [
                 "selector.js",
                 "ui.js",
-                "global-scanner.js"
+                "global-scanner.js",
+                "jsx-converter.js"
             ],
             "matches": [
                 "<all_urls>"

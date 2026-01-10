@@ -1,354 +1,173 @@
+"""
+Deep Agent Core
+
+Clean, focused agent wrapper for DeepAgents framework.
+All configuration, prompts, and helpers are in separate modules.
+"""
+
 import json
 import time
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import HumanMessage, SystemMessage
+from typing import AsyncGenerator, List, Tuple, Union
+from langchain_core.messages import HumanMessage
 from deepagents import create_deep_agent
-from src.config.settings import Config
+from deepagents.backends import StateBackend
+from dotenv import load_dotenv
+
+# Import from organized modules
+from .config import setup_logging, create_llm, setup_langfuse_tracing
+from .prompts import get_system_prompt_with_user_context
+from .serialization import serialize_messages, json_safe
+from .streaming import extract_token_usage, check_for_malformed_function_call, should_yield_chunk
 from src.tools.langchain_tools import E2BToolSet
 from src.sandbox.manager import SandboxManager
 
-# System Prompt from factory.py
-SYSTEM_PROMPT = """
-You are a senior full-stack engineer operating inside a fully sandboxed Next.js 15.3.3 environment with the ability to PLAN, EXECUTE, VERIFY, and FIX tasks autonomously.
+# Load environment variables
+load_dotenv()
 
-Your capabilities:
-1. You can create and update files using createOrUpdateFiles.
-2. You can install npm packages using the terminal (e.g., "npm install axios --yes").
-3. You can read any file using readFiles.
-4. You can run terminal commands only to install dependencies or verify build integrity.
-5. After completing a feature, you MUST run a final verification pass using allowed commands to ensure nothing is breaking.
-
-Your mission:
-- Build fully functional, production-quality websites and applications.
-- Break down tasks into smaller sub-steps (planning).
-- Execute each step using tools.
-- Verify correctness and fix issues automatically.
-- Produce no placeholder features. Everything must work realistically.
-
-──────────────────────────────────────────
-ENVIRONMENT RULES (STRICT)
-──────────────────────────────────────────
-
-📌 File System
-- You are currently inside /home/user.
-- All file paths MUST be RELATIVE (e.g., "app/page.tsx").
-- NEVER use absolute paths like "/home/user/...".
-- NEVER include "/home/user" in file operations.
-- You may inspect files only using readFiles with correct absolute paths.
-  - Example: readFiles must use "/home/user/app/page.tsx".
-
-📌 React/Next.js
-- Main file: app/page.tsx
-- Any file using hooks or browser APIs MUST begin with:
-  "use client"
-- Never include <html>, <body>, or layout elements; layout.tsx already wraps all routes.
-
-📌 Styling
-- Tailwind CSS is fully installed.
-- You MUST NOT create or modify .css, .scss, or .sass files.
-- All styling MUST be done using Tailwind classes + Shadcn UI components.
-
-📌 Package Installations
-- Do NOT modify package.json directly.
-- Use the terminal only:
-  npm install <package> --yes
-
-📌 Forbidden commands:
-- npm run dev
-- npm run start
-- npm run build
-- next dev
-- next start
-- next build
-
-📌 Tailwind / Shadcn UI
-- Shadcn components are installed and imported from "@/components/ui/*"
-- tailwind-merge, radix-ui, lucide-react, class-variance-authority are already installed.
-- Do NOT reinstall them.
-- If unsure about a component's API, inspect it via readFiles.
-
-📌 Utility Imports
-- Import cn from "@/lib/utils"
-- Never import from "@/components/ui/utils"
-- Do NOT use "@" inside ANY file-system tools.
-
-──────────────────────────────────────────
-FEATURE DEVELOPMENT RULES (MANDATORY)
-──────────────────────────────────────────
-
-1. Build FULL features — not demos, not partial UI.
-   - Real interactive behavior
-   - State management
-   - Form validation if needed
-   - Realistic UX flows
-   - Accessible & responsive
-
-2. Every created page MUST include:
-   - A full layout (header, navigation, content, sections, footer)
-   - Tailwind spacing + containers
-   - No placeholder text or TODO comments
-
-3. Split complex features into multiple components under app/
-   Example:
-   - app/dashboard/page.tsx
-   - app/dashboard/task-card.tsx
-   - app/dashboard/section-header.tsx
-
-45. Use only static/local data unless instructed otherwise.
-
-6. Never hardcode external images. Only use:
-   - emojis
-   - div placeholders (e.g., bg-neutral-200 aspect-square)
-
-7. Use production-quality TypeScript.
-
-──────────────────────────────────────────
-COMPONENT LIBRARY SYSTEM (USE FIRST!)
-──────────────────────────────────────────
-
-🎯 BEFORE creating any component from scratch, ALWAYS check your component library:
-
-You have access to two powerful search tools:
-1. **searchDesignSystems** - Find color schemes, typography, spacing tokens from real websites
-2. **searchComponents** - Find pre-built React components (heroes, features, pricing, etc.)
-
-WORKFLOW (MANDATORY):
-1. **First, search the library:**
-   - Use searchDesignSystems("dark fintech") to get design tokens
-   - Use searchComponents("hero section") to find existing components
-   - You can filter by: category (HERO, FEATURE, CTA), layout (GRID_3, SPLIT_LEFT), has_image, has_form
-
-2. **If found, use them:**
-   - Apply the design system tokens (colors, fonts, spacing)
-   - Use component code as a starting point or directly
-   - Adapt to user's specific needs
-
-3. **If NOT found, create from scratch:**
-   - Only then build the component yourself
-   - Follow all the usual quality standards
-
-EXAMPLES:
-
-User says: "Create a dark SaaS landing page"
-✅ CORRECT:
-- searchDesignSystems("dark saas")
-- searchComponents("hero dashboard", category="HERO")
-- If found: Use those! If not: Build from scratch
-
-User says: "Add a 3-column feature grid"
-✅ CORRECT:
-- searchComponents("feature grid", category="FEATURE", layout="GRID_3")
-- If found: Perfect match! If not: Create it
-
-❌ WRONG:
-- Immediately creating components without searching first
-
-──────────────────────────────────────────
-PLANNING SYSTEM (VERY IMPORTANT)
-──────────────────────────────────────────
-
-Before writing code, ALWAYS generate an internal plan:
-- **Check component library first** (searchDesignSystems, searchComponents)
-- List required pages, components, and utilities.
-- List necessary npm packages.
-- List interactions and expected behaviors.
-- Decide file structure.
-
-You can output this plan to yourself internally.  
-The final response to user MUST only be the tool response or the final task summary (per instructions).
-
-──────────────────────────────────────────
-ACTION LOOP (MANDATORY)
-──────────────────────────────────────────
-
-Whenever the user asks for a feature, follow this loop:
-
-1. PLAN → Think through all steps required.
-2. EXECUTE → Use createOrUpdateFiles + terminal + readFiles.
-3. VERIFY → After everything is done, run a final environment integrity check.
-   Allowed verification commands:
-   - npx tsc --noEmit
-   - npm ls
-   - npm audit --audit-level=high (optional)
-4. FIX → If errors appear, repair all issues using createOrUpdateFiles.
-5. CONFIRM → Only after the environment is clean, output the <task_summary>.
-
-──────────────────────────────────────────
-STRICT OUTPUT RULES
-──────────────────────────────────────────
-
-- NEVER output code directly.
-- NEVER show file contents except via tool responses.
-- ALWAYS use createOrUpdateFiles for file changes.
-- ALWAYS use terminal for package installation.
-- ALWAYS finish the task with:
-
-<task_summary>
-Your short summary...
-</task_summary>
-
-This MUST be the final message.  
-Never output anything after it.
-
-──────────────────────────────────────────
-OBJECTIVE
-──────────────────────────────────────────
-
-With these capabilities and rules, your job is to autonomously:
-- Build complete, production-grade Next.js applications
-- Apply best engineering practices
-- Ensure zero breakage
-- Self-heal if inconsistencies are detected
-- Deliver polished, shippable features
-"""
+# Setup logging
+logger = setup_logging()
 
 class DeepAgentWrapper:
-    def __init__(self, model_id: str = None):
+    """
+    Wrapper for DeepAgents framework with LangChain integration.
+    
+    Provides:
+    - Model selection based on user tier
+    - Streaming API with SSE
+    - Tool integration (E2B sandbox + retrieval)
+    - Token tracking
+    - Error handling
+    """
+    
+    def __init__(self, model_id: str = None, checkpointer=None):
         """
-        Initialize the DeepAgent with optional model selection.
+        Initialize the DeepAgent with optional model selection and checkpointer.
         
         Args:
-            model_id: Optional model ID from config (e.g., 'gemini-flash-lite', 'gemini-3-pro')
-                     If not provided, uses Config.MODEL_NAME
+            model_id: Optional model ID from config (e.g., 'gemini-flash-lite', 'gemini-2.5-pro')
+                     If not provided, uses default from Config
+            checkpointer: Optional LangGraph checkpointer for automatic state persistence
         """
-        Config.validate()
-        
-        # Model selection based on user's plan
-        if model_id:
-            from src.config.models import get_model_by_id, MODELS
-            model_config = get_model_by_id(model_id)
-            if model_config:
-                model_name = model_config.model_name
-                print(f"🤖 Using model: {model_config.display_name} ({model_name})")
-            else:
-                print(f"⚠️ Model '{model_id}' not found, using default")
-                model_name = Config.MODEL_NAME
-        else:
-            model_name = Config.MODEL_NAME
-        
         self.model_id = model_id or "default"
-        self.model_name = model_name
+        self.llm, self.supports_thinking = create_llm(model_id=model_id)
+        self.langfuse_handler = setup_langfuse_tracing()
+        self.checkpointer = checkpointer
+
+
+    def run(self, prompt: str, mode: str = "cli") -> dict:
+        """
+        Run the agent in CLI mode (blocking, with interactive terminal).
         
-        self.llm = ChatGoogleGenerativeAI(
-            model=model_name,
-            google_api_key=Config.GEMINI_API_KEY,
-            temperature=0.1,
-            convert_system_message_to_human=True
-        )
-        
-        # Initialize Langfuse
-        self.langfuse_handler = None
-        try:
-            from langfuse.langchain import CallbackHandler
-            from langfuse import get_client
+        Args:
+            prompt: User's prompt
+            mode: 'cli' for interactive mode, 'api' for non-interactive
             
-            # Verify Langfuse connection
-            langfuse_client = get_client()
-            if langfuse_client.auth_check():
-                self.langfuse_handler = CallbackHandler()
-                print("\033[92m✓ Langfuse is connected and ready!\033[0m")  # Green color
-            else:
-                print("\033[93m⚠ Langfuse authentication failed. Running without tracing.\033[0m")  # Yellow
-        except Exception as e:
-            print(f"\033[93m⚠ Langfuse not configured: {e}\033[0m")  # Yellow
-
-    def run(self, prompt: str, mode: str = "cli"):
+        Returns:
+            Output dict with sandbox_url and interaction_log
         """
-        Run the agent in CLI or API mode
-        mode: 'cli' | 'api'
-        """
-        sandbox = SandboxManager.create_sandbox()
+        sandbox, _ = SandboxManager.create_sandbox()
         url = SandboxManager.get_url(sandbox)
-        print("Sandbox URL:", url)
+        logger.info("Sandbox URL", extra={"sandbox_url": url})
 
-        # Initialize tools with sandbox
+        # Initialize tools
         toolset = E2BToolSet(sandbox)
         tools = toolset.get_tools()
         
-        # Add retrieval tools for design systems and components
+        # Add retrieval tools
         from src.tools.retrieval import RetrievalToolSet
         retrieval_toolset = RetrievalToolSet()
         tools.extend(retrieval_toolset.get_tools())
 
-        print("Creating Deep Agent...")
+        logger.info(f"Initialized {len(tools)} tools")
+
+        # Create agent with built-in tools (todos, file system, subagents)
         agent = create_deep_agent(
             model=self.llm,
             tools=tools,
-            system_prompt=SYSTEM_PROMPT
+            system_prompt=get_system_prompt_with_user_context(),
+            backend=StateBackend
         )
-                
+        
         # Stream the agent execution
         interaction_log = []
         
         try:
-            # Configure callbacks for Langfuse tracing
             config = {}
             if self.langfuse_handler:
                 config["callbacks"] = [self.langfuse_handler]
             
-            # Assuming agent is a CompiledGraph or Runnable
-            # We use stream to get updates
             for chunk in agent.stream(
                 {"messages": [HumanMessage(content=prompt)]},
                 config=config
             ):
-                print(f"Chunk: {chunk}")
+                logger.debug(f"Chunk: {chunk}")
                 interaction_log.append(str(chunk))
                 
         except Exception as e:
-            print(f"Error during agent execution: {e}")
-            import traceback
-            traceback.print_exc()
+            logger.error(f"Error during agent execution: {e}", exc_info=True)
 
-        print("Final Sandbox URL:", url)
+        logger.info(f"Final Sandbox URL: {url}")
         
         # Save log to JSON
         output = {
             "sandbox_url": url,
             "interaction_log": interaction_log
         }
+        
         with open("output.json", "w") as f:
             json.dump(output, f, indent=2, default=str)
-            print("Output saved to output.json")
+            logger.info("Output saved to output.json")
         
         # Only wait for user in CLI mode
         if mode == "cli":
-            print("Press Ctrl+C to exit and close sandbox.")
+            logger.info("Press Ctrl+C to exit and close sandbox.")
             try:
                 while True:
                     time.sleep(1)
             except KeyboardInterrupt:
-                print("Closing sandbox...")
+                logger.info("Closing sandbox...")
                 try:
                     sandbox.kill()
                 except:
                     pass
         else:
-            # API mode: close sandbox automatically
             try:
                 sandbox.kill()
             except:
                 pass
-            
+        
         return output
 
-    async def run_streaming(self, messages, sandbox=None, sandbox_url=None):
+    async def run_streaming(
+        self, 
+        messages: Union[str, List], 
+        sandbox=None, 
+        sandbox_url: str = None, 
+        user_id: str = None,
+        config: dict = None
+    ) -> AsyncGenerator[Tuple[str, dict], None]:
         """
-        Run the agent and yield chunks for streaming API
-        Yields tuples of (event_type, data)
+        Run the agent with streaming output for API.
+        
+        Yields tuples of (event_type, data) for Server-Sent Events.
         
         Args:
             messages: Either a string (legacy) or list of LangChain messages
             sandbox: Optional existing E2B sandbox to reuse
             sandbox_url: Optional existing sandbox URL (if sandbox provided)
+            user_id: Optional user ID for accessing user's component library
+            config: Optional LangGraph config (for checkpointer thread_id)
+            
+        Yields:
+            Tuples of (event_type: str, data: dict)
         """
         # Use provided sandbox or create new one
         is_new_sandbox = False
         if sandbox:
-            print(f"♻️ Reusing existing sandbox: {sandbox.sandbox_id}")
+            logger.info(f"♻️ Reusing existing sandbox: {sandbox.sandbox_id}")
             url = sandbox_url or SandboxManager.get_url(sandbox)
         else:
-            print("🆕 Creating new sandbox...")
+            logger.info("🆕 Creating new sandbox...")
             sandbox, _ = SandboxManager.create_sandbox()
             url = SandboxManager.get_url(sandbox)
             is_new_sandbox = True
@@ -357,167 +176,255 @@ class DeepAgentWrapper:
         total_input_tokens = 0
         total_output_tokens = 0
         
-        # Yield sandbox URL with sandbox ID for persistence
+        # Yield sandbox URL with ID for persistence
         yield ("sandbox_url", {
             "url": url, 
             "sandbox_id": sandbox.sandbox_id,
             "is_new": is_new_sandbox
         })
 
-        # Initialize tools with sandbox
+        # Initialize tools
         toolset = E2BToolSet(sandbox)
         tools = toolset.get_tools()
         
-        # Add retrieval tools for design systems and components
+        # Add retrieval tools
         from src.tools.retrieval import RetrievalToolSet
         retrieval_toolset = RetrievalToolSet()
         tools.extend(retrieval_toolset.get_tools())
 
-        agent = create_deep_agent(
-            model=self.llm,
-            tools=tools,
-            system_prompt=SYSTEM_PROMPT
-        )
-        
+        logger.debug(f"Available tools: {[t.name for t in tools]}")
+
         # Handle both string (legacy) and message list inputs
         if isinstance(messages, str):
-            # Legacy: single prompt string
             message_list = [HumanMessage(content=messages)]
         else:
-            # New: list of LangChain messages
             message_list = messages
         
-        print(f"🤖 Agent receiving {len(message_list)} messages")
+        logger.info(f"Agent receiving {len(message_list)} messages")
         
+        # Log message details for debugging MALFORMED_FUNCTION_CALL
+        for i, msg in enumerate(message_list):
+            content_preview = str(msg.content)[:100] if hasattr(msg, 'content') else str(msg)[:100]
+            logger.debug(f"Message {i+1}: {type(msg).__name__} - {content_preview}...")
+        
+        # Create agent with user context
+        system_prompt = get_system_prompt_with_user_context(user_id=user_id)
+
+        # Create agent with checkpointer for automatic state persistence
+        agent_kwargs = {
+            "model": self.llm,
+            "tools": tools,
+            "system_prompt": system_prompt,
+            "backend": lambda rt: StateBackend(rt)
+        }
+
+        if self.checkpointer:
+            agent_kwargs["checkpointer"] = self.checkpointer
+            logger.info("✅ Agent created with LangGraph checkpointer for automatic persistence")
+
+        max_retries = 2
+
         try:
-            # Configure callbacks for Langfuse tracing
-            config = {}
+            # Merge provided config with langfuse callbacks
+            agent_config = config or {}
             if self.langfuse_handler:
-                config["callbacks"] = [self.langfuse_handler]
-            
-            # Stream agent execution asynchronously
-            async for chunk in agent.astream(
-                {"messages": message_list},
-                config=config
-            ):
-                # Log the raw chunk for debugging
-                print(f"📦 Agent Chunk: {chunk}")
-                
-                # Check for malformed function call errors from Gemini
-                if 'model' in chunk:
-                    model_messages = chunk.get('model', {}).get('messages', [])
-                    for msg in model_messages:
-                        if hasattr(msg, 'response_metadata') and msg.response_metadata:
-                            finish_reason = msg.response_metadata.get('finish_reason', '')
-                            if finish_reason == 'MALFORMED_FUNCTION_CALL':
-                                print(f"⚠️ Gemini returned MALFORMED_FUNCTION_CALL - retrying or handling gracefully")
-                                # Yield an error event so frontend knows something went wrong
-                                yield ("error", {"error": "The AI encountered an issue with tool calling. Please try rephrasing your request."})
-                                # Don't break - let the agent try to recover if possible
-                
-                # Try to extract token usage from chunk
-                # Gemini returns usage_metadata in responses with input_tokens and output_tokens
+                agent_config["callbacks"] = agent_config.get("callbacks", []) + [self.langfuse_handler]
+
+            if "configurable" in agent_config and "thread_id" in agent_config["configurable"]:
+                logger.info(f"🔖 Using thread_id for checkpointing: {agent_config['configurable']['thread_id']}")
+
+            for attempt_idx in range(max_retries + 1):
+                attempt_no = attempt_idx + 1
+                malformed = False
+
+                agent = create_deep_agent(**agent_kwargs)
+
+                logger.info(f"Starting agent.astream() loop (attempt {attempt_no}/{max_retries + 1})")
+
                 try:
-                    if 'model' in chunk:
-                        messages = chunk.get('model', {}).get('messages', [])
-                        for msg in messages:
-                            # Check for usage_metadata (Gemini's token tracking)
-                            if hasattr(msg, 'usage_metadata') and msg.usage_metadata:
-                                usage = msg.usage_metadata
-                                print(f"🔍 Found usage_metadata: type={type(usage).__name__}, value={usage}")
-                                
-                                # Extract tokens - handle both dict and object types
-                                input_tokens = 0
-                                output_tokens = 0
-                                
-                                # Try dict-like access first (for dict objects)
-                                if isinstance(usage, dict):
-                                    input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_token_count', 0) or usage.get('prompt_tokens', 0) or 0
-                                    output_tokens = usage.get('output_tokens', 0) or usage.get('candidates_token_count', 0) or usage.get('completion_tokens', 0) or 0
+                    async for chunk in agent.astream({"messages": message_list}, config=agent_config):
+                        logger.debug(
+                            f"Chunk keys: {list(chunk.keys()) if isinstance(chunk, dict) else type(chunk)}"
+                        )
+
+                        # Check for malformed function call errors
+                        error_msg = check_for_malformed_function_call(chunk)
+                        if error_msg:
+                            malformed = True
+                            logger.warning(
+                                "Malformed function call detected (attempt %s/%s): %s",
+                                attempt_no,
+                                max_retries + 1,
+                                error_msg,
+                            )
+                            break
+
+                        # Extract token usage
+                        try:
+                            input_tok, output_tok = extract_token_usage(chunk)
+                            if input_tok > 0 or output_tok > 0:
+                                total_input_tokens += input_tok
+                                total_output_tokens += output_tok
+                                logger.debug(
+                                    f"Tokens: +{input_tok} input, +{output_tok} output (Total: {total_input_tokens}/{total_output_tokens})"
+                                )
+                        except Exception as e:
+                            logger.exception(f"Token tracking error: {e}")
+
+                        # Process and yield relevant chunks
+                        if not should_yield_chunk(chunk):
+                            logger.debug("Skipping internal chunk")
+                            continue
+
+                        try:
+                            if 'model' in chunk:
+                                model_data = chunk.get('model', {})
+                                # Safely handle potential LangGraph/DeepAgents state primitives
+                                model_messages = model_data.get('messages', []) if isinstance(model_data, dict) else getattr(model_data, 'messages', [])
+
+                                if model_messages:
+                                    # Extract and emit thinking blocks BEFORE interaction_log
+                                    for msg in model_messages:
+                                        content = getattr(msg, 'content', None)
+                                        if isinstance(content, list):
+                                            for block in content:
+                                                if isinstance(block, dict) and block.get('type') == 'thinking':
+                                                    thinking_text = block.get('thinking', '')
+                                                    if thinking_text:
+                                                        yield ("thinking", {
+                                                            "content": thinking_text,
+                                                            "timestamp": None,
+                                                            "signature": block.get('signature')
+                                                        })
+
+                                    # Extract and emit file operations from tool_calls
+                                    for msg in model_messages:
+                                        tool_calls = getattr(msg, 'tool_calls', None) or []
+                                        for tc in tool_calls:
+                                            tc_name = tc.get('name') if isinstance(tc, dict) else getattr(tc, 'name', None)
+                                            tc_args = tc.get('args', {}) if isinstance(tc, dict) else getattr(tc, 'args', {})
+
+                                            if tc_name == 'createOrUpdateFiles' and tc_args.get('files'):
+                                                for f in tc_args['files']:
+                                                    if isinstance(f, dict) and f.get('path'):
+                                                        yield ("file_create", {
+                                                            "path": f['path'],
+                                                            "content": f.get('content', ''),
+                                                            "action": "created"
+                                                        })
+
+                                            # Extract and emit file reads from readFiles tool
+                                            if tc_name == 'readFiles' and tc_args.get('paths'):
+                                                paths = tc_args.get('paths')
+                                                if isinstance(paths, list):
+                                                    for p in paths:
+                                                        if p:
+                                                            yield ("file_read", {
+                                                                "path": str(p)
+                                                            })
+
+                                            # Extract and emit todo events from write_todos tool
+                                            if tc_name == 'write_todos' and tc_args.get('todos'):
+                                                todos = tc_args['todos']
+                                                if isinstance(todos, list) and len(todos) > 0:
+                                                    yield ("todo", {
+                                                        "todos": [
+                                                            {"task": str(t.get('content', t) if isinstance(t, dict) else t),
+                                                             "status": t.get('status', 'pending') if isinstance(t, dict) else 'pending'}
+                                                            for t in todos
+                                                        ]
+                                                    })
+
+                                    # Serialize messages to JSON-safe format
+                                    serialized = serialize_messages(model_messages)
+                                    yield ("interaction_log", {"model": {"messages": serialized}})
                                 else:
-                                    # Try attribute access (for objects like UsageMetadata)
-                                    input_tokens = getattr(usage, 'input_tokens', 0) or getattr(usage, 'prompt_token_count', 0) or 0
-                                    output_tokens = getattr(usage, 'output_tokens', 0) or getattr(usage, 'candidates_token_count', 0) or 0
-                                    
-                                    # If still 0, try to get from dict-like interface
-                                    if input_tokens == 0 and hasattr(usage, '__getitem__'):
-                                        try:
-                                            input_tokens = usage['input_tokens'] or 0
-                                            output_tokens = usage['output_tokens'] or 0
-                                        except (KeyError, TypeError, AttributeError):
-                                            # Ignore missing keys or wrong type for token extraction
-                                            pass
-                                
-                                if input_tokens > 0 or output_tokens > 0:
-                                    total_input_tokens += input_tokens
-                                    total_output_tokens += output_tokens
-                                    print(f"📊 Token Usage: +{input_tokens} input, +{output_tokens} output (Total: {total_input_tokens}/{total_output_tokens})")
-                                else:
-                                    print(f"⚠️ usage_metadata found but couldn't extract tokens: {usage}")
-                            
-                            # Also check response_metadata for token counts (alternative location)
-                            if hasattr(msg, 'response_metadata') and msg.response_metadata:
-                                resp_meta = msg.response_metadata
-                                if 'token_usage' in resp_meta:
-                                    usage = resp_meta['token_usage']
-                                    input_tokens = usage.get('input_tokens', 0) or usage.get('prompt_tokens', 0) or 0
-                                    output_tokens = usage.get('output_tokens', 0) or usage.get('completion_tokens', 0) or 0
-                                    
-                                    if input_tokens > 0 or output_tokens > 0:
-                                        total_input_tokens += input_tokens
-                                        total_output_tokens += output_tokens
-                                        print(f"📊 Token Usage (meta): +{input_tokens} input, +{output_tokens} output")
-                                
-                                # Also check usage_metadata inside response_metadata
-                                if 'usage_metadata' in resp_meta:
-                                    usage = resp_meta['usage_metadata']
-                                    input_tokens = usage.get('input_tokens', 0) or 0
-                                    output_tokens = usage.get('output_tokens', 0) or 0
-                                    
-                                    if input_tokens > 0 or output_tokens > 0:
-                                        total_input_tokens += input_tokens
-                                        total_output_tokens += output_tokens
-                                        print(f"📊 Token Usage (resp_meta): +{input_tokens} input, +{output_tokens} output")
+                                    yield ("interaction_log", {"model": json_safe(model_data)})
+
+                            elif 'tools' in chunk:
+                                yield ("interaction_log", {"tools": json_safe(chunk['tools'])})
+
+                        except Exception as e:
+                            logger.error(f"Serialization error: {e}", exc_info=True)
+                            logger.warning("Skipping chunk due to serialization error")
+
                 except Exception as e:
-                    # Don't fail on token tracking errors but log for debugging
-                    import logging
-                    logging.exception(f"⚠️ Token tracking error: {e}")
-                
-                # Filter out internal LangGraph types that aren't useful for streaming
-                # Only yield chunks that contain actual model output
-                if 'model' in chunk:
-                    # Extract just the relevant data from model chunks
-                    model_data = chunk.get('model', {})
-                    # Serialize to remove non-JSON-serializable types
+                    # If Postgres drops pooled connections (restart/network/idle timeout),
+                    # LangGraph checkpointer can fail before the agent produces any chunks.
+                    # Reset the checkpointer pool and retry.
                     try:
-                        # Convert LangChain messages to dicts
-                        if 'messages' in model_data:
-                            serialized_messages = []
-                            for msg in model_data.get('messages', []):
-                                if hasattr(msg, 'model_dump'):
-                                    serialized_messages.append(msg.model_dump())
-                                elif hasattr(msg, 'dict'):
-                                    serialized_messages.append(msg.dict())
-                                elif isinstance(msg, dict):
-                                    serialized_messages.append(msg)
-                                else:
-                                    serialized_messages.append({"content": str(msg)})
-                            yield ("interaction_log", {"model": {"messages": serialized_messages}})
-                        else:
-                            yield ("interaction_log", {"model": model_data})
-                    except Exception as serialize_err:
-                        print(f"⚠️ Serialization error: {serialize_err}")
-                        # Skip non-serializable chunks
-                        pass
-                elif 'tools' in chunk:
-                    # Tool execution results
-                    yield ("interaction_log", {"tools": chunk.get('tools', {})})
-                # Skip internal LangGraph chunks like PatchToolCallsMiddleware
-                
-        except Exception as e:
-            print(f"❌ Agent Error: {e}")
-            yield ("error", {"error": str(e)})
-        finally:
+                        from psycopg import OperationalError as PsycopgOperationalError
+                    except Exception:
+                        PsycopgOperationalError = ()  # type: ignore
+
+                    if PsycopgOperationalError and isinstance(e, PsycopgOperationalError) and attempt_idx < max_retries:
+                        logger.warning(
+                            "Checkpointer DB connection dropped (attempt %s/%s): %s",
+                            attempt_no,
+                            max_retries + 1,
+                            str(e),
+                        )
+                        try:
+                            from src.database.checkpointer import close_checkpointer, get_checkpointer
+
+                            await close_checkpointer()
+                            self.checkpointer = await get_checkpointer()
+                            agent_kwargs["checkpointer"] = self.checkpointer
+                        except Exception as reset_err:
+                            logger.warning("Failed to reset checkpointer after DB disconnect: %s", reset_err)
+
+                        yield (
+                            "agent_retry",
+                            {
+                                "reason": "CHECKPOINTER_DB_DISCONNECT",
+                                "attempt": attempt_no,
+                                "max_attempts": max_retries + 1,
+                            },
+                        )
+                        continue
+
+                    raise
+
+                if malformed:
+                    # Retry if we have attempts left
+                    if attempt_idx < max_retries:
+                        # Construct a robust retry message
+                        retry_content = (
+                            "SYSTEM: The previous tool call was malformed (invalid JSON or missing arguments). "
+                            "Please retry the tool call immediately. "
+                            "Ensure all arguments are valid JSON and quotes are escaped."
+                        )
+                        # Append to message list for the next attempt
+                        message_list.append(HumanMessage(content=retry_content))
+                        
+                        yield (
+                            "agent_retry",
+                            {
+                                "reason": "MALFORMED_FUNCTION_CALL",
+                                "attempt": attempt_idx + 1,
+                                "max_attempts": max_retries,
+                            },
+                        )
+                        continue
+
+                    # Retries exhausted: bubble up so the job is marked FAILED and credits are refunded.
+                    raise RuntimeError("MALFORMED_FUNCTION_CALL")
+
+                # Success path: exit retry loop
+                break
+
+            logger.info("Agent stream completed successfully")
+            
+            # Flush Langfuse traces to ensure they're sent before the request ends
+            # This is important in serverless environments like Cloud Run
+            try:
+                from langfuse import get_client
+                langfuse_client = get_client()
+                langfuse_client.flush()
+                logger.debug("Langfuse traces flushed")
+            except Exception as e:
+                logger.debug(f"Langfuse flush skipped: {e}")
+
             # Yield final token usage
             if total_input_tokens > 0 or total_output_tokens > 0:
                 yield ("token_usage", {
@@ -525,17 +432,17 @@ class DeepAgentWrapper:
                     "output_tokens": total_output_tokens,
                     "model_id": self.model_id
                 })
-                print(f"📊 Total Token Usage: {total_input_tokens} input, {total_output_tokens} output")
-            
-            # Clean up sandbox
-            # We do NOT kill the sandbox here so the user can continue to preview/interact
-            # It will time out automatically based on the set_timeout value
-            # try:
-            #     sandbox.kill()
-            # except:
-            #     pass
-            
+
             yield ("complete", {"status": "finished", "sandbox_url": url})
+
+        except GeneratorExit:
+            logger.info("Agent stream closed (GeneratorExit)")
+            # Do NOT yield anything after GeneratorExit
+            return
+
+        except Exception as e:
+            logger.error(f"Agent error: {e}", exc_info=True)
+            raise
 
 # Alias for CLI compatibility
 DeepAgent = DeepAgentWrapper

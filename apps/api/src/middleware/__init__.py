@@ -4,6 +4,7 @@ Middleware package for Lua API
 from .auth import (
     get_current_user,
     get_optional_user,
+    require_admin,
     require_ownership,
     verify_project_ownership,
     verify_project_access,
@@ -16,6 +17,7 @@ __all__ = [
     # Auth
     "get_current_user",
     "get_optional_user", 
+    "require_admin",
     "require_ownership",
     "verify_project_ownership",
     "verify_project_access",

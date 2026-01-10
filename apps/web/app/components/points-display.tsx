@@ -31,12 +31,12 @@ export function PointsDisplay({ userId, compact = false }: PointsDisplayProps) {
 
   if (compact) {
     return (
-      <div className="flex items-center gap-1.5 rounded-full bg-white/5 px-3 py-1 text-sm">
+      <div className="flex items-center gap-1.5 border border-neutral-800 bg-neutral-900 px-3 py-1 text-sm">
         <span className="text-yellow-400">⚡</span>
         <span className="font-medium text-white">
           {formatCredits(billing.credits)}
         </span>
-        <span className="text-white/50">credits</span>
+        <span className="text-neutral-500">credits</span>
       </div>
     );
   }
@@ -51,14 +51,14 @@ export function PointsDisplay({ userId, compact = false }: PointsDisplayProps) {
   const periodText = billing.plan === "PRO" ? "month" : "week";
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/5 p-6">
+    <div className="border border-neutral-800 bg-neutral-900/50 p-6">
       <div className="mb-4 flex items-center justify-between">
         <h3 className="text-lg font-medium text-white">Credits Balance</h3>
         <span
-          className={`rounded-full px-3 py-1 text-xs font-medium ${
+          className={`border px-3 py-1 text-xs font-medium ${
             billing.plan === "PRO"
-              ? "bg-yellow-500/20 text-yellow-400"
-              : "bg-white/10 text-white/70"
+              ? "border-yellow-500/30 bg-yellow-500/10 text-yellow-400"
+              : "border-neutral-800 bg-neutral-900 text-neutral-400"
           }`}
         >
           {billing.plan}
@@ -70,22 +70,23 @@ export function PointsDisplay({ userId, compact = false }: PointsDisplayProps) {
           <span className="text-4xl font-bold text-white">
             {formatCredits(credits)}
           </span>
-          <span className="mb-1 text-white/50">
+          <span className="mb-1 font-light text-neutral-500">
             / {formatCredits(planCredits)} credits per {periodText}
           </span>
         </div>
 
         {/* Progress bar */}
-        <div className="h-2 overflow-hidden rounded-full bg-white/10">
+        <div className="h-2 overflow-hidden bg-neutral-800">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-yellow-500 to-yellow-400 transition-all"
+            className="h-full bg-gradient-to-r from-yellow-500 to-yellow-400 transition-all"
             style={{ width: `${Math.min(percentUsed, 100)}%` }}
           />
         </div>
       </div>
 
-      <div className="text-sm text-white/50">
-        Total used: {formatCredits(billing.total_credits_used)} credits lifetime
+      <div className="text-sm font-light text-neutral-500">
+        Total used: {formatCredits(billing.total_credits_used ?? 0)} credits
+        lifetime
       </div>
     </div>
   );

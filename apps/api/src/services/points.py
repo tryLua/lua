@@ -23,6 +23,8 @@ from src.config.pricing import (
     calculate_credits, should_reset_credits
 )
 from src.config.models import get_model_for_user
+from src.database.redis import redis_client
+from src.config.settings import Config
 
 
 class InsufficientCreditsError(Exception):
@@ -57,6 +59,26 @@ class PointsService:
     
     def __init__(self, db: Prisma):
         self.db = db
+
+    @staticmethod
+    def _update_many_count(result) -> int:
+        """Normalize Prisma `update_many` results to an integer count.
+
+        prisma-client-py has returned different shapes across versions:
+        - an object with `.count`
+        - a dict-like payload with `{"count": N}`
+        - an int (already the count)
+        """
+        if result is None:
+            return 0
+        if isinstance(result, int):
+            return result
+        if isinstance(result, dict):
+            try:
+                return int(result.get("count", 0) or 0)
+            except Exception:
+                return 0
+        return int(getattr(result, "count", 0) or 0)
     
     async def __aenter__(self):
         return self
@@ -96,7 +118,7 @@ class PointsService:
         user_id: str,
         estimated_input_tokens: int = 50000,
         estimated_output_tokens: int = 10000,
-        model_id: str = "gemini-2.5-pro",
+        model_id: str = "gemini-2.5-flash",
         project_id: Optional[str] = None,
     ) -> dict:
         """
@@ -117,18 +139,25 @@ class PointsService:
         
         # Estimate credits based on token estimates
         estimated_credits = calculate_credits(model_id, estimated_input_tokens, estimated_output_tokens)
+        # Safety buffer so "actual > reserved" is rare (prevents edge-case negative balances).
+        estimated_credits = max(0.05, round(estimated_credits * 1.25, 2))
         
-        # Check sufficient credits
-        if user.points < estimated_credits:
-            raise InsufficientCreditsError(estimated_credits, float(user.points))
-        
-        # Deduct estimated credits
-        new_balance = round(user.points - estimated_credits, 2)
-        
-        await self.db.user.update(
-            where={"id": user_id},
-            data={"points": new_balance}
+        # Atomically reserve credits (prevents negative balances under concurrency).
+        # NOTE: Prisma's `update()` only supports unique filters, so we use `update_many`
+        # with a conditional (points >= estimated_credits).
+        updated = await self.db.user.update_many(
+            where={"id": user_id, "points": {"gte": estimated_credits}},
+            data={"points": {"decrement": estimated_credits}},
         )
+
+        if self._update_many_count(updated) == 0:
+            # Re-fetch to report accurate current balance.
+            latest = await self.db.user.find_unique(where={"id": user_id})
+            raise InsufficientCreditsError(estimated_credits, float(latest.points) if latest else 0.0)
+
+        # Re-fetch to get the new balance (for transaction record + UI).
+        user = await self.db.user.find_unique(where={"id": user_id})
+        new_balance = round(float(user.points) if user else 0.0, 2)
         
         # Create transaction record (marked as pending)
         transaction = await self.db.pointtransaction.create(
@@ -142,15 +171,68 @@ class PointsService:
             }
         )
         
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
+        
         return {
             "transaction_id": transaction.id,
             "user_id": user_id,
             "credits": estimated_credits,
             "estimated_credits": estimated_credits,
+            "balance_after": new_balance,
             "model_id": model_id,
             "project_id": project_id,
             "reserved_at": datetime.now(timezone.utc),
         }
+
+    async def reserve_additional_credits(
+        self,
+        *,
+        user_id: str,
+        transaction_id: str,
+        additional_credits: float,
+        reason: str = "PENDING: AI generation reserved (top-up)",
+    ) -> dict:
+        """Atomically reserve additional credits for an in-progress job.
+
+        This is used when the initial estimate was too small but the user still has
+        more balance available. It prevents negative balances under concurrency.
+
+        Returns: {"credits": additional_credits, "balance_after": new_balance}
+        """
+        additional_credits = max(0.01, round(float(additional_credits), 2))
+
+        updated = await self.db.user.update_many(
+            where={"id": user_id, "points": {"gte": additional_credits}},
+            data={"points": {"decrement": additional_credits}},
+        )
+
+        if self._update_many_count(updated) == 0:
+            latest = await self.db.user.find_unique(where={"id": user_id})
+            raise InsufficientCreditsError(additional_credits, float(latest.points) if latest else 0.0)
+
+        # Keep the original pending transaction in sync (amount becomes more negative).
+        try:
+            await self.db.pointtransaction.update(
+                where={"id": transaction_id},
+                data={
+                    "amount": {"decrement": additional_credits},
+                    "description": reason,
+                },
+            )
+        except Exception:
+            # Non-fatal: wallet correctness comes from user.points, not the log row.
+            pass
+
+        user = await self.db.user.find_unique(where={"id": user_id})
+        new_balance = round(float(user.points) if user else 0.0, 2)
+
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
+
+        return {"credits": additional_credits, "balance_after": new_balance}
     
     # Legacy alias
     async def reserve_points(
@@ -185,41 +267,63 @@ class PointsService:
         
         # Calculate actual credits from real token usage
         actual_credits = calculate_credits(model_id, input_tokens, output_tokens)
-        
-        # Get current user
-        user = await self.db.user.find_unique(where={"id": user_id})
-        if not user:
-            raise ValueError(f"User {user_id} not found")
-        
-        # Calculate difference and adjust balance
-        difference = reserved - actual_credits
-        new_balance = round(user.points + difference, 2)
-        
-        # Update user stats (track tokens for analytics)
+
+        # Most of the time: refund the unused portion (reserved - actual)
+        # Rarely: actual > reserved, attempt to charge the extra, but never allow negative balances.
+        credits_charged = actual_credits
+        extra_to_charge = max(0.0, actual_credits - reserved)
+
+        if extra_to_charge > 0:
+            updated = await self.db.user.update_many(
+                where={"id": user_id, "points": {"gte": extra_to_charge}},
+                data={"points": {"decrement": extra_to_charge}},
+            )
+            if self._update_many_count(updated) == 0:
+                # Can't charge extra without going negative; cap charge to reserved amount.
+                credits_charged = reserved
+                extra_to_charge = 0.0
+
+        refund = max(0.0, reserved - credits_charged)
+
+        # Apply refund (if any) and update analytics counters.
         await self.db.user.update(
             where={"id": user_id},
             data={
-                "points": new_balance,
-                "totalPointsUsed": {"increment": actual_credits},
+                "points": {"increment": refund},
+                "totalPointsUsed": {"increment": credits_charged},
                 "totalTokensUsed": {"increment": input_tokens + output_tokens},
-            }
+            },
         )
-        
+
+        # Fetch current balance for transaction log/UI.
+        user = await self.db.user.find_unique(where={"id": user_id})
+        new_balance = round(float(user.points) if user else 0.0, 2)
+
         # Update the transaction record
+        description = (
+            f"AI generation: {input_tokens:,} in + {output_tokens:,} out = {credits_charged:.2f} credits"
+        )
+        if credits_charged != actual_credits:
+            description += " (capped: insufficient balance to charge extra)"
+
         await self.db.pointtransaction.update(
             where={"id": transaction_id},
             data={
-                "amount": -actual_credits,
+                "amount": -credits_charged,
                 "balance": new_balance,
                 "inputTokens": input_tokens,
                 "outputTokens": output_tokens,
                 "modelUsed": model_id,
                 "projectId": project_id or reservation.get("project_id"),
-                "description": f"AI generation: {input_tokens:,} in + {output_tokens:,} out = {actual_credits:.2f} credits",
-            }
+                "description": description,
+            },
         )
         
-        return actual_credits
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
+        
+        return credits_charged
     
     # Legacy alias
     async def finalize_points(
@@ -288,6 +392,10 @@ class PointsService:
                 "description": reason,
             }
         )
+        
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
         
         return reserved
     
@@ -368,6 +476,12 @@ class PointsService:
     
     async def get_user_credits(self, user_id: str) -> dict:
         """Get user's current credits and plan info."""
+        # 1. Check Cache
+        cache_key = f"user:{user_id}:billing"
+        cached_info = await redis_client.get(cache_key)
+        if cached_info:
+            return cached_info
+
         user = await self.db.user.find_unique(where={"id": user_id})
         if not user:
             return None
@@ -380,9 +494,9 @@ class PointsService:
         plan_config = plans.get(Plan(user.plan), plans[Plan.FREE])
         model = get_model_for_user(user.plan)
         
-        return {
-            "credits": round(float(user.points), 2),
-            "points": round(float(user.points), 2),  # Legacy alias
+        info = {
+            "credits": max(0.0, round(float(user.points), 2)),
+            "points": max(0.0, round(float(user.points), 2)),  # Legacy alias
             "plan": user.plan,
             "plan_name": plan_config.name,
             "plan_credits": plan_config.credits,
@@ -393,6 +507,11 @@ class PointsService:
             "reset_period": plan_config.reset_period.value if user.plan == "FREE" else None,
             "next_reset": user.freePointsResetAt if user.plan == "FREE" else None,
         }
+        
+        # 2. Set Cache (default TTL class; configurable)
+        await redis_client.set(cache_key, info, ex=Config.REDIS_DEFAULT_TTL_SECONDS)
+        
+        return info
     
     # Legacy alias
     async def get_user_points(self, user_id: str) -> dict:
@@ -432,6 +551,14 @@ class PointsService:
                 "description": description or f"Added {credits:.2f} credits",
             }
         )
+        
+        # Invalidate cache
+        await redis_client.delete(f"user:{user_id}:billing")
+        await redis_client.delete(f"user:{user_id}:subscription")
+        # Also invalidate auth cache in case plan changed (though add_credits doesn't change plan directly, 
+        # it's often called alongside plan changes)
+        await redis_client.delete(f"user:{user_id}:auth")
+        await redis_client.delete(f"user:{user_id}:subscription")
         
         return new_balance
     
@@ -482,7 +609,7 @@ class PointsService:
 
 async def estimate_credits_for_prompt(
     prompt: str,
-    model_id: str = "gemini-2.5-pro",
+    model_id: str = "gemini-2.5-flash",
     context_tokens: int = 0
 ) -> float:
     """

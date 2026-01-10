@@ -12,11 +12,11 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
 
   if (loading) {
     return (
-      <div className="rounded-xl border border-white/10 bg-white/5 p-6">
-        <div className="mb-4 h-6 w-40 animate-pulse rounded bg-white/10" />
+      <div className="border border-neutral-800 bg-neutral-900/50 p-6">
+        <div className="mb-4 h-6 w-40 animate-pulse bg-neutral-800" />
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-12 animate-pulse rounded bg-white/5" />
+            <div key={i} className="h-12 animate-pulse bg-neutral-800" />
           ))}
         </div>
       </div>
@@ -56,11 +56,11 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
   };
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/5 p-6">
+    <div className="border border-neutral-800 bg-neutral-900/50 p-6">
       <h3 className="mb-4 text-lg font-medium text-white">Recent Activity</h3>
 
       {transactions.length === 0 ? (
-        <div className="py-8 text-center text-white/50">
+        <div className="py-8 text-center font-light text-neutral-500">
           No transactions yet
         </div>
       ) : (
@@ -68,7 +68,7 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
           {transactions.map((tx) => (
             <div
               key={tx.id}
-              className="flex items-center justify-between rounded-lg bg-white/5 p-3"
+              className="flex items-center justify-between border border-neutral-800 bg-neutral-900 p-3"
             >
               <div className="flex items-center gap-3">
                 <span className="text-xl">{getTypeIcon(tx.type)}</span>
@@ -76,7 +76,7 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
                   <div className="text-sm font-medium text-white">
                     {tx.description || tx.type.replace("_", " ").toLowerCase()}
                   </div>
-                  <div className="text-xs text-white/50">
+                  <div className="text-xs font-light text-neutral-500">
                     {formatDate(tx.createdAt)}
                     {tx.modelUsed && ` • ${tx.modelUsed}`}
                   </div>
@@ -89,7 +89,7 @@ export function TransactionHistory({ userId }: TransactionHistoryProps) {
                   {tx.amount >= 0 ? "+" : ""}
                   {tx.amount.toFixed(2)} credits
                 </div>
-                <div className="text-xs text-white/50">
+                <div className="text-xs font-light text-neutral-500">
                   Balance: {tx.balance.toFixed(2)}
                 </div>
               </div>

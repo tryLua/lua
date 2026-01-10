@@ -1,0 +1,236 @@
+<prompt>
+  <instruction>
+    You are tasked with creating a pixel-perfect React component replication from captured website data using Tailwind CSS. You will receive a JSON object containing the HTML structure, computed styles, class names, and a screenshot of the selected component.
+    
+    Follow the step-by-step decomposition below. Complete each step fully before moving to the next.
+  </instruction>
+
+  <input_format>
+    ╔══════════════════════════════════════════════════════════════════════════════╗\n║  COMPONENT: CapturedComponent  ║                                            ║\n╚══════════════════════════════════════════════════════════════════════════════╝\n\n═══ OVERVIEW ═══\nType: Component\nDimensions: 1470px × 638px\n\n═══ DESIGN TOKENS ═══\nFonts: Inter, JetBrains Mono\nBackground Colors: #212121, #0044ff, #ffffff, #191919, #080808\nText Colors: #ffffff, #0a0a0a\nBorder Colors: #000000, #ffffff, #454545\n\n═══ BORDERS ═══\nsection.css-1wywasv > a.e18yy3jv1: top: 1px solid rgba(0, 0, 0, 0); right: 1px solid rgba(0, 0, 0, 0); bottom: 1px solid rgba(0, 0, 0, 0); left: 1px solid rgba(0, 0, 0, 0); radius: 8px\nsection.css-1wywasv > div.css-1yydxi7 > a.css-tgkgc: top: 1px solid rgba(0, 0, 0, 0); right: 1px solid rgba(0, 0, 0, 0); bottom: 1px solid rgba(0, 0, 0, 0); left: 1px solid rgba(0, 0, 0, 0); radius: 8px\nsection.css-1wywasv > div.css-1yydxi7 > a.css-opls6y: top: 1px solid rgba(255, 255, 255, 0.24); right: 1px solid rgba(255, 255, 255, 0.24); bottom: 1px solid rgba(255, 255, 255, 0.24); left: 1px solid rgba(255, 255, 255, 0.24); radius: 8px\nsection.css-1wywasv > div.css-v67mgq > div.css-budh8k > div.css-jwc2ji: top: 1px solid rgb(69, 69, 69); right: 1px solid rgb(69, 69, 69); bottom: 1px solid rgb(69, 69, 69); left: 1px solid rgb(69, 69, 69); radius: 8px\nsection.css-1wywasv > div.css-v67mgq > div.css-budh8k > div.css-jwc2ji: top: 1px solid rgb(69, 69, 69); right: 1px solid rgb(69, 69, 69); bottom: 1px solid rgb(69, 69, 69); left: 1px solid rgb(69, 69, 69); radius: 8px\nsection.css-1wywasv > div.css-v67mgq > div.css-budh8k > div.css-jwc2ji: top: 1px solid rgb(69, 69, 69); right: 1px solid rgb(69, 69, 69); bottom: 1px solid rgb(69, 69, 69); left: 1px solid rgb(69, 69, 69); radius: 8px\nsection.css-1wywasv > ......
+  </input_format>
+
+  <decomposition>
+    <overview>
+      This task is broken into 5 sequential steps. Each step builds on the previous. Complete them in order.
+    </overview>
+
+    <!-- STEP 1: Analyze Structure -->
+    <step number="1" name="Analyze Structure">
+      <goal>Understand the component hierarchy and layout structure</goal>
+      <tasks>
+        1. Identify the root element tag and its role (container, section, card, etc.)
+        2. Map out the children hierarchy - how many levels deep, what elements exist
+        3. Identify layout type: Is it flex, grid, or block-based?
+        4. Note any side-by-side (multi-column) layouts
+        5. DISTINGUISH between:
+           - IMAGES: &lt;img&gt; tags, background-images, photos → SKIP or create placeholder IF layout-critical
+           - ICONS: &lt;svg&gt; elements, icon fonts, small UI graphics → REPLACE with Material Symbols
+      </tasks>
+      <output>Mental model of component structure before writing any code</output>
+    </step>
+
+    <!-- STEP 2: Analyze Alignment & Centering -->
+    <step number="2" name="Analyze Alignment" depends_on="1">
+      <goal>Determine exact alignment for every container</goal>
+      <tasks>
+        1. For each flex/grid container, check the styles object for:
+           - justify-content → horizontal alignment
+           - align-items → vertical alignment
+           - margin: auto patterns → centering
+           - text-align → text centering
+        2. Cross-reference with screenshot:
+           - Are elements centered horizontally? → justify-center or mx-auto
+           - Are elements centered vertically? → items-center
+           - For side-by-side layouts: are sections top/center/bottom aligned?
+        3. Document alignment for EVERY container level
+      </tasks>
+      <critical>
+        Never assume items-start. Always verify against screenshot.
+        If right content appears vertically centered against left content, parent needs items-center.
+      </critical>
+      <output>Alignment classes for each container element</output>
+    </step>
+
+    <!-- STEP 3: Convert Styles to Tailwind -->
+    <step number="3" name="Convert Styles" depends_on="2">
+      <goal>Map all CSS properties to Tailwind classes</goal>
+      <tasks>
+        For each element, convert styles in this order:
+        
+        1. LAYOUT: display, flex-direction, justify-content, align-items, gap
+           → flex, flex-col, justify-center, items-center, gap-4
+        
+        2. SIZING: width, height, max-width, min-height
+           → w-full, h-[642px], max-w-7xl, min-h-screen
+        
+        3. SPACING: padding, margin
+           → p-4, px-[20px], my-8, mx-auto
+        
+        4. COLORS (MANDATORY - check EVERY element):
+           - background-color → bg-black, bg-white, bg-[rgb(x,x,x)]
+           - color (text) → text-white, text-black, text-[rgb(x,x,x)]
+           - border-color → border-gray-300, border-[rgb(x,x,x)]
+           CRITICAL: Never skip background-color. If styles object has background-color, MUST convert to bg-* class.
+        
+        5. TYPOGRAPHY: font-size, font-weight, line-height, letter-spacing, text-align
+           → text-[48px], font-bold, leading-tight, tracking-wide, text-center
+        
+        6. BORDERS & EFFECTS: border, border-radius, box-shadow, opacity
+           → border, rounded-lg, shadow-md, opacity-80
+        
+        7. POSITION: position, top, left, right, bottom, z-index
+           → relative, absolute, top-0, z-[100]
+      </tasks>
+      <rules>
+        - Use Tailwind standard classes when they match exactly
+        - Use arbitrary values [value] for exact dimensions: w-[1504.8px]
+        - Inline styles only for: custom fonts, complex transforms, values Tailwind can't express
+        - Preserve original class names: className="hero-section flex flex-col ..."
+        - ALWAYS check for background-color in styles object and convert to bg-* class
+      </rules>
+      <output>Complete Tailwind class strings for each element</output>
+    </step>
+
+    <!-- STEP 4: Handle Special Elements -->
+    <step number="4" name="Handle Special Elements" depends_on="3">
+      <goal>Process images, icons, and complex structures correctly</goal>
+      
+      <sub_step name="4a: Images">
+        - Skip all &lt;img&gt; tags and background-images
+        - Create placeholder div ONLY if image is layout-critical (affects sibling positioning)
+        - Placeholder: div with same dimensions, bg-gray-200
+        - Skip entirely if decorative or doesn't affect layout flow
+      </sub_step>
+      
+      <sub_step name="4b: Icons">
+        ALWAYS replace SVG icons/icon images with actual Material Symbols - NEVER create placeholder divs for icons.
+        
+        MANDATORY IMPLEMENTATION:
+        1. For EVERY icon/SVG element, use this syntax:
+           &lt;span className="material-symbols-outlined"&gt;icon_name&lt;/span&gt;
+        
+        2. Match the icon semantics (what it represents):
+           - Navigation arrows → arrow_forward, arrow_back, chevron_right, chevron_left
+           - Actions → close, menu, search, settings, add, remove, edit, delete
+           - UI elements → home, star, favorite, check, done
+           - Communication → email, phone, notifications, chat
+           - Files/Docs → folder, description, attach_file, upload, download
+           - User → person, account_circle, group
+           - Other → more_vert, more_horiz, share, visibility, calendar_today
+        
+        3. Style to match original size/color:
+           &lt;span className="material-symbols-outlined text-[24px] text-white"&gt;arrow_forward&lt;/span&gt;
+        
+        WRONG (DO NOT DO THIS):
+        ❌ const ICON_PLACEHOLDER = &lt;div className="w-8 h-8 bg-gray-600" /&gt;
+        ❌ &lt;div className="w-8 h-8 bg-gray-200 rounded" /&gt; {/* Icon placeholder */}
+        ❌ {ICON_PLACEHOLDER}
+        
+        CORRECT (DO THIS):
+        ✅ &lt;span className="material-symbols-outlined text-[32px] text-blue-500"&gt;home&lt;/span&gt;
+        ✅ &lt;span className="material-symbols-outlined text-[24px] text-gray-600"&gt;search&lt;/span&gt;
+        
+        If you cannot determine the exact icon name, choose the most semantically similar Material Symbol.
+      </sub_step>
+      
+      <sub_step name="4c: Complex Nested Structures">
+        - If HTML has deeply nested spans (syntax highlighting, etc.), flatten the structure
+        - Use simple containers with Tailwind classes instead of preserving complex nesting
+        - Ensure all JSX is syntactically valid - no broken expressions or unclosed tags
+      </sub_step>
+      
+      <output>Cleaned elements ready for JSX assembly</output>
+    </step>
+
+    <!-- STEP 5: Assemble Component -->
+    <step number="5" name="Assemble Component" depends_on="4">
+      <goal>Build the final React component</goal>
+      <tasks>
+        1. Create functional component with semantic name (HeroSection, FeatureCard, etc.)
+        2. Build JSX hierarchy matching original children structure
+        3. Apply all Tailwind classes from Step 3
+        4. Insert text content from "text" properties
+        5. Add Material Icons where icons were identified
+        6. Add placeholders for layout-critical images only
+        7. Export as default
+      </tasks>
+      <validation>
+        Before finalizing, verify:
+        - [ ] All JSX syntax is valid (closed tags, camelCase attributes)
+        - [ ] Alignment matches screenshot at every nesting level
+        - [ ] No unnecessary image placeholders
+        - [ ] Icons have correct size and color
+        - [ ] Component is self-contained and immediately renderable
+      </validation>
+      <output>Complete, working React component</output>
+    </step>
+  </decomposition>
+
+  <reference_guide>
+    <conversions>
+      <!-- Layout -->
+      display: flex → flex | display: grid → grid
+      flex-direction: column → flex-col | row → flex-row
+      justify-content: center → justify-center | space-between → justify-between
+      align-items: center → items-center | flex-start → items-start | flex-end → items-end
+      gap: 16px → gap-4 or gap-[16px]
+      
+      <!-- Centering -->
+      margin: 0 auto → mx-auto
+      text-align: center → text-center
+      
+      <!-- Sizing -->
+      width: 100% → w-full | 50% → w-1/2 | 1504px → w-[1504px]
+      height: 100vh → h-screen | auto → h-auto
+      
+      <!-- Spacing -->
+      padding: 16px → p-4 | 50px 20px → py-[50px] px-5
+      margin: 30px → m-[30px]
+      
+      <!-- Typography -->
+      font-size: 16px → text-base or text-[16px]
+      font-weight: 700 → font-bold | 400 → font-normal
+      line-height: 24px → leading-6 or leading-[24px]
+      
+      <!-- Colors -->
+      background-color: rgb(x,x,x) → bg-[rgb(x,x,x)] or bg-{color}-{shade}
+      color: rgb(0,0,0) → text-black
+      
+      <!-- Borders -->
+      border-radius: 8px → rounded-lg or rounded-[8px]
+      border: 1px solid → border
+      
+      <!-- Position -->
+      position: relative → relative | absolute → absolute
+      z-index: 100 → z-[100]
+    </conversions>
+  </reference_guide>
+
+  <output_format>
+    export default function ComponentName() {
+      return (
+        &lt;div className="original-classes tailwind-classes"&gt;
+          {/* Icons example: &lt;span className="material-symbols-outlined text-[20px] text-white"&gt;arrow_forward&lt;/span&gt; */}
+        &lt;/div&gt;
+      );
+    }
+  </output_format>
+
+  <final_validation priority="crucial">
+    After completing all steps, perform final check against screenshot:
+    1. Does layout structure match exactly?
+    2. Is all content properly aligned (especially side-by-side sections)?
+    3. CRITICAL: Does EVERY element have the correct background-color from styles object?
+    4. Are text colors accurate?
+    5. Is the typography and the size accurate?
+    6. Is the spacing accurate?
+    7. CRITICAL: Are ALL icons replaced with Material Symbols (no placeholder divs for icons)?
+    8. Are large images properly skipped?
+    9. Is the JSX syntactically valid and error-free?
+    10. Does the output match exactly with the screenshot provided? (MOST IMPORTANT)
+    
+    The component should be visually indistinguishable from the original (minus large images).
+    Icons MUST be actual Material Symbols, not gray placeholder boxes.
+    Background colors MUST be present on all elements that have them in the styles object.
+  </final_validation>
+</prompt>
