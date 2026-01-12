@@ -28,6 +28,7 @@ from src.database.client import db
 from src.services.pubsub import RedisPubSub, publish_job_event
 from src.services.points import PointsService, InsufficientCreditsError
 from src.services.langfuse_usage import fetch_trace_totals_with_retry
+from src.services.langfuse_trace_id import make_langfuse_trace_id
 from src.functions.generate_v2 import generate_code
 from src.config.models import get_model_for_user
 from src.config.pricing import calculate_credits
@@ -253,7 +254,7 @@ class JobService:
                 "status": "RUNNING",
                 "startedAt": datetime.now(timezone.utc),
                 # Deterministic per-job trace ID (lets us fetch authoritative tokens/cost from Langfuse later)
-                "langfuseTraceId": f"job-{job_id}",
+                "langfuseTraceId": make_langfuse_trace_id("job", job_id),
             }
         )
         
@@ -900,9 +901,11 @@ class JobService:
     async def _sync_langfuse_usage(self, job_id: str) -> None:
         # Best-effort: sync authoritative usage/cost from Langfuse into DB (non-billing).
         try:
-            trace_id = f"job-{job_id}"
+            trace_id = make_langfuse_trace_id("job", job_id)
             totals = await fetch_trace_totals_with_retry(trace_id)
-            if totals is not None:
+            if totals is not None and (
+                totals.cost_usd > 0 or totals.input_tokens > 0 or totals.output_tokens > 0
+            ):
                 await self.db.job.update(
                     where={"id": job_id},
                     data={

@@ -15,6 +15,7 @@ from typing import Optional
 
 from src.database.client import db
 from src.services.langfuse_usage import fetch_trace_totals_with_retry
+from src.services.langfuse_trace_id import make_langfuse_trace_id
 from src.agent.clone_agent import CloneAgent, CloneAgentContext
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,9 @@ async def _sync_clone_langfuse_totals(template_id: str, trace_id: str) -> None:
     # Best-effort: sync authoritative usage/cost from Langfuse into DB (non-billing).
     try:
         totals = await fetch_trace_totals_with_retry(trace_id)
-        if totals is not None:
+        if totals is not None and (
+            totals.cost_usd > 0 or totals.input_tokens > 0 or totals.output_tokens > 0
+        ):
             await db.websitetemplate.update(
                 where={"id": template_id},
                 data={
@@ -118,7 +121,7 @@ async def execute_clone_agent(
         }
     )
     
-    trace_id = f"clone-{template_id}"
+    trace_id = make_langfuse_trace_id("clone", template_id)
     try:
         await db.websitetemplate.update(
             where={"id": template_id},

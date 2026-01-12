@@ -491,7 +491,12 @@ async def generate_code_v2(
     checkpointer = await get_checkpointer()
     
     # Create agent with checkpointer (automatic persistence!)
-    langfuse_trace_id = f"job-{job_id}" if job_id else None
+    if job_id:
+        from src.services.langfuse_trace_id import make_langfuse_trace_id
+
+        langfuse_trace_id = make_langfuse_trace_id("job", job_id)
+    else:
+        langfuse_trace_id = None
     agent = DeepAgent(model_id=model_id, checkpointer=checkpointer, langfuse_trace_id=langfuse_trace_id)
     
     # Generate thread_id for checkpoint versioning

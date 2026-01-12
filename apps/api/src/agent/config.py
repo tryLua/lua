@@ -311,6 +311,20 @@ def setup_langfuse_tracing(*, trace_id: str | None = None):
         from langfuse import Langfuse
         from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
 
+        # Langfuse v3 expects trace_id to be 32 lowercase hex chars.
+        try:
+            from src.services.langfuse_trace_id import is_valid_langfuse_trace_id
+
+            if trace_id and not is_valid_langfuse_trace_id(trace_id):
+                logger.warning(
+                    "Invalid Langfuse trace_id provided; ignoring",
+                    extra={"trace_id": trace_id},
+                )
+                trace_id = None
+        except Exception:
+            # If validation import fails for any reason, do not break tracing.
+            pass
+
         # Initialize the Langfuse client singleton (reads from env vars)
         # This ensures the client is properly configured before creating handlers
         Langfuse(
