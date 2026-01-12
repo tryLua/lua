@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from src.database.client import db
+from src.services.langfuse_usage import fetch_trace_totals_with_retry
 from src.agent.clone_agent import CloneAgent, CloneAgentContext
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,24 @@ _CLONE_TASKS: dict[str, asyncio.Task] = {}
 
 def _utcnow():
     return datetime.now(timezone.utc)
+
+
+async def _sync_clone_langfuse_totals(template_id: str, trace_id: str) -> None:
+    # Best-effort: sync authoritative usage/cost from Langfuse into DB (non-billing).
+    try:
+        totals = await fetch_trace_totals_with_retry(trace_id)
+        if totals is not None:
+            await db.websitetemplate.update(
+                where={"id": template_id},
+                data={
+                    "cloneLangfuseInputTokens": int(totals.input_tokens),
+                    "cloneLangfuseOutputTokens": int(totals.output_tokens),
+                    "cloneLangfuseCostUsd": float(totals.cost_usd),
+                    "cloneLangfuseSyncedAt": _utcnow(),
+                },
+            )
+    except Exception:
+        pass
 
 
 async def _log_clone_event(
@@ -99,11 +118,21 @@ async def execute_clone_agent(
         }
     )
     
+    trace_id = f"clone-{template_id}"
+    try:
+        await db.websitetemplate.update(
+            where={"id": template_id},
+            data={"cloneLangfuseTraceId": trace_id},
+        )
+    except Exception:
+        pass
+
     context = CloneAgentContext(
         template_id=template_id,
         run_id=run_id,
         task_id=task_id,
         resume=resume,
+        langfuse_trace_id=trace_id,
     )
     
     agent = CloneAgent(context)
@@ -112,11 +141,13 @@ async def execute_clone_agent(
     if screenshot_png:
         screenshot_b64 = base64.b64encode(screenshot_png).decode('utf-8')
     
+    # Ensure these are always defined even if we exit early due to cancellation.
+    stored_files = []
+    iterations = 0
+    total_tokens = 0
+
     try:
         # Use streaming for better observability
-        stored_files = []
-        iterations = 0
-        total_tokens = 0
         
         async for event_type, data in agent.run_streaming(
             html=html,
@@ -268,6 +299,7 @@ async def execute_clone_agent(
             )
         except Exception:
             pass
+
         return {"status": "cancelled", "stored_files": stored_files}
     except Exception as e:
         error_msg = str(e)
@@ -287,12 +319,20 @@ async def execute_clone_agent(
                 )
         except Exception:
             pass
-        
+
         return {
             "status": "failed",
             "error": error_msg,
             "stored_files": []
         }
+
+    finally:
+        # Always best-effort sync Langfuse usage/cost once the run has ended.
+        # This should run for success, cancellation, and failure.
+        try:
+            await _sync_clone_langfuse_totals(template_id, trace_id)
+        except Exception:
+            pass
 
 
 def start_clone_agent_background(

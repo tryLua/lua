@@ -27,6 +27,7 @@ env:
   SERVICE_NAME: lua-api-prod
   REPOSITORY: lua-api
   IMAGE_NAME: lua-api
+  VPC_CONNECTOR: ${{ secrets.CLOUD_RUN_VPC_CONNECTOR_PROD }}
 
 jobs:
   # Only validate for manual dispatch
@@ -100,8 +101,8 @@ jobs:
             --timeout=300
             --concurrency=80
             --port=8080
-          env_vars: |
-            ENVIRONMENT=production
+            --vpc-connector=${{ env.VPC_CONNECTOR }}
+            --vpc-egress=private-ranges-only
 
       - name: Output URL
         run: |

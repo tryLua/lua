@@ -23,6 +23,7 @@ env:
   SERVICE_NAME: lua-api-dev
   REPOSITORY: lua-api
   IMAGE_NAME: lua-api
+  VPC_CONNECTOR: ${{ secrets.CLOUD_RUN_VPC_CONNECTOR_DEV }}
 
 jobs:
   build-and-deploy:
@@ -81,8 +82,8 @@ jobs:
             --timeout=300
             --concurrency=80
             --port=8080
-          env_vars: |
-            ENVIRONMENT=development
+            --vpc-connector=${{ env.VPC_CONNECTOR }}
+            --vpc-egress=private-ranges-only
 
       - name: Output URL
         run: |
