@@ -11,6 +11,13 @@ class LangfuseTotals:
     cost_usd: float
 
 
+def _default_trace_timeout_s() -> int:
+    try:
+        return int(os.getenv("LANGFUSE_USAGE_SYNC_TRACE_TIMEOUT_S", "30"))
+    except Exception:
+        return 30
+
+
 def _is_langfuse_configured() -> bool:
     return bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"))
 
@@ -66,6 +73,52 @@ def _extract_usage_tokens(usage_details: Any) -> Tuple[int, int]:
     return 0, 0
 
 
+def _extract_total_cost_from_trace(trace_obj: Any) -> Optional[float]:
+    # The SDK response shape can vary (TypedDict-like, Pydantic model, etc.).
+    if trace_obj is None:
+        return None
+
+    if isinstance(trace_obj, dict):
+        # Common top-level key.
+        if "totalCost" in trace_obj:
+            return _as_float(trace_obj.get("totalCost"))
+
+        metrics = trace_obj.get("metrics")
+        if isinstance(metrics, dict) and "totalCost" in metrics:
+            return _as_float(metrics.get("totalCost"))
+
+        return None
+
+    # Attribute access fallback.
+    for attr in ["totalCost", "total_cost"]:
+        if hasattr(trace_obj, attr):
+            return _as_float(getattr(trace_obj, attr))
+
+    metrics = getattr(trace_obj, "metrics", None)
+    if metrics is not None:
+        if isinstance(metrics, dict) and "totalCost" in metrics:
+            return _as_float(metrics.get("totalCost"))
+        if hasattr(metrics, "totalCost"):
+            return _as_float(getattr(metrics, "totalCost"))
+
+    return None
+
+
+def _fetch_trace_total_cost_usd(api: Any, trace_id: str) -> Optional[float]:
+    try:
+        from langfuse.api.core.request_options import RequestOptions
+
+        request_options: RequestOptions = {
+            "timeout_in_seconds": _default_trace_timeout_s(),
+            # Keep retries modest; our outer retry loop handles eventual consistency.
+            "max_retries": 1,
+        }
+        trace_obj = api.trace.get(trace_id, request_options=request_options)
+        return _extract_total_cost_from_trace(trace_obj)
+    except Exception:
+        return None
+
+
 def fetch_trace_totals(trace_id: str, *, max_pages: int = 50) -> Optional[LangfuseTotals]:
     """Fetch authoritative token usage + total cost for a Langfuse trace.
 
@@ -90,6 +143,13 @@ def fetch_trace_totals(trace_id: str, *, max_pages: int = 50) -> Optional[Langfu
     total_in = 0
     total_out = 0
     total_cost = 0.0
+    any_observations = False
+
+    # Prefer trace-level total cost (this is what Langfuse UI shows).
+    # Observations can be eventually-consistent and may return empty even when the trace exists.
+    trace_cost = _fetch_trace_total_cost_usd(api, trace_id)
+    if trace_cost is not None and trace_cost > 0:
+        total_cost = trace_cost
 
     for _ in range(max_pages):
         resp = api.observations_v_2.get_many(
@@ -101,6 +161,9 @@ def fetch_trace_totals(trace_id: str, *, max_pages: int = 50) -> Optional[Langfu
 
         data = getattr(resp, "data", None) or []
         meta = getattr(resp, "meta", None)
+
+        if data:
+            any_observations = True
 
         for obs in data:
             if not isinstance(obs, dict):
@@ -118,6 +181,10 @@ def fetch_trace_totals(trace_id: str, *, max_pages: int = 50) -> Optional[Langfu
         cursor = getattr(meta, "cursor", None) if meta is not None else None
         if not cursor:
             break
+
+    # If neither trace-level cost nor any observations are available yet, avoid writing zeros.
+    if not any_observations and (trace_cost is None or trace_cost <= 0):
+        return None
 
     return LangfuseTotals(input_tokens=total_in, output_tokens=total_out, cost_usd=total_cost)
 
