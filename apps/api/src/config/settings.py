@@ -61,8 +61,11 @@ class Config:
     # Prefer this for non-Prisma DB connections (asyncpg/psycopg/etc.).
     # It should be a clean Postgres URL without Prisma/provider-only query params.
     DIRECT_URL: str = os.getenv("DIRECT_URL", "")
-    UPSTASH_REDIS_REST_URL: str = os.getenv("UPSTASH_REDIS_REST_URL", "")
-    UPSTASH_REDIS_REST_TOKEN: str = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
+    
+    # GCP Memorystore Redis
+    # Format: redis://host:port or just host:port
+    # Required for caching and real-time pub/sub
+    REDIS_URL: str = os.getenv("REDIS_URL", "")
 
     # Redis TTLs (seconds)
     # REDIS_DEFAULT_TTL_SECONDS is used when a call site does not provide `ex=`.

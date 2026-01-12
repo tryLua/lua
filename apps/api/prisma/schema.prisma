@@ -269,6 +269,13 @@ model Job {
   creditsUsed   Float         @default(0)
   billingStatus BillingStatus @default(PENDING)
 
+  // Langfuse usage (authoritative tokens/cost for observability; not used for billing)
+  langfuseTraceId      String?
+  langfuseInputTokens  Int    @default(0)
+  langfuseOutputTokens Int    @default(0)
+  langfuseCostUsd      Float  @default(0)
+  langfuseSyncedAt     DateTime?
+
   // Sandbox info (persisted for reconnection)
   sandboxId        String?
   sandboxExpiresAt DateTime?
@@ -362,6 +369,13 @@ model WebsiteTemplate {
   cloneCompletedAt DateTime?
   cloneError       String?      @db.Text
   cloneThreadId    String?      // LangGraph checkpoint thread ID for observability
+
+  // Clone Agent Langfuse usage (authoritative tokens/cost for observability)
+  cloneLangfuseTraceId      String?
+  cloneLangfuseInputTokens  Int      @default(0)
+  cloneLangfuseOutputTokens Int      @default(0)
+  cloneLangfuseCostUsd      Float    @default(0)
+  cloneLangfuseSyncedAt     DateTime?
 
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
