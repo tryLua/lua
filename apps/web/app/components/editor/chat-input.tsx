@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from "react";
 import { CornerDownLeft, Library, X } from "lucide-react";
-import { authClient } from "~/utils/auth-client";
-import { componentsApi } from "~/api/endpoints/components";
+// TODO: Re-enable library feature - uncomment these imports:
+// import { authClient } from "~/utils/auth-client";
+// import { componentsApi } from "~/api/endpoints/components";
 import { logger } from "~/utils/logger";
-import { LibraryPopover } from "../library-popover";
+// TODO: Re-enable library feature - uncomment this import:
+// import { LibraryPopover } from "../library-popover";
 import type { Component } from "~/api/types";
 
 interface ChatInputProps {
@@ -21,7 +23,16 @@ export function ChatInput({
   onSend,
   onStop,
 }: ChatInputProps) {
-  const { data: session } = authClient.useSession();
+  // TODO: Re-enable library feature - uncomment this line:
+  // const { data: session } = authClient.useSession();
+
+  // LIBRARY FEATURE: Coming Soon - disabled for MVP
+  // To re-enable:
+  // 1. Uncomment the imports at the top (authClient, componentsApi, LibraryPopover)
+  // 2. Uncomment the session hook above
+  // 3. Uncomment the handleLibraryClick function below
+  // 4. Uncomment the LibraryPopover component at the bottom
+  // 5. Change the library button to use handleLibraryClick instead of showing tooltip
   const [showLibrary, setShowLibrary] = useState(false);
   const [libraryComponents, setLibraryComponents] = useState<Component[]>([]);
   const [selectedComponents, setSelectedComponents] = useState<Component[]>([]);
@@ -66,6 +77,11 @@ export function ChatInput({
   };
 
   const handleLibraryClick = async () => {
+    // LIBRARY FEATURE: Coming Soon (MVP)
+    // Intentionally no network calls here.
+    logger.debug("Library feature coming soon (MVP) - no network call made");
+
+    /* TODO: Re-enable library feature - uncomment this code:
     if (!session?.user?.id) {
       logger.warn("No user session found. Please log in.");
       return;
@@ -94,6 +110,7 @@ export function ChatInput({
     } finally {
       setIsLoadingLibrary(false);
     }
+    */
   };
 
   const handleSelectComponent = (component: Component) => {
@@ -148,15 +165,21 @@ export function ChatInput({
           className="min-h-10 w-full resize-none bg-transparent px-2 py-1 text-xs font-light text-white placeholder:text-neutral-600 focus:outline-none disabled:opacity-50"
         />
         <div className="flex items-center justify-between px-1 pt-1">
-          <button
-            ref={libraryButtonRef}
-            onClick={handleLibraryClick}
-            disabled={isLoadingLibrary}
-            className="flex items-center gap-1.5 border border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Library className="h-3 w-3" />
-            {isLoadingLibrary ? "Loading..." : "Library"}
-          </button>
+          <div className="group relative">
+            <button
+              ref={libraryButtonRef}
+              onClick={handleLibraryClick}
+              className="flex cursor-not-allowed items-center gap-1.5 border border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-500 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+              title="Coming Soon"
+            >
+              <Library className="h-3 w-3" />
+              Library
+            </button>
+            {/* Coming Soon Tooltip (hover) */}
+            <div className="pointer-events-none absolute bottom-full left-0 mb-2 rounded bg-neutral-800 px-2 py-1 text-[10px] whitespace-nowrap text-neutral-300 opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+              Coming Soon
+            </div>
+          </div>
           {isLoading ? (
             <button
               onClick={onStop}
@@ -181,7 +204,7 @@ export function ChatInput({
         </div>
       </div>
 
-      {/* Library Popover */}
+      {/* TODO: Re-enable library feature - uncomment this component:
       <LibraryPopover
         isOpen={showLibrary}
         onClose={() => setShowLibrary(false)}
@@ -190,6 +213,7 @@ export function ChatInput({
         onSelectAll={handleSelectAll}
         anchorRef={libraryButtonRef}
       />
+      */}
     </div>
   );
 }

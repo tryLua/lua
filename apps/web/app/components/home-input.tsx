@@ -1,10 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { Paperclip, ArrowUp, Mic, Globe, X } from "lucide-react";
 import { useNavigate } from "react-router";
-import { authClient } from "../utils/auth-client";
-import { componentsApi } from "../api/endpoints/components";
+// TODO: Re-enable Library feature - uncomment these imports:
+// import { authClient } from "../utils/auth-client";
+// import { componentsApi } from "../api/endpoints/components";
 import { logger } from "../utils/logger";
-import { LibraryPopover } from "./library-popover";
+// TODO: Re-enable Library feature - uncomment this import:
+// import { LibraryPopover } from "./library-popover";
 import type { Component } from "../api/types";
 
 export default function HomeInput() {
@@ -16,7 +18,8 @@ export default function HomeInput() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const libraryButtonRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
-  const { data: session } = authClient.useSession();
+  // TODO: Re-enable Library feature - uncomment this line:
+  // const { data: session } = authClient.useSession();
 
   // Auto-resize textarea
   useEffect(() => {
@@ -47,6 +50,11 @@ export default function HomeInput() {
   };
 
   const handleLibraryClick = async () => {
+    // LIBRARY FEATURE: Coming Soon (MVP)
+    // Intentionally no network calls here.
+    logger.debug("Library feature coming soon (MVP) - no network call made");
+
+    /* TODO: Re-enable Library feature - uncomment this code:
     if (!session?.user?.id) {
       logger.warn("No user session found. Please log in.");
       return;
@@ -76,6 +84,7 @@ export default function HomeInput() {
     } finally {
       setIsLoadingLibrary(false);
     }
+    */
   };
 
   const handleSelectComponent = (component: Component) => {
@@ -140,7 +149,7 @@ export default function HomeInput() {
         </p>
 
         {/* Input Container - Sharp corners, industrial look */}
-        <div className="group relative flex w-full flex-col gap-2 border border-neutral-800 bg-neutral-900/50 p-3 shadow-2xl transition-all duration-200 focus-within:border-blue-600/50 hover:border-neutral-700">
+        <div className="relative flex w-full flex-col gap-2 border border-neutral-800 bg-neutral-900/50 p-3 shadow-2xl transition-all duration-200 focus-within:border-blue-600/50 hover:border-neutral-700">
           {/* Selected Components Tags */}
           {selectedComponents.length > 0 && (
             <div className="flex flex-wrap gap-2 border-b border-neutral-800 pb-2">
@@ -178,18 +187,21 @@ export default function HomeInput() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Left Actions */}
             <div className="flex items-center gap-2">
-              <button
-                ref={libraryButtonRef}
-                type="button"
-                onClick={handleLibraryClick}
-                disabled={isLoadingLibrary}
-                className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {isLoadingLibrary ? "Loading..." : "Library"}
-                </span>
-              </button>
+              <div className="group relative">
+                <button
+                  ref={libraryButtonRef}
+                  type="button"
+                  onClick={handleLibraryClick}
+                  className="inline-flex h-8 cursor-not-allowed items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-500 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+                  title="Coming Soon"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Library</span>
+                </button>
+                <div className="pointer-events-none absolute bottom-full left-0 mb-2 rounded bg-neutral-800 px-2 py-1 text-[10px] whitespace-nowrap text-neutral-300 opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+                  Coming Soon
+                </div>
+              </div>
             </div>
 
             {/* Right Actions */}
@@ -207,7 +219,7 @@ export default function HomeInput() {
         </div>
       </div>
 
-      {/* Library Popover */}
+      {/* TODO: Re-enable Library feature - uncomment this component:
       <LibraryPopover
         isOpen={showLibrary}
         onClose={() => setShowLibrary(false)}
@@ -216,6 +228,7 @@ export default function HomeInput() {
         onSelectAll={handleSelectAll}
         anchorRef={libraryButtonRef}
       />
+      */}
     </section>
   );
 }

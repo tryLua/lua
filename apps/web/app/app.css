@@ -30,3 +30,9 @@ body {
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgb(82 82 82);
 }
+
+/* Text overflow handling for chat bubbles */
+.overflow-wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

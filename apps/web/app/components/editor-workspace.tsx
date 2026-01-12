@@ -255,8 +255,8 @@ export default function EditorWorkspace({
           <div ref={scrollerRef} className="flex-1 overflow-y-auto px-4 py-6">
             <div className="space-y-6">
               {isLoadingHistory ? (
-                <div className="flex items-center justify-center gap-2 py-8 text-sm text-neutral-500">
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                <div className="flex items-center justify-center gap-2 py-8 text-xs font-light text-neutral-500">
+                  <Loader2 className="h-3 w-3 animate-spin" />
                   <span>Loading conversation...</span>
                 </div>
               ) : (
