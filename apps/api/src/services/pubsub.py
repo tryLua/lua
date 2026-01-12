@@ -1,85 +1,35 @@
 """
-PostgreSQL LISTEN/NOTIFY Pub/Sub for Job Streaming
+Redis Pub/Sub for Job Streaming
 
-Uses PostgreSQL's native LISTEN/NOTIFY for real-time event streaming.
-This is $0 cost (uses existing Cloud SQL) and works well for up to ~500 concurrent streams.
+Uses GCP Memorystore Redis for real-time event streaming.
+This is the industry-standard approach for scalable pub/sub.
 
-For Cloud SQL:
-- Direct connection, no pooler issues
-- Each subscriber uses 1 connection
-- Works perfectly with LISTEN/NOTIFY
+Benefits over PostgreSQL LISTEN/NOTIFY:
+- Designed for pub/sub workloads
+- No connection pooling issues
+- Scales independently from database
+- Works with any pooler (PgBouncer, etc.)
 
-Configurable via environment variables:
-- PUBSUB_POOL_MIN_SIZE: Minimum connection pool size (default: 2)
-- PUBSUB_POOL_MAX_SIZE: Maximum connection pool size (default: 20)
-- PUBSUB_COMMAND_TIMEOUT: Command timeout in seconds (default: 60)
+Environment variables:
+- REDIS_URL: Redis connection URL (required)
 - PUBSUB_HEARTBEAT_INTERVAL: Heartbeat interval in seconds (default: 30)
 """
 
 import json
 import asyncio
 import os
-from typing import AsyncGenerator, Optional, Callable, Any
-from contextlib import asynccontextmanager
-from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
-import asyncpg
+from typing import AsyncGenerator, Optional
+import redis.asyncio as redis
 
 from src.config.settings import Config
+from src.database.redis import _parse_redis_url
 from src.utils.logging import get_logger
 
 
 logger = get_logger(__name__)
 
 
-def _parse_cloud_sql_url(db_url: str) -> tuple[str, Optional[str]]:
-    """
-    Parse database URL and extract Cloud SQL socket host if present.
-    
-    asyncpg doesn't properly handle the ?host=/cloudsql/... query parameter,
-    so we need to extract it and pass it separately.
-    
-    Returns:
-        (cleaned_url, socket_host) - socket_host is None if not a Cloud SQL URL
-    """
-    parsed = urlparse(db_url)
-    query_params = parse_qs(parsed.query)
-    
-    # Check for Cloud SQL socket host parameter
-    socket_host = None
-    if 'host' in query_params:
-        host_values = query_params['host']
-        if host_values and host_values[0].startswith('/cloudsql/'):
-            socket_host = host_values[0]
-            # Remove host from query params
-            del query_params['host']
-    
-    # Rebuild URL without the host parameter
-    new_query = urlencode(query_params, doseq=True)
-    cleaned_url = urlunparse((
-        parsed.scheme,
-        parsed.netloc,
-        parsed.path,
-        parsed.params,
-        new_query,
-        parsed.fragment
-    ))
-    
-    return cleaned_url, socket_host
-
-
-# =====================================================
-# ENVIRONMENT CONFIGURATION
-# =====================================================
-
-def _get_int(key: str, default: int) -> int:
-    """Get int from env with default."""
-    val = os.environ.get(key)
-    if val:
-        try:
-            return int(val)
-        except ValueError:
-            pass
-    return default
+_ENV_PREFIX = (os.environ.get("ENVIRONMENT") or "development").strip().lower()
 
 
 def _get_float(key: str, default: float) -> float:
@@ -93,85 +43,64 @@ def _get_float(key: str, default: float) -> float:
     return default
 
 
-# Pool configuration
-PUBSUB_POOL_MIN_SIZE = _get_int("PUBSUB_POOL_MIN_SIZE", 2)
-PUBSUB_POOL_MAX_SIZE = _get_int("PUBSUB_POOL_MAX_SIZE", 20)
-PUBSUB_COMMAND_TIMEOUT = _get_int("PUBSUB_COMMAND_TIMEOUT", 60)
 PUBSUB_HEARTBEAT_INTERVAL = _get_float("PUBSUB_HEARTBEAT_INTERVAL", 30.0)
 
 
-class PostgresPubSub:
-    """PostgreSQL-based pub/sub for job event streaming."""
+class RedisPubSub:
+    """Redis-based pub/sub for job event streaming."""
     
-    # Connection pool for pub/sub (separate from Prisma)
-    _pool: Optional[asyncpg.Pool] = None
-    _pool_lock = asyncio.Lock()
-    
-    @classmethod
-    async def get_pool(cls) -> asyncpg.Pool:
-        """Get or create the connection pool."""
-        if cls._pool is None:
-            async with cls._pool_lock:
-                if cls._pool is None:
-                    # Industry standard:
-                    # - Keep Prisma datasource url (DATABASE_URL) possibly containing schema/search_path params
-                    # - Use a clean direct connection string (DIRECT_URL) for non-Prisma drivers
-                    db_url = Config.DIRECT_URL or Config.DATABASE_URL
-                    
-                    # asyncpg doesn't properly handle Cloud SQL socket URL format
-                    # Extract the host parameter and pass it separately
-                    cleaned_url, socket_host = _parse_cloud_sql_url(db_url)
-                    
-                    pool_kwargs = {
-                        "min_size": PUBSUB_POOL_MIN_SIZE,
-                        "max_size": PUBSUB_POOL_MAX_SIZE,
-                        "command_timeout": PUBSUB_COMMAND_TIMEOUT,
-                        "statement_cache_size": 0,  # Disable for LISTEN/NOTIFY
-                    }
-                    
-                    # For Cloud SQL Unix socket, pass host separately
-                    if socket_host:
-                        pool_kwargs["host"] = socket_host
-                        logger.info("Using Cloud SQL socket", extra={"socket_host": socket_host})
-                    
-                    cls._pool = await asyncpg.create_pool(cleaned_url, **pool_kwargs)
-                    logger.info(
-                        "PostgreSQL pub/sub pool created",
-                        extra={"min_size": PUBSUB_POOL_MIN_SIZE, "max_size": PUBSUB_POOL_MAX_SIZE},
-                    )
-        return cls._pool
+    _client: Optional[redis.Redis] = None
+    _client_lock = asyncio.Lock()
     
     @classmethod
-    async def close_pool(cls):
-        """Close the connection pool."""
-        if not cls._pool:
-            return
-
-        pool = cls._pool
-        cls._pool = None
-
-        # In dev (reload) and during Ctrl+C, long-lived subscribers may still
-        # hold checked-out connections, which can cause Pool.close() to hang.
-        close_timeout_s = 5.0
-        try:
-            await asyncio.wait_for(pool.close(), timeout=close_timeout_s)
-            logger.info("PostgreSQL pub/sub pool closed")
-        except asyncio.TimeoutError:
-            logger.warning("PostgreSQL pub/sub pool close timed out; terminating open connections")
-            pool.terminate()
-        except asyncio.CancelledError:
-            # Ensure we don't leak sockets on forced shutdown.
-            pool.terminate()
-            raise
+    async def get_client(cls) -> redis.Redis:
+        """Get or create the Redis client."""
+        if cls._client is None:
+            async with cls._client_lock:
+                if cls._client is None:
+                    if not Config.REDIS_URL:
+                        raise RuntimeError("REDIS_URL not configured. Pub/sub requires Redis.")
+                    
+                    conn_params = _parse_redis_url(Config.REDIS_URL)
+                    
+                    if "url" in conn_params:
+                        cls._client = redis.from_url(
+                            conn_params["url"],
+                            decode_responses=True,
+                            socket_connect_timeout=5,
+                            socket_timeout=5,
+                        )
+                    else:
+                        cls._client = redis.Redis(
+                            host=conn_params.get("host", "localhost"),
+                            port=conn_params.get("port", 6379),
+                            decode_responses=True,
+                            socket_connect_timeout=5,
+                            socket_timeout=5,
+                        )
+                    
+                    # Test connection
+                    await cls._client.ping()
+                    logger.info("Redis pub/sub client connected")
+        
+        return cls._client
+    
+    @classmethod
+    async def close(cls):
+        """Close the Redis client."""
+        if cls._client:
+            await cls._client.aclose()
+            cls._client = None
+            logger.info("Redis pub/sub client closed")
     
     @staticmethod
     def get_channel(job_id: str) -> str:
-        """Get channel name for a job (must be valid SQL identifier)."""
-        # PostgreSQL channel names are case-insensitive and limited
-        # Use a simple format: job_<id>
-        # Replace any non-alphanumeric chars
+        """Get channel name for a job."""
+        # Use a simple prefix for job channels
         safe_id = ''.join(c if c.isalnum() else '_' for c in job_id)
-        return f"job_{safe_id}"
+        # NOTE: Redis Pub/Sub channels are global (not isolated per Redis DB index),
+        # so prefix with environment to avoid dev/prod crosstalk when sharing one Redis.
+        return f"{_ENV_PREFIX}:job:{safe_id}"
     
     @classmethod
     async def publish(cls, job_id: str, event: dict) -> bool:
@@ -186,25 +115,11 @@ class PostgresPubSub:
             True if published successfully
         """
         try:
-            pool = await cls.get_pool()
+            client = await cls.get_client()
             channel = cls.get_channel(job_id)
             payload = json.dumps(event, default=str)
             
-            # PostgreSQL NOTIFY has 8000 byte limit
-            if len(payload) > 7500:
-                # For large payloads, truncate data and add flag
-                # The full data is already stored in JobEvent table
-                truncated_event = {
-                    "type": event.get("type", "unknown"),
-                    "data": {"_truncated": True, "message": "Event too large, fetch from DB"},
-                    "fetch_from_db": True
-                }
-                payload = json.dumps(truncated_event)
-            
-            async with pool.acquire() as conn:
-                # Use pg_notify function which supports parameters properly
-                await conn.execute("SELECT pg_notify($1, $2)", channel, payload)
-            
+            await client.publish(channel, payload)
             return True
             
         except Exception as e:
@@ -231,50 +146,47 @@ class PostgresPubSub:
         
         Args:
             job_id: The job ID to subscribe to
-            timeout: Seconds to wait before sending heartbeat (default from PUBSUB_HEARTBEAT_INTERVAL)
+            timeout: Seconds to wait before sending heartbeat
             
         Yields:
             Event dicts with 'type' and 'data' keys
         """
-        pool = await cls.get_pool()
+        client = await cls.get_client()
         channel = cls.get_channel(job_id)
-        queue: asyncio.Queue = asyncio.Queue()
-        
-        def on_notify(conn, pid, channel_name, payload):
-            """Callback for NOTIFY events."""
-            try:
-                event = json.loads(payload)
-                asyncio.create_task(queue.put(event))
-            except json.JSONDecodeError:
-                asyncio.create_task(queue.put({
-                    "type": "error",
-                    "data": {"message": "Invalid event payload"}
-                }))
-        
-        # Acquire dedicated connection for listening
-        conn = await pool.acquire()
+        pubsub = client.pubsub()
         
         try:
-            # Add listener
-            await conn.add_listener(channel, on_notify)
+            await pubsub.subscribe(channel)
             logger.info("Subscribed to channel", extra={"job_id": job_id, "channel": channel})
             
             while True:
                 try:
-                    # Wait for event with timeout
-                    event = await asyncio.wait_for(queue.get(), timeout=timeout)
+                    # Wait for message with timeout
+                    message = await asyncio.wait_for(
+                        pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0),
+                        timeout=timeout
+                    )
                     
-                    yield event
+                    if message is None:
+                        # No message within 1s poll, continue waiting
+                        continue
                     
-                    # Check for terminal events
-                    # Note: "complete" is the agent's internal signal, "completed" is the final job status
-                    event_type = event.get("type", "")
-                    if event_type in ["complete", "completed", "failed", "cancelled"]:
-                        logger.info(
-                            "Terminal event received",
-                            extra={"job_id": job_id, "channel": channel, "event_type": event_type},
-                        )
-                        break
+                    if message["type"] == "message":
+                        try:
+                            event = json.loads(message["data"])
+                            yield event
+                            
+                            # Check for terminal events
+                            event_type = event.get("type", "")
+                            if event_type in ["complete", "completed", "failed", "cancelled"]:
+                                logger.info(
+                                    "Terminal event received",
+                                    extra={"job_id": job_id, "channel": channel, "event_type": event_type},
+                                )
+                                break
+                                
+                        except json.JSONDecodeError:
+                            yield {"type": "error", "data": {"message": "Invalid event payload"}}
                         
                 except asyncio.TimeoutError:
                     # Send heartbeat to keep SSE connection alive
@@ -293,22 +205,23 @@ class PostgresPubSub:
             yield {"type": "error", "data": {"message": str(e)}}
             
         finally:
-            # Clean up listener and release connection
+            # Clean up subscription
             try:
-                await conn.remove_listener(channel, on_notify)
+                await pubsub.unsubscribe(channel)
+                await pubsub.aclose()
             except Exception:
                 pass
-            await pool.release(conn)
             logger.info("Unsubscribed from channel", extra={"job_id": job_id, "channel": channel})
 
 
 # Convenience functions for direct use
 async def publish_job_event(job_id: str, event_type: str, data: dict) -> bool:
     """Publish a job event."""
-    return await PostgresPubSub.publish(job_id, {"type": event_type, "data": data})
+    return await RedisPubSub.publish(job_id, {"type": event_type, "data": data})
 
 
 async def subscribe_to_job(job_id: str) -> AsyncGenerator[dict, None]:
     """Subscribe to job events."""
-    async for event in PostgresPubSub.subscribe(job_id):
+    async for event in RedisPubSub.subscribe(job_id):
         yield event
+

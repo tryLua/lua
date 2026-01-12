@@ -39,7 +39,7 @@ class DeepAgentWrapper:
     - Error handling
     """
     
-    def __init__(self, model_id: str = None, checkpointer=None):
+    def __init__(self, model_id: str = None, checkpointer=None, *, langfuse_trace_id: str | None = None):
         """
         Initialize the DeepAgent with optional model selection and checkpointer.
         
@@ -50,7 +50,7 @@ class DeepAgentWrapper:
         """
         self.model_id = model_id or "default"
         self.llm, self.supports_thinking = create_llm(model_id=model_id)
-        self.langfuse_handler = setup_langfuse_tracing()
+        self.langfuse_handler = setup_langfuse_tracing(trace_id=langfuse_trace_id)
         self.checkpointer = checkpointer
 
 

@@ -15,7 +15,6 @@ langfuse>=3.0.0
 prisma
 dodopayments
 standardwebhooks
-asyncpg
-upstash-redis
+redis>=5.0.0
 google-cloud-storage
 playwright

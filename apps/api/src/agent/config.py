@@ -285,7 +285,7 @@ def create_llm(
     raise ValueError(f"Unsupported provider kind: {provider_kind}")
 
 
-def setup_langfuse_tracing():
+def setup_langfuse_tracing(*, trace_id: str | None = None):
     """
     Initialize Langfuse tracing if credentials are configured.
     
@@ -320,9 +320,13 @@ def setup_langfuse_tracing():
         )
         
         # Create the callback handler - it will inherit the client configuration
-        handler = LangfuseCallbackHandler()
+        trace_context = {"trace_id": trace_id} if trace_id else None
+        handler = LangfuseCallbackHandler(trace_context=trace_context)
         
-        logger.info("Langfuse tracing enabled (v3)", extra={"base_url": base_url})
+        logger.info(
+            "Langfuse tracing enabled (v3)",
+            extra={"base_url": base_url, "trace_id": trace_id},
+        )
         return handler
 
     except ImportError:
@@ -335,7 +339,14 @@ def setup_langfuse_tracing():
             else:
                 handler = LangfuseCallbackHandler(public_key, secret_key)
 
-            logger.info("Langfuse tracing enabled (v2)")
+            # Best-effort: older handlers may allow setting trace_id as an attribute.
+            if trace_id:
+                try:
+                    handler.trace_id = trace_id
+                except AttributeError:
+                    pass
+
+            logger.info("Langfuse tracing enabled (v2)", extra={"trace_id": trace_id})
             return handler
         except Exception as e:
             logger.warning("Langfuse v2 setup failed", extra={"error": str(e)})
