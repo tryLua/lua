@@ -1,5 +1,7 @@
 from typing import List, Optional, Dict, Any
 import time
+import re
+import secrets
 from src.database.client import db
 from src.database.redis import redis_client
 from src.config.settings import Config
@@ -39,10 +41,125 @@ class ProjectService:
         """
         from src.config import Plan
 
+        def _norm(text: str) -> str:
+            return re.sub(r"\s+", " ", (text or "").strip()).lower()
+
+        def _should_autogenerate_name(proposed_name: str, seed_text: Optional[str]) -> bool:
+            n = (proposed_name or "").strip()
+            if not n:
+                return True
+
+            n_lower = n.lower()
+            if n_lower in {"new project", "project", "untitled", "untitled project"}:
+                return True
+
+            # Frontend currently generates name from prompt snippets; treat this as auto-generated.
+            if n.endswith("..."):
+                return True
+
+            if seed_text:
+                # If the provided name is a prefix of the prompt/description, it's almost certainly auto.
+                if _norm(seed_text).startswith(_norm(n)):
+                    return True
+
+            return False
+
+        def _generate_fallback_name() -> str:
+            # Dependency-free fallback for cases where we can't extract enough
+            # meaningful words from the first prompt.
+            suffix = secrets.token_hex(2).upper()  # 4 hex chars
+            return f"New Project {suffix}"
+
+        def _extract_prompt_title(seed_text: Optional[str]) -> Optional[str]:
+            """Best-effort: derive a short (2-word) title from the user's first prompt."""
+            if not seed_text:
+                return None
+
+            text = (seed_text or "").strip()
+            if not text:
+                return None
+
+            # Remove fenced code blocks, inline code, and URLs (often noisy).
+            text = re.sub(r"```.*?```", " ", text, flags=re.S)
+            text = re.sub(r"`[^`]*`", " ", text)
+            text = re.sub(r"https?://\S+", " ", text)
+            text = re.sub(r"\bwww\.\S+", " ", text)
+
+            # Keep only alphanumerics; treat everything else as separators.
+            text = re.sub(r"[^A-Za-z0-9]+", " ", text)
+            words = [w for w in text.split() if w]
+
+            stopwords = {
+                "a",
+                "an",
+                "and",
+                "are",
+                "as",
+                "at",
+                "be",
+                "build",
+                "builder",
+                "by",
+                "can",
+                "create",
+                "design",
+                "do",
+                "for",
+                "from",
+                "generate",
+                "i",
+                "in",
+                "is",
+                "it",
+                "landing",
+                "make",
+                "me",
+                "my",
+                "of",
+                "on",
+                "page",
+                "please",
+                "site",
+                "the",
+                "to",
+                "want",
+                "web",
+                "website",
+                "with",
+                "you",
+                "your",
+            }
+
+            picked: List[str] = []
+            for raw in words:
+                w = raw.lower()
+                if w in stopwords:
+                    continue
+                if w.isdigit():
+                    continue
+                if len(w) <= 2:
+                    continue
+                picked.append(w)
+                if len(picked) >= 2:
+                    break
+
+            if len(picked) >= 2:
+                return f"{picked[0]} {picked[1]}".title()
+            if len(picked) == 1:
+                return f"{picked[0]} Project".title()
+            return None
+
         user = await db.user.find_unique(where={"id": user_id})
         if not user:
             logger.error(f"User not found during project creation: {user_id}")
             raise ValueError("User not found")
+
+        # If the client passes a prompt-derived name (common on first message), replace it with a
+        # 2-word name derived from the user's first prompt (description). Dependency-free fallback.
+        if _should_autogenerate_name(name, description):
+            name = _extract_prompt_title(description) or _generate_fallback_name()
+
+        clean_description = (description or "").strip() or ""
 
         # Determine visibility and paid status based on user plan
         visibility = "PRIVATE" if user.plan == Plan.PRO else "PUBLIC"
@@ -54,7 +171,7 @@ class ProjectService:
             data={
                 'userId': user_id,
                 'name': name,
-                'description': description or "",
+                'description': clean_description,
                 'visibility': visibility,
                 'isPaid': is_paid
             }
