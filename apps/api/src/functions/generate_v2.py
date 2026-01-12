@@ -130,6 +130,7 @@ async def generate_code_v2(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    job_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Clean code generation using the new streaming library.
@@ -490,7 +491,8 @@ async def generate_code_v2(
     checkpointer = await get_checkpointer()
     
     # Create agent with checkpointer (automatic persistence!)
-    agent = DeepAgent(model_id=model_id, checkpointer=checkpointer)
+    langfuse_trace_id = f"job-{job_id}" if job_id else None
+    agent = DeepAgent(model_id=model_id, checkpointer=checkpointer, langfuse_trace_id=langfuse_trace_id)
     
     # Generate thread_id for checkpoint versioning
     thread_id = None
@@ -644,6 +646,7 @@ async def generate_code(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    job_id: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Compatibility wrapper that yields dict events like the old generate.py.
@@ -658,6 +661,7 @@ async def generate_code(
         conversation_history=conversation_history,
         model_id=model_id,
         selected_components=selected_components,
+        job_id=job_id,
     ):
         # Parse SSE string back to dict
         # SSE format: "event: {type}\ndata: {json}\n\n"

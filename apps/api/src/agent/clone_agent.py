@@ -600,6 +600,7 @@ class CloneAgentContext:
     run_id: Optional[str] = None
     task_id: Optional[str] = None
     resume: bool = False
+    langfuse_trace_id: Optional[str] = None
 
 
 # =============================================================================
@@ -917,7 +918,12 @@ class CloneAgentTools:
 # CLONE AGENT RUNNER
 # =============================================================================
 
-def setup_clone_langfuse_handler(template_id: str, url: Optional[str] = None):
+def setup_clone_langfuse_handler(
+    template_id: str,
+    url: Optional[str] = None,
+    *,
+    trace_id: Optional[str] = None,
+):
     """
     Setup Langfuse handler with clone-agent specific session/metadata.
     
@@ -925,7 +931,8 @@ def setup_clone_langfuse_handler(template_id: str, url: Optional[str] = None):
     
     Returns a configured handler or None if Langfuse is not available.
     """
-    handler = setup_langfuse_tracing()
+    # trace_id is set by the caller (clone runner) so it can be persisted in DB.
+    handler = setup_langfuse_tracing(trace_id=trace_id)
     if not handler:
         logger.info("Langfuse credentials not found - tracing disabled for clone-agent")
         return None
@@ -1058,7 +1065,8 @@ class CloneAgent:
         # Setup Langfuse handler for this run
         langfuse_handler = setup_clone_langfuse_handler(
             template_id=self.context.template_id,
-            url=url
+            url=url,
+            trace_id=self.context.langfuse_trace_id,
         )
         
         yield ("status", {

@@ -10,7 +10,8 @@ import secrets
 from src.database.client import connect_db, disconnect_db
 from src.middleware import SecurityHeadersMiddleware
 from src.routers import health, projects, users, payments, generation, extension, components, admin_scrapes, admin_library
-from src.services.pubsub import PostgresPubSub
+from src.services.pubsub import RedisPubSub
+from src.database.redis import redis_client
 from src.utils.logging import configure_logging, get_logger, bind_log_context, reset_log_context
 from src.config.settings import Config
 
@@ -152,7 +153,8 @@ async def startup():
 @app.on_event("shutdown")
 async def shutdown():
     await disconnect_db()
-    await PostgresPubSub.close_pool()
+    await RedisPubSub.close()
+    await redis_client.close()
 
 # Include Routers
 app.include_router(health.router)
