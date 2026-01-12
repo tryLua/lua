@@ -366,4 +366,3 @@ DeepAgents also provides these file tools via StateBackend:
 - glob: Find files by pattern
 - grep: Search file contents
 - execute: Run shell commands (if sandbox backend)
-(.venv) mugilansakthivel@Mugilans-MacBook-Pro api % 
