@@ -8,6 +8,7 @@ Provides automatic state persistence for agent execution with:
 """
 import asyncio
 import logging
+import os
 from typing import Optional
 from urllib.parse import parse_qsl, urlencode
 
@@ -18,6 +19,24 @@ from psycopg_pool import AsyncConnectionPool
 from src.config.settings import Config
 
 logger = logging.getLogger(__name__)
+
+
+def _get_int(key: str, default: int) -> int:
+    """Get int from env with default."""
+    val = os.environ.get(key)
+    if val:
+        try:
+            return int(val)
+        except ValueError:
+            pass
+    return default
+
+
+# Pool configuration - keep LOW for Cloud SQL shared connection limits
+# Cloud SQL small tier: ~100 max connections total across ALL instances
+# With 5 Cloud Run instances, each should use at most ~15-20 connections
+CHECKPOINTER_POOL_MIN_SIZE = _get_int("CHECKPOINTER_POOL_MIN_SIZE", 1)
+CHECKPOINTER_POOL_MAX_SIZE = _get_int("CHECKPOINTER_POOL_MAX_SIZE", 3)
 
 _lock = asyncio.Lock()
 
@@ -136,8 +155,8 @@ async def _ensure_pool_unlocked(database_url: str) -> AsyncConnectionPool:
     pool = AsyncConnectionPool(
         database_url,
         open=False,
-        min_size=1,
-        max_size=8,
+        min_size=CHECKPOINTER_POOL_MIN_SIZE,
+        max_size=CHECKPOINTER_POOL_MAX_SIZE,
         kwargs={
             "autocommit": True,
             "prepare_threshold": 0,

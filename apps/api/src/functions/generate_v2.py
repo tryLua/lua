@@ -24,6 +24,7 @@ from src.database.client import db
 from src.database.redis import redis_client
 from src.database.checkpointer import get_checkpointer, get_thread_id
 from src.sandbox.manager import SandboxManager
+from src.services.langfuse_trace_id import make_langfuse_trace_id
 
 from src.functions.model_input import build_user_messages
 
@@ -130,6 +131,7 @@ async def generate_code_v2(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    job_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Clean code generation using the new streaming library.
@@ -490,7 +492,11 @@ async def generate_code_v2(
     checkpointer = await get_checkpointer()
     
     # Create agent with checkpointer (automatic persistence!)
-    agent = DeepAgent(model_id=model_id, checkpointer=checkpointer)
+    if job_id:
+        langfuse_trace_id = make_langfuse_trace_id("job", job_id)
+    else:
+        langfuse_trace_id = None
+    agent = DeepAgent(model_id=model_id, checkpointer=checkpointer, langfuse_trace_id=langfuse_trace_id)
     
     # Generate thread_id for checkpoint versioning
     thread_id = None
@@ -644,6 +650,7 @@ async def generate_code(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    job_id: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Compatibility wrapper that yields dict events like the old generate.py.
@@ -658,6 +665,7 @@ async def generate_code(
         conversation_history=conversation_history,
         model_id=model_id,
         selected_components=selected_components,
+        job_id=job_id,
     ):
         # Parse SSE string back to dict
         # SSE format: "event: {type}\ndata: {json}\n\n"

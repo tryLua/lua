@@ -25,8 +25,10 @@ from typing import Optional, AsyncGenerator, Dict, Any, List
 
 from prisma import Json
 from src.database.client import db
-from src.services.pubsub import PostgresPubSub, publish_job_event
+from src.services.pubsub import RedisPubSub, publish_job_event
 from src.services.points import PointsService, InsufficientCreditsError
+from src.services.langfuse_usage import fetch_trace_totals_with_retry
+from src.services.langfuse_trace_id import make_langfuse_trace_id
 from src.functions.generate_v2 import generate_code
 from src.config.models import get_model_for_user
 from src.config.pricing import calculate_credits
@@ -80,7 +82,7 @@ class JobService:
     
     def __init__(self):
         self.db = db
-        self.pubsub = PostgresPubSub
+        self.pubsub = RedisPubSub
         # Best-effort in-process task registry (dev/single-worker). Allows immediate cancellation.
         # In multi-worker deployments, DB flagging still works; task cancellation may be a no-op.
         self._running_tasks: Dict[str, asyncio.Task] = {}
@@ -250,7 +252,9 @@ class JobService:
             where={"id": job_id},
             data={
                 "status": "RUNNING",
-                "startedAt": datetime.now(timezone.utc)
+                "startedAt": datetime.now(timezone.utc),
+                # Deterministic per-job trace ID (lets us fetch authoritative tokens/cost from Langfuse later)
+                "langfuseTraceId": make_langfuse_trace_id("job", job_id),
             }
         )
         
@@ -584,7 +588,8 @@ class JobService:
                 user_id=job.userId,
                 conversation_history=job.conversationHistory,
                 model_id=model_config.id,
-                selected_components=selected_components_enriched
+                selected_components=selected_components_enriched,
+                job_id=job_id,
             ):
                 # Check if job was cancelled (fetch full job, Prisma Python doesn't support select)
                 cancelled_job = await self.db.job.find_unique(where={"id": job_id})
@@ -892,6 +897,31 @@ class JobService:
             where={"id": job_id},
             data={"currentStep": text[:100] if text else None}
         )
+
+    async def _sync_langfuse_usage(self, job_id: str) -> None:
+        # Best-effort: sync authoritative usage/cost from Langfuse into DB (non-billing).
+        try:
+            trace_id = make_langfuse_trace_id("job", job_id)
+            totals = await fetch_trace_totals_with_retry(trace_id)
+            if totals is not None and (
+                totals.cost_usd > 0 or totals.input_tokens > 0 or totals.output_tokens > 0
+            ):
+                await self.db.job.update(
+                    where={"id": job_id},
+                    data={
+                        "langfuseInputTokens": int(totals.input_tokens),
+                        "langfuseOutputTokens": int(totals.output_tokens),
+                        "langfuseCostUsd": float(totals.cost_usd),
+                        "langfuseSyncedAt": datetime.now(timezone.utc),
+                    },
+                )
+        except Exception as e:
+            # Non-fatal: if Langfuse usage sync fails, continue without blocking job completion.
+            logger.warning(
+                "Failed to sync job Langfuse usage (non-fatal)",
+                extra={"job_id": job_id, "error": str(e)},
+                exc_info=True,
+            )
     
     async def _complete_job(
         self, job_id: str, reservation: dict, ps: PointsService,
@@ -931,9 +961,11 @@ class JobService:
                 "outputTokens": output_tokens,
                 "creditsUsed": credits_used,
                 "billingStatus": "FINALIZED",
-                "progress": 100
+                "progress": 100,
             }
         )
+
+        await self._sync_langfuse_usage(job_id)
         
         await self._publish_event(job_id, "billing_final", {
             "credits_charged": credits_used,
@@ -990,6 +1022,8 @@ class JobService:
                 "outputTokens": output_tokens
             }
         )
+
+        await self._sync_langfuse_usage(job_id)
         
         await self._publish_event(job_id, "failed", {"error": error}, persist=True)
         logger.warning("Job failed", extra={"job_id": job_id, "error": error[:200]})
@@ -1050,6 +1084,8 @@ class JobService:
                 "outputTokens": output_tokens
             }
         )
+
+        await self._sync_langfuse_usage(job_id)
         
         await self._publish_event(job_id, "cancelled", {}, persist=True)
         logger.info("Job cancelled", extra={"job_id": job_id})

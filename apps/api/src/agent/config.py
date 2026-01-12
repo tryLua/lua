@@ -285,7 +285,7 @@ def create_llm(
     raise ValueError(f"Unsupported provider kind: {provider_kind}")
 
 
-def setup_langfuse_tracing():
+def setup_langfuse_tracing(*, trace_id: str | None = None):
     """
     Initialize Langfuse tracing if credentials are configured.
     
@@ -311,6 +311,30 @@ def setup_langfuse_tracing():
         from langfuse import Langfuse
         from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
 
+        # Langfuse v3 expects trace_id to be 32 lowercase hex chars.
+        try:
+            from src.services.langfuse_trace_id import is_valid_langfuse_trace_id
+
+            if trace_id and not is_valid_langfuse_trace_id(trace_id):
+                logger.warning(
+                    "Invalid Langfuse trace_id provided; ignoring",
+                    extra={"trace_id": trace_id},
+                )
+                trace_id = None
+        except ImportError as e:
+            # Best-effort: if validation helper isn't importable, don't break tracing.
+            logger.debug(
+                "Langfuse trace_id validation helper not available; skipping validation",
+                extra={"error": str(e)},
+            )
+        except Exception as e:
+            # Best-effort: don't break tracing if validation logic fails unexpectedly.
+            logger.warning(
+                "Langfuse trace_id validation failed; skipping validation",
+                extra={"error": str(e)},
+                exc_info=True,
+            )
+
         # Initialize the Langfuse client singleton (reads from env vars)
         # This ensures the client is properly configured before creating handlers
         Langfuse(
@@ -320,9 +344,13 @@ def setup_langfuse_tracing():
         )
         
         # Create the callback handler - it will inherit the client configuration
-        handler = LangfuseCallbackHandler()
+        trace_context = {"trace_id": trace_id} if trace_id else None
+        handler = LangfuseCallbackHandler(trace_context=trace_context)
         
-        logger.info("Langfuse tracing enabled (v3)", extra={"base_url": base_url})
+        logger.info(
+            "Langfuse tracing enabled (v3)",
+            extra={"base_url": base_url, "trace_id": trace_id},
+        )
         return handler
 
     except ImportError:
@@ -335,7 +363,15 @@ def setup_langfuse_tracing():
             else:
                 handler = LangfuseCallbackHandler(public_key, secret_key)
 
-            logger.info("Langfuse tracing enabled (v2)")
+            # Best-effort: older handlers may allow setting trace_id as an attribute.
+            if trace_id:
+                try:
+                    handler.trace_id = trace_id
+                except AttributeError:
+                    # Some older Langfuse v2 handlers do not expose a trace_id attribute.
+                    logger.debug("Langfuse v2 handler does not support trace_id attribute")
+
+            logger.info("Langfuse tracing enabled (v2)", extra={"trace_id": trace_id})
             return handler
         except Exception as e:
             logger.warning("Langfuse v2 setup failed", extra={"error": str(e)})
