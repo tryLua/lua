@@ -1,8 +1,44 @@
+import { useNavigate } from "react-router";
 import { Check } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { tokens } from "~/styles/tokens";
+import { authClient } from "~/utils/auth-client";
+import { billingApi } from "~/api/endpoints/billing";
+import { logger } from "~/utils/logger";
 
 export default function Pricing() {
+  const navigate = useNavigate();
+  const { data: session } = authClient.useSession();
+
+  const handleUpgrade = async () => {
+    if (!session) {
+      navigate("/login?redirectTo=/#pricing");
+      return;
+    }
+
+    try {
+      const { checkout_url } = await billingApi.createProCheckout({
+        user_id: session.user.id,
+      });
+      if (checkout_url) {
+        window.location.href = checkout_url;
+      }
+    } catch (err) {
+      logger.error("Failed to create checkout", { error: err });
+      // Redirect to billing page as fallback if direct checkout fails
+      navigate("/billing");
+    }
+  };
+
+  const handleFreeStart = () => {
+    if (!session) {
+      navigate("/login");
+    } else {
+      navigate("/");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
   return (
     <section className={cn("w-full px-4 py-20 pb-24")}>
       <div className="mx-auto max-w-5xl">
@@ -79,11 +115,13 @@ export default function Pricing() {
 
             <ul className="mb-6 flex-1 space-y-3">
               {[
-                "40 monthly credits",
+                "50 credits per month",
+                "Premium AI model",
                 "Private projects",
                 "Code export",
-                "Custom domain",
-                "Priority features",
+                "Unlimited projects",
+                "Priority support",
+                "Buy more credits",
               ].map((item) => (
                 <li
                   key={item}
@@ -98,7 +136,10 @@ export default function Pricing() {
               ))}
             </ul>
 
-            <button className="w-full cursor-pointer bg-blue-600 px-4 py-3 text-xs font-medium tracking-wider text-white uppercase transition-all hover:bg-blue-700">
+            <button
+              onClick={handleUpgrade}
+              className="w-full cursor-pointer bg-blue-600 px-4 py-3 text-xs font-medium tracking-wider text-white uppercase transition-all hover:bg-blue-700"
+            >
               Upgrade Now
             </button>
           </div>
@@ -138,12 +179,17 @@ export default function Pricing() {
                   tokens.colors.text.secondary,
                 )}
               >
-                10 credits. Public projects only.
+                2 credits per week. Public projects only.
               </p>
             </div>
 
             <ul className="mb-6 flex-1 space-y-3">
-              {["10 credits", "Public projects only"].map((item) => (
+              {[
+                "2 credits per week",
+                "Basic AI model",
+                "1 project",
+                "Community support",
+              ].map((item) => (
                 <li
                   key={item}
                   className={cn(
@@ -163,6 +209,7 @@ export default function Pricing() {
             </ul>
 
             <button
+              onClick={handleFreeStart}
               className={cn(
                 "w-full cursor-pointer border px-4 py-3 text-xs font-medium tracking-wider uppercase transition-all",
                 tokens.colors.border.subtle,

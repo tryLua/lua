@@ -22,6 +22,8 @@ export default function AdminComponentPreview() {
   const { data: session, isPending } = authClient.useSession();
 
   const [loading, setLoading] = useState(true);
+  const [adminChecking, setAdminChecking] = useState(true);
+  const [adminAllowed, setAdminAllowed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [offlineHtml, setOfflineHtml] = useState<string>("");
 
@@ -36,6 +38,24 @@ export default function AdminComponentPreview() {
 
   useEffect(() => {
     if (loading) return;
+    const verifyAdmin = async () => {
+      setAdminChecking(true);
+      try {
+        const res = await fetch("/api/admin/library/website-templates?limit=1");
+        if (res.status === 403) {
+          navigate("/");
+          return;
+        }
+        setAdminAllowed(true);
+      } finally {
+        setAdminChecking(false);
+      }
+    };
+    verifyAdmin();
+  }, [loading, navigate]);
+
+  useEffect(() => {
+    if (loading || adminChecking || !adminAllowed) return;
     if (!componentId) return;
 
     const run = async () => {
@@ -56,20 +76,17 @@ export default function AdminComponentPreview() {
     };
 
     void run();
-  }, [loading, componentId]);
+  }, [loading, adminChecking, adminAllowed, componentId]);
 
-  if (loading) {
+  if (loading || adminChecking) {
     return (
-      <div
-        className={cn(
-          "flex min-h-screen items-center justify-center",
-          tokens.colors.background.root,
-        )}
-      >
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
+      <div className="flex h-screen w-screen items-center justify-center bg-black">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/10 border-t-white/40" />
       </div>
     );
   }
+
+  if (!adminAllowed) return null;
 
   return (
     <div className={cn("min-h-screen", tokens.colors.background.root)}>
