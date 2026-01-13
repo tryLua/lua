@@ -5,12 +5,16 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useLocation,
 } from "react-router";
+import { useEffect } from "react";
 
 import type { Route } from "./+types/root";
 import "./app.css";
 import { ToastProvider, Toaster } from "~/components/ui/toast";
 import NotFound from "./routes/not-found";
+import { identifyUser, trackPageView } from "~/lib/posthog";
+import { authClient } from "~/utils/auth-client";
 
 export const links: Route.LinksFunction = () => [
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -47,6 +51,29 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  const location = useLocation();
+  const { data: session } = authClient.useSession();
+
+  // Identify user when session is available
+  useEffect(() => {
+    if (session?.user) {
+      identifyUser(session.user.id, {
+        email: session.user.email,
+        name: session.user.name,
+        // Add any other user properties you want to track
+      });
+    }
+  }, [session?.user]);
+
+  // Track page views with PostHog
+  useEffect(() => {
+    trackPageView({
+      path: location.pathname,
+      // You can add custom properties here
+      logged_in: !!session?.user,
+    });
+  }, [location.pathname, session?.user]);
+
   return <Outlet />;
 }
 

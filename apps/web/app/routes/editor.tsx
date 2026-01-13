@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { projectsApi } from "~/api/endpoints/projects";
 import type { ProjectFile } from "~/api/types";
 import { authClient } from "~/utils/auth-client";
+import { trackEvent } from "~/lib/posthog";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -22,6 +23,13 @@ export default function Editor() {
 
   // Get session for triggering file refetch
   const { data: session } = authClient.useSession();
+
+  // Track editor opened
+  useEffect(() => {
+    trackEvent("editor_opened", {
+      has_project: !!projectId,
+    });
+  }, [projectId]);
 
   // Fetch existing files if projectId is present
   // Refetch when session loads to ensure auth is ready for API calls

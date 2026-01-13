@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { LogOut, Settings, CreditCard, User, ChevronDown } from "lucide-react";
 import { Link } from "react-router";
+import { resetUser } from "~/lib/posthog";
 
 interface UserProfileProps {
   user: {
@@ -96,6 +97,7 @@ export default function UserProfile({ user, onLogout }: UserProfileProps) {
 
           <button
             onClick={() => {
+              resetUser(); // Reset PostHog user on logout
               onLogout();
               setIsOpen(false);
             }}
