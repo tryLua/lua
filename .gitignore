@@ -34,7 +34,5 @@ npm-debug.log*
 *.db
 *.sqlite
 
-# Prisma
-apps/api/prisma/migrations/
-apps/web/prisma/migrations/
+# Prisma migrations MUST be versioned so production can run `prisma migrate deploy`.
 github-sa-key.json
