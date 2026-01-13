@@ -1,5 +1,6 @@
 import { type ActionFunctionArgs } from "react-router";
 import { auth } from "~/utils/auth";
+import { trackEvent } from "~/lib/posthog";
 
 export async function action({ request }: ActionFunctionArgs) {
   const session = await auth.api.getSession({ headers: request.headers });
@@ -69,6 +70,13 @@ export async function action({ request }: ActionFunctionArgs) {
 
     const job = (await jobRes.json()) as { job_id: string };
 
+    // Track generation started
+    trackEvent("generation_started", {
+      prompt_length: prompt.length,
+      job_id: job.job_id,
+      project_id: project.id,
+    });
+
     // 3) Stream job events directly (no local parsing)
     const streamRes = await fetch(
       `${engineUrl}/api/jobs/${job.job_id}/stream`,
@@ -95,6 +103,10 @@ export async function action({ request }: ActionFunctionArgs) {
       },
     });
   } catch (error) {
+    // Track generation error
+    trackEvent("generation_failed", {
+      error: error instanceof Error ? error.message : "Unknown error",
+    });
     return new Response("Internal server error", { status: 500 });
   }
 }
