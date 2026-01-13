@@ -123,10 +123,10 @@ def get_plans() -> dict[Plan, PlanConfig]:
             features=_get_features("PRO_FEATURES", [
                 "50 credits/month",
                 "Premium AI model",
+                "Private projects",
+                "Code export",
                 "Unlimited projects",
                 "Priority support",
-                "Export to GitHub",
-                "Custom domains",
                 "Buy more credits",
             ])
         ),

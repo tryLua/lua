@@ -159,14 +159,6 @@ export default function Home() {
     });
   };
 
-  if (isPending) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-black">
-        <Loader2 className="h-8 w-8 animate-spin text-neutral-500" />
-      </div>
-    );
-  }
-
   const displayedProjects = showAllProjects ? projects : projects.slice(0, 6);
 
   return (
@@ -176,11 +168,11 @@ export default function Home() {
       <HomeInput />
 
       {/* Show projects grid for authenticated users */}
-      {session?.user && (
+      {(session?.user || isPending) && (
         <div className="mx-auto max-w-5xl px-6 py-16" id="your-projects">
           <div className="mb-8 flex items-center justify-between px-2">
             <h2 className="text-2xl font-light text-white">Your Projects</h2>
-            {projects.length > 6 && (
+            {projects.length > 6 && !isPending && (
               <button
                 onClick={() => setShowAllProjects(!showAllProjects)}
                 className="inline-flex h-8 items-center gap-2 border border-neutral-800 bg-neutral-900 px-3 text-sm font-medium text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
@@ -195,9 +187,24 @@ export default function Home() {
             )}
           </div>
 
-          {isLoadingProjects ? (
-            <div className="flex items-center justify-center py-20">
-              <Loader2 className="h-6 w-6 animate-spin text-neutral-500" />
+          {isPending || isLoadingProjects ? (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3">
+              {[...Array(3)].map((_, i) => (
+                <div
+                  key={i}
+                  className="flex min-h-[190px] animate-pulse flex-col border border-neutral-800 bg-neutral-900/40 p-5"
+                >
+                  <div className="mb-4 flex items-start justify-between">
+                    <div className="h-10 w-10 border border-neutral-800 bg-neutral-950" />
+                    <div className="mt-1 h-3 w-16 rounded-sm bg-neutral-800" />
+                  </div>
+                  <div className="mb-3 h-6 w-3/4 rounded-sm bg-neutral-800" />
+                  <div className="space-y-2">
+                    <div className="h-3.5 w-full rounded-sm bg-neutral-800/60" />
+                    <div className="h-3.5 w-[90%] rounded-sm bg-neutral-800/60" />
+                  </div>
+                </div>
+              ))}
             </div>
           ) : projects.length === 0 ? (
             <div className="border border-neutral-800 bg-neutral-900/50 p-12 text-center">
@@ -207,30 +214,32 @@ export default function Home() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3">
               {displayedProjects.map((project) => (
                 <Link
                   key={project.id}
                   to={`/editor?projectId=${project.id}`}
-                  className="group border border-neutral-800 bg-neutral-900/50 p-4 transition-all hover:border-neutral-700 hover:bg-neutral-800/50"
+                  className="group relative flex min-h-[190px] flex-col border border-neutral-800 bg-neutral-900/40 p-5 transition-all duration-300 hover:border-blue-500/30 hover:bg-neutral-800/60 hover:shadow-[0_0_20px_rgba(59,130,246,0.1)]"
                 >
-                  <div className="mb-3 flex items-start justify-between">
-                    <div className="border border-neutral-800 bg-neutral-900 p-2 transition-colors group-hover:border-neutral-700 group-hover:bg-neutral-800">
-                      <Folder className="h-4 w-4 text-blue-400" />
+                  <div className="mb-4 flex items-start justify-between">
+                    <div className="flex h-10 w-10 items-center justify-center border border-neutral-800 bg-neutral-950 transition-colors group-hover:border-blue-500/50 group-hover:bg-neutral-900">
+                      <Folder className="h-5 w-5 text-blue-400" />
                     </div>
-                    <span className="flex items-center gap-1 text-[10px] font-light text-neutral-500">
+                    <span className="flex items-center gap-1.5 text-[10px] tracking-wider text-neutral-500 uppercase">
                       <Clock className="h-3 w-3" />
                       {formatRelativeTime(project.updatedAt)}
                     </span>
                   </div>
-                  <h3 className="mb-1.5 truncate text-base font-medium text-white">
+                  <h3 className="mb-2 truncate text-base font-medium text-white group-hover:text-blue-400">
                     {project.name}
                   </h3>
                   {project.description && (
-                    <p className="line-clamp-2 text-xs leading-relaxed font-light text-neutral-500">
+                    <p className="line-clamp-2 text-xs leading-relaxed font-light text-neutral-400">
                       {project.description}
                     </p>
                   )}
+                  {/* Subtle decorative element */}
+                  <div className="absolute right-0 bottom-0 h-12 w-12 translate-x-4 translate-y-4 rounded-full bg-blue-500/5 opacity-0 blur-2xl transition-opacity group-hover:opacity-100" />
                 </Link>
               ))}
             </div>
@@ -239,10 +248,10 @@ export default function Home() {
       )}
 
       {/* Show marketing content for non-authenticated users */}
-      {!session?.user && (
+      {!session?.user && !isPending && (
         <>
           <Manifesto />
-          <ExtensionBanner />
+          {/* <ExtensionBanner /> */}
           <Pricing />
         </>
       )}

@@ -138,9 +138,9 @@ export default function HomeInput() {
     >
       <div className="w-full max-w-2xl space-y-8">
         <h1 className="mb-6 text-center font-serif text-5xl font-light text-white">
-          Build landing pages that feel <br />{" "}
+          AI-powered sites that finally <br />{" "}
           <span className="bg-linear-to-tl from-blue-300 to-blue-800 bg-clip-text text-transparent">
-            uniquely yours.
+            look human.
           </span>
         </h1>
 

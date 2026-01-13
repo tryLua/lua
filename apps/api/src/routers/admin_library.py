@@ -382,6 +382,9 @@ async def list_website_templates(
           cardinality(COALESCE("tags", ARRAY[]::text[])) AS "tagsCount",
           cardinality(COALESCE("industries", ARRAY[]::text[])) AS "industriesCount",
           (SELECT COUNT(*)::int FROM "website_template_components" WHERE "websiteTemplateId" = "website_templates"."id") AS "componentsCount",
+          "cloneLangfuseInputTokens",
+          "cloneLangfuseOutputTokens",
+          "cloneLangfuseCostUsd",
           {similarity_select},
           "createdAt"
         FROM "website_templates"
@@ -424,6 +427,9 @@ async def list_website_templates(
                 "tagsCount": int(r.get("tagsCount") or 0),
                 "industriesCount": int(r.get("industriesCount") or 0),
                 "componentsCount": int(r.get("componentsCount") or 0),
+                "cloneInputTokens": int(r.get("cloneLangfuseInputTokens") or 0),
+                "cloneOutputTokens": int(r.get("cloneLangfuseOutputTokens") or 0),
+                "cloneCostUsd": float(r.get("cloneLangfuseCostUsd") or 0.0),
                 "similarity": r.get("similarity"),
                 "createdAt": r.get("createdAt"),
             }
@@ -441,6 +447,22 @@ async def list_website_templates(
 async def website_template_stats(admin=Depends(require_admin)):
     # Keep this cheap-ish: count + small sample for domain/theme/style aggregations.
     total = await db.websitetemplate.count()
+    
+    # Calculate global totals for token tracking
+    aggregate_row = await db.query_raw(
+        '''
+        SELECT 
+            SUM("cloneLangfuseInputTokens")::bigint as total_input,
+            SUM("cloneLangfuseOutputTokens")::bigint as total_output,
+            SUM("cloneLangfuseCostUsd")::float8 as total_cost
+        FROM "website_templates"
+        '''
+    )
+    agg = (aggregate_row[0] if aggregate_row else {})
+    total_input = int(agg.get("total_input") or 0)
+    total_output = int(agg.get("total_output") or 0)
+    total_cost = float(agg.get("total_cost") or 0.0)
+
     rows = await db.query_raw(
         '''
         SELECT "sourceUrl", "theme", "style", "tags", "industries"
@@ -470,6 +492,9 @@ async def website_template_stats(admin=Depends(require_admin)):
     return {
         "totalTemplates": total,
         "sampled": len(rows),
+        "totalInputTokens": total_input,
+        "totalOutputTokens": total_output,
+        "totalCostUsd": total_cost,
         "distinctDomainsApprox": len(set(domains)),
         "topDomains": [{"domain": d, "count": c} for d, c in domain_counts],
         "topThemes": [{"theme": t, "count": c} for t, c in theme_counts],

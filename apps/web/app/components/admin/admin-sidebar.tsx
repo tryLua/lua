@@ -12,6 +12,11 @@ import { cn } from "~/lib/utils";
 
 const NAV_ITEMS = [
   {
+    label: "Overview",
+    href: "/admin",
+    icon: LayoutDashboard,
+  },
+  {
     label: "Scrapes",
     href: "/admin/scrapes",
     icon: Database,
@@ -41,7 +46,10 @@ export function AdminSidebar() {
             </div>
             <nav className="space-y-1">
               {NAV_ITEMS.map((item) => {
-                const isActive = location.pathname.startsWith(item.href);
+                const isActive =
+                  item.href === "/admin"
+                    ? location.pathname === "/admin"
+                    : location.pathname.startsWith(item.href);
                 const Icon = item.icon;
 
                 return (
