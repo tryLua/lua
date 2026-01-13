@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { useSearchParams, useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { authClient } from "../utils/auth-client";
 import { PointsDisplay } from "../components/points-display";
 import { BillingCard } from "../components/billing-card";
 import Navbar from "../components/navbar";
 import Footer from "../components/footer";
+import { trackEvent } from "~/lib/posthog";
 
 export function meta() {
   return [
@@ -18,6 +19,12 @@ export default function Billing() {
   const [loading, setLoading] = useState(true);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const trackedRef = useRef({
+    pageViewed: false,
+    subscriptionPaymentTracked: false,
+    creditsTopupTracked: false,
+  });
 
   // Check for payment success/failure
   const paymentStatus = searchParams.get("payment");
@@ -37,7 +44,42 @@ export default function Billing() {
 
     setUser(session.user);
     setLoading(false);
-  }, [session, isPending, navigate]);
+
+    // Track page visit once
+    if (!trackedRef.current.pageViewed) {
+      trackEvent("billing_page_viewed");
+      trackedRef.current.pageViewed = true;
+    }
+
+    // Track payment/topup success once per mount, then clear query params
+    let shouldCleanParams = false;
+
+    if (
+      paymentStatus === "success" &&
+      !trackedRef.current.subscriptionPaymentTracked
+    ) {
+      trackEvent("subscription_payment_success");
+      trackedRef.current.subscriptionPaymentTracked = true;
+      shouldCleanParams = true;
+    }
+
+    if (topupStatus === "success" && !trackedRef.current.creditsTopupTracked) {
+      trackEvent("credits_topup_success");
+      trackedRef.current.creditsTopupTracked = true;
+      shouldCleanParams = true;
+    }
+
+    if (shouldCleanParams) {
+      const nextSearchParams = new URLSearchParams(searchParams);
+      nextSearchParams.delete("payment");
+      nextSearchParams.delete("topup");
+
+      const nextSearch = nextSearchParams.toString();
+      navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, {
+        replace: true,
+      });
+    }
+  }, [session, isPending, navigate, paymentStatus, topupStatus]);
 
   if (loading) {
     return (

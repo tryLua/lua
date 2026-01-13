@@ -12,7 +12,7 @@ export default function AppLayout() {
   const location = useLocation();
 
   // Hide banner on admin routes
-  const isAdminRoute = location.pathname.startsWith("/admin");
+  const isAdminRoute = location.pathname.startsWith("/console");
 
   return (
     <>

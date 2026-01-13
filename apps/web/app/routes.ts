@@ -10,17 +10,20 @@ export default [
   layout("routes/_layout.tsx", [
     index("routes/home.tsx"),
     route("editor", "routes/editor.tsx"),
-    route("admin", "routes/admin.tsx"),
-    route("admin/scrapes", "routes/admin.scrapes.tsx"),
+    route("console", "routes/admin.tsx"),
+    route("console/scrapes", "routes/admin.scrapes.tsx"),
     route(
-      "admin/clone-monitor/:runId",
+      "console/clone-monitor/:runId",
       "routes/admin.clone-monitor.$runId.tsx",
     ),
-    route("admin/templates", "routes/admin.templates.tsx"),
-    route("admin/templates/preview/:id", "routes/admin.templates.preview.tsx"),
-    route("admin/components", "routes/admin.components.tsx"),
+    route("console/templates", "routes/admin.templates.tsx"),
     route(
-      "admin/components/preview/:id",
+      "console/templates/preview/:id",
+      "routes/admin.templates.preview.tsx",
+    ),
+    route("console/components", "routes/admin.components.tsx"),
+    route(
+      "console/components/preview/:id",
       "routes/admin.components.preview.tsx",
     ),
     route("settings", "routes/settings.tsx"),

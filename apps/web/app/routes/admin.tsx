@@ -18,7 +18,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   // Basic admin check - optional but good to have if we have a way to check on server
   // For now we redirect to templates which performs its own admin check
-  return redirect("/admin/templates");
+  return redirect("/console/templates");
 }
 
 export default function AdminIndex() {
