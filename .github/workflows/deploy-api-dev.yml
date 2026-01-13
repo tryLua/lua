@@ -85,7 +85,7 @@ jobs:
               --image "${IMAGE}" \
               --command python \
               --args="-m,prisma,migrate,deploy" \
-              --set-env-vars DATABASE_URL="${{ secrets.DATABASE_URL_DEV }}" \
+              --set-env-vars DATABASE_URL="${{ secrets.DATABASE_URL_DEV }}",DIRECT_URL="${{ secrets.DATABASE_URL_DEV }}" \
               --set-cloudsql-instances "${{ secrets.CLOUD_SQL_CONNECTION_NAME }}" \
               --vpc-connector "${{ env.VPC_CONNECTOR }}" \
               --vpc-egress private-ranges-only
@@ -95,7 +95,7 @@ jobs:
               --image "${IMAGE}" \
               --command python \
               --args="-m,prisma,migrate,deploy" \
-              --set-env-vars DATABASE_URL="${{ secrets.DATABASE_URL_DEV }}" \
+              --set-env-vars DATABASE_URL="${{ secrets.DATABASE_URL_DEV }}",DIRECT_URL="${{ secrets.DATABASE_URL_DEV }}" \
               --set-cloudsql-instances "${{ secrets.CLOUD_SQL_CONNECTION_NAME }}" \
               --vpc-connector "${{ env.VPC_CONNECTOR }}" \
               --vpc-egress private-ranges-only \
