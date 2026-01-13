@@ -1,0 +1,23 @@
+import { Outlet, useLoaderData, useLocation } from "react-router";
+import TopBanner from "~/components/top-banner";
+
+export async function loader() {
+  return {
+    announcement: process.env.ANNOUNCEMENT_BANNER || "",
+  };
+}
+
+export default function AppLayout() {
+  const { announcement } = useLoaderData<typeof loader>();
+  const location = useLocation();
+
+  // Hide banner on admin routes
+  const isAdminRoute = location.pathname.startsWith("/admin");
+
+  return (
+    <>
+      {!isAdminRoute && <TopBanner text={announcement} />}
+      <Outlet />
+    </>
+  );
+}

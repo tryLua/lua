@@ -436,29 +436,14 @@ export default function AdminCloneMonitor() {
 
   if (loading || isPending) {
     return (
-      <AdminShell isLoading={true}>
-        <div className="flex h-full items-center justify-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
-        </div>
-      </AdminShell>
+      <div className="flex h-screen w-screen items-center justify-center bg-black">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/10 border-t-white/40" />
+      </div>
     );
   }
 
   if (!adminAllowed) {
-    return (
-      <AdminShell isLoading={false}>
-        <div className="flex h-full items-center justify-center">
-          <div className="text-center">
-            <h2 className="mb-2 text-xl font-light text-white">
-              Access Restricted
-            </h2>
-            <p className="text-sm text-neutral-500">
-              You do not have permission to view this page.
-            </p>
-          </div>
-        </div>
-      </AdminShell>
-    );
+    return null;
   }
 
   const selectedComponent = components.find(

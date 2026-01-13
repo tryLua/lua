@@ -32,12 +32,18 @@ type TemplateRow = {
   tagsCount: number;
   industriesCount: number;
   componentsCount: number;
+  cloneInputTokens: number;
+  cloneOutputTokens: number;
+  cloneCostUsd: number;
   similarity?: number | null;
   createdAt: string;
 };
 
 type Stats = {
   totalTemplates: number;
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
+  totalCostUsd?: number;
   distinctDomainsApprox: number;
   topDomains: { domain: string; count: number }[];
   topThemes: { theme: string; count: number }[];
@@ -396,29 +402,14 @@ export default function AdminTemplates() {
 
   if (loading || adminChecking) {
     return (
-      <AdminShell isLoading={true}>
-        <div className="flex h-full items-center justify-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
-        </div>
-      </AdminShell>
+      <div className="flex h-screen w-screen items-center justify-center bg-black">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/10 border-t-white/40" />
+      </div>
     );
   }
 
   if (!adminAllowed) {
-    return (
-      <AdminShell isLoading={false}>
-        <div className="flex h-full items-center justify-center">
-          <div className="text-center">
-            <h2 className="mb-2 text-xl font-light text-white">
-              Access Restricted
-            </h2>
-            <p className="text-sm text-neutral-500">
-              You do not have permission to view this page.
-            </p>
-          </div>
-        </div>
-      </AdminShell>
-    );
+    return null;
   }
 
   return (
@@ -443,7 +434,7 @@ export default function AdminTemplates() {
         </div>
       ) : null}
 
-      <div className="mb-8 grid gap-4 border border-neutral-800 bg-neutral-900/50 p-6 md:grid-cols-4">
+      <div className="mb-8 grid gap-4 border border-neutral-800 bg-neutral-900/50 p-6 md:grid-cols-5">
         <div>
           <div className="text-xs font-light text-neutral-400">
             Total templates
@@ -454,29 +445,38 @@ export default function AdminTemplates() {
         </div>
         <div>
           <div className="text-xs font-light text-neutral-400">
-            Distinct domains (sampled)
+            Total Input Tokens
+          </div>
+          <div className="mt-1 text-lg font-light text-green-400">
+            {stats?.totalInputTokens
+              ? `${(stats.totalInputTokens / 1000).toFixed(1)}k`
+              : "—"}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs font-light text-neutral-400">
+            Total Output Tokens
+          </div>
+          <div className="mt-1 text-lg font-light text-blue-400">
+            {stats?.totalOutputTokens
+              ? `${(stats.totalOutputTokens / 1000).toFixed(1)}k`
+              : "—"}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs font-light text-neutral-400">
+            Total Clone Cost
+          </div>
+          <div className="mt-1 text-lg font-light text-yellow-400">
+            {stats?.totalCostUsd ? `$${stats.totalCostUsd.toFixed(2)}` : "—"}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs font-light text-neutral-400">
+            Distinct domains
           </div>
           <div className="mt-1 text-lg font-light text-white">
             {stats?.distinctDomainsApprox ?? "—"}
-          </div>
-        </div>
-        <div className="md:col-span-2">
-          <div className="text-xs font-light text-neutral-400">
-            Top domains (sample)
-          </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {(stats?.topDomains || []).slice(0, 8).map((d) => (
-              <button
-                key={d.domain}
-                onClick={() => setDomain(d.domain)}
-                className="border border-neutral-800 bg-black px-2 py-1 text-xs font-light text-neutral-300 transition-colors hover:border-neutral-600"
-              >
-                {d.domain} ({d.count})
-              </button>
-            ))}
-            {!stats?.topDomains?.length ? (
-              <span className="text-xs text-neutral-500">—</span>
-            ) : null}
           </div>
         </div>
       </div>
@@ -795,6 +795,8 @@ export default function AdminTemplates() {
                   <th className="py-2 pr-3 font-light">Domain</th>
                   <th className="py-2 pr-3 font-light">AI</th>
                   <th className="py-2 pr-3 font-light">Desc</th>
+                  <th className="py-2 pr-3 font-light">Cost</th>
+                  <th className="py-2 pr-3 font-light">Tokens</th>
                   <th className="py-2 pr-3 font-light">Components</th>
                   <th className="py-2 pr-3 font-light">Created</th>
                 </tr>
@@ -846,6 +848,28 @@ export default function AdminTemplates() {
                     <td className="py-3 pr-3 text-neutral-300">
                       {r.hasDescription ? "yes" : "no"}
                     </td>
+                    <td className="py-3 pr-3 text-neutral-300">
+                      {r.cloneCostUsd > 0 ? (
+                        <span className="text-yellow-400">
+                          ${r.cloneCostUsd.toFixed(3)}
+                        </span>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+                    <td className="py-3 pr-3 text-neutral-400">
+                      {r.cloneInputTokens + r.cloneOutputTokens > 0 ? (
+                        <span>
+                          {(
+                            (r.cloneInputTokens + r.cloneOutputTokens) /
+                            1000
+                          ).toFixed(1)}
+                          k
+                        </span>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
                     <td className="py-3 pr-3">
                       {r.componentsCount > 0 ? (
                         <span className="font-medium text-green-400">
@@ -863,7 +887,7 @@ export default function AdminTemplates() {
                 {!rows.length ? (
                   <tr>
                     <td
-                      colSpan={8}
+                      colSpan={10}
                       className="py-6 text-center text-neutral-500"
                     >
                       No templates found.
