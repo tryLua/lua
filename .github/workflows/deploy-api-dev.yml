@@ -24,6 +24,7 @@ env:
   REPOSITORY: lua-api
   IMAGE_NAME: lua-api
   VPC_CONNECTOR: ${{ secrets.CLOUD_RUN_VPC_CONNECTOR_DEV }}
+  MIGRATION_JOB_NAME: lua-api-dev-migrate
 
 jobs:
   build-and-deploy:
@@ -65,6 +66,44 @@ jobs:
         run: |
           docker push ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
           docker push ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:dev-latest
+
+      - name: Run Prisma migrations (Cloud Run Job)
+        run: |
+          set -euo pipefail
+
+          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}"
+          JOB_NAME="${{ env.MIGRATION_JOB_NAME }}"
+
+          echo "🔄 Preparing migration job: ${JOB_NAME}"
+
+          # NOTE: this requires GitHub secrets:
+          # - DATABASE_URL_DEV (Postgres connection string used by Prisma)
+          # - CLOUD_SQL_CONNECTION_NAME (if you use Cloud SQL connector)
+          if gcloud run jobs describe "${JOB_NAME}" --region "${{ env.REGION }}" >/dev/null 2>&1; then
+            gcloud run jobs update "${JOB_NAME}" \
+              --region "${{ env.REGION }}" \
+              --image "${IMAGE}" \
+              --command python \
+              --args -m,prisma,migrate,deploy \
+              --set-env-vars DATABASE_URL="${{ secrets.DATABASE_URL_DEV }}" \
+              --add-cloudsql-instances "${{ secrets.CLOUD_SQL_CONNECTION_NAME }}" \
+              --vpc-connector "${{ env.VPC_CONNECTOR }}" \
+              --vpc-egress private-ranges-only
+          else
+            gcloud run jobs create "${JOB_NAME}" \
+              --region "${{ env.REGION }}" \
+              --image "${IMAGE}" \
+              --command python \
+              --args -m,prisma,migrate,deploy \
+              --set-env-vars DATABASE_URL="${{ secrets.DATABASE_URL_DEV }}" \
+              --add-cloudsql-instances "${{ secrets.CLOUD_SQL_CONNECTION_NAME }}" \
+              --vpc-connector "${{ env.VPC_CONNECTOR }}" \
+              --vpc-egress private-ranges-only \
+              --tasks 1
+          fi
+
+          echo "🚀 Executing migration job: ${JOB_NAME}"
+          gcloud run jobs execute "${JOB_NAME}" --region "${{ env.REGION }}" --wait
 
       - name: Deploy to Cloud Run (Dev)
         id: deploy
