@@ -906,15 +906,17 @@ class JobService:
             if totals is not None and (
                 totals.cost_usd > 0 or totals.input_tokens > 0 or totals.output_tokens > 0
             ):
-                await self.db.job.update(
-                    where={"id": job_id},
-                    data={
-                        "langfuseInputTokens": int(totals.input_tokens),
-                        "langfuseOutputTokens": int(totals.output_tokens),
-                        "langfuseCostUsd": float(totals.cost_usd),
-                        "langfuseSyncedAt": datetime.now(timezone.utc),
-                    },
-                )
+                data: dict = {
+                    "langfuseSyncedAt": datetime.now(timezone.utc),
+                }
+                if totals.cost_usd > 0:
+                    data["langfuseCostUsd"] = float(totals.cost_usd)
+                # Only write token fields when present to avoid null -> 0.
+                if totals.input_tokens > 0 or totals.output_tokens > 0:
+                    data["langfuseInputTokens"] = int(totals.input_tokens)
+                    data["langfuseOutputTokens"] = int(totals.output_tokens)
+                if len(data) > 1:
+                    await self.db.job.update(where={"id": job_id}, data=data)
         except Exception as e:
             # Non-fatal: if Langfuse usage sync fails, continue without blocking job completion.
             logger.warning(
@@ -933,21 +935,19 @@ class JobService:
         """Mark job as completed and finalize billing."""
         
         # Finalize credits
-        if input_tokens > 0 or output_tokens > 0:
-            credits_used = await ps.finalize_credits(
-                reservation=reservation,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                model_id=model_id
-            )
-        else:
+        final_input_tokens = int(input_tokens or 0)
+        final_output_tokens = int(output_tokens or 0)
+        if final_input_tokens <= 0 and final_output_tokens <= 0:
             # Fallback for no token reporting
-            credits_used = await ps.finalize_credits(
-                reservation=reservation,
-                input_tokens=1000,
-                output_tokens=500,
-                model_id=model_id
-            )
+            final_input_tokens = 1000
+            final_output_tokens = 500
+
+        credits_used = await ps.finalize_credits(
+            reservation=reservation,
+            input_tokens=final_input_tokens,
+            output_tokens=final_output_tokens,
+            model_id=model_id,
+        )
         
         # Get updated user balance
         user = await self.db.user.find_unique(where={"id": reservation["user_id"]})
@@ -957,8 +957,8 @@ class JobService:
             data={
                 "status": "COMPLETED",
                 "completedAt": datetime.now(timezone.utc),
-                "inputTokens": input_tokens,
-                "outputTokens": output_tokens,
+                "inputTokens": final_input_tokens,
+                "outputTokens": final_output_tokens,
                 "creditsUsed": credits_used,
                 "billingStatus": "FINALIZED",
                 "progress": 100,
@@ -970,7 +970,7 @@ class JobService:
         await self._publish_event(job_id, "billing_final", {
             "credits_charged": credits_used,
             "new_balance": round(float(user.points), 2) if user else 0,
-            "tokens_used": {"input": input_tokens, "output": output_tokens}
+            "tokens_used": {"input": final_input_tokens, "output": final_output_tokens}
         }, persist=True)
         
         # NOTE: Files are synced during execution finalization (including cancel/fail) in execute_job.

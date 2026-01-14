@@ -5,6 +5,7 @@ import Footer from "~/components/footer";
 import { authClient } from "~/utils/auth-client";
 import { cn } from "~/lib/utils";
 import { tokens } from "~/styles/tokens";
+import { adminPath } from "~/lib/admin-path";
 
 type ComponentDetails = {
   offlineHtml: string;
@@ -104,7 +105,7 @@ export default function AdminComponentPreview() {
           </div>
           <button
             type="button"
-            onClick={() => navigate("/admin/components")}
+            onClick={() => navigate(adminPath("components"))}
             className="border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-900"
           >
             Back to list

@@ -4,26 +4,27 @@ import {
   route,
   layout,
 } from "@react-router/dev/routes";
+import { ADMIN_BASE_SEGMENT } from "./lib/admin-path";
 
 export default [
   // All routes wrapped in a layout that shows the announcement banner
   layout("routes/_layout.tsx", [
     index("routes/home.tsx"),
     route("editor", "routes/editor.tsx"),
-    route("console", "routes/admin.tsx"),
-    route("console/scrapes", "routes/admin.scrapes.tsx"),
+    route(`${ADMIN_BASE_SEGMENT}`, "routes/admin.tsx"),
+    route(`${ADMIN_BASE_SEGMENT}/scrapes`, "routes/admin.scrapes.tsx"),
     route(
-      "console/clone-monitor/:runId",
+      `${ADMIN_BASE_SEGMENT}/clone-monitor/:runId`,
       "routes/admin.clone-monitor.$runId.tsx",
     ),
-    route("console/templates", "routes/admin.templates.tsx"),
+    route(`${ADMIN_BASE_SEGMENT}/templates`, "routes/admin.templates.tsx"),
     route(
-      "console/templates/preview/:id",
+      `${ADMIN_BASE_SEGMENT}/templates/preview/:id`,
       "routes/admin.templates.preview.tsx",
     ),
-    route("console/components", "routes/admin.components.tsx"),
+    route(`${ADMIN_BASE_SEGMENT}/components`, "routes/admin.components.tsx"),
     route(
-      "console/components/preview/:id",
+      `${ADMIN_BASE_SEGMENT}/components/preview/:id`,
       "routes/admin.components.preview.tsx",
     ),
     route("settings", "routes/settings.tsx"),

@@ -1376,6 +1376,7 @@ See screenshot below (if provided) for visual reference.
             check_for_malformed_function_call = None  # type: ignore
 
         total_tokens_used = 0
+        last_seen_total_tokens = 0
 
         for attempt_idx in range(max_attempts):
             attempt_no = attempt_idx + 1
@@ -1414,11 +1415,16 @@ See screenshot below (if provided) for visual reference.
                     yield (et, ed)
 
                 # Token usage
+                # Chunks commonly include the full message history; treat extracted values as a snapshot.
                 if extract_token_usage and isinstance(chunk, dict):
                     try:
-                        in_tok, out_tok = extract_token_usage(chunk)
-                        if in_tok or out_tok:
-                            total_tokens_used += int(in_tok or 0) + int(out_tok or 0)
+                        snap_in, snap_out = extract_token_usage(chunk)
+                        snap_total = int(snap_in or 0) + int(snap_out or 0)
+                        if snap_total > 0:
+                            delta = max(0, snap_total - last_seen_total_tokens)
+                            if delta:
+                                total_tokens_used += delta
+                            last_seen_total_tokens = max(last_seen_total_tokens, snap_total)
                     except Exception:
                         pass
 

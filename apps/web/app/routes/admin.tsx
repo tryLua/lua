@@ -1,5 +1,6 @@
 import { redirect, type LoaderFunctionArgs } from "react-router";
 import { authClient } from "~/utils/auth-client";
+import { adminPath } from "~/lib/admin-path";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const sessionRes = await authClient.getSession({
@@ -18,7 +19,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   // Basic admin check - optional but good to have if we have a way to check on server
   // For now we redirect to templates which performs its own admin check
-  return redirect("/console/templates");
+  return redirect(adminPath("templates"));
 }
 
 export default function AdminIndex() {

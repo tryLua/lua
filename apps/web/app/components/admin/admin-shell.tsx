@@ -5,6 +5,7 @@ import UserProfile from "~/components/user-profile";
 import { AdminSidebar } from "./admin-sidebar";
 import { Menu, Loader2 } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { adminPath } from "~/lib/admin-path";
 
 interface AdminShellProps {
   children: ReactNode;
@@ -47,7 +48,7 @@ export function AdminShell({ children, isLoading }: AdminShellProps) {
             </Link>
             <div className="mx-2 hidden h-4 w-px bg-neutral-800 sm:block" />
             <Link
-              to="/admin/scrapes"
+              to={adminPath("scrapes")}
               className="text-sm font-medium text-neutral-400 transition-colors hover:text-white"
             >
               Admin
