@@ -57,10 +57,6 @@ def _resolve_final_model_name(*, provider: str, model_id: Optional[str], model_n
         model_config = get_model_by_id(model_id)
         if model_config:
             final = model_config.model_name
-            # Fallback for hallucinated/unavailable models on API Key
-            if provider == "gemini" and "2.5-pro" in final:
-                 logger.warning(f"Model {final} not supported on Gemini API key; falling back to gemini-2.0-flash-exp")
-                 final = "gemini-2.0-flash-exp"
 
             logger.info(
                 "Using model",
