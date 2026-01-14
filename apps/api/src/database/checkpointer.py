@@ -191,6 +191,16 @@ async def get_checkpointer() -> AsyncPostgresSaver:
 
         # Fallback: if DATABASE_URL contains provider/prisma query params, sanitize them.
         database_url = _sanitize_database_url(database_url)
+        
+        # Windows + Playwright requires ProactorEventLoop.
+        # psycopg (async) requires SelectorEventLoop.
+        # They are incompatible. Use MemorySaver on Windows for local dev.
+        import sys
+        if sys.platform == "win32":
+            from langgraph.checkpoint.memory import MemorySaver
+            logger.warning("⚠️ Windows detected: Using MemorySaver (in-memory) instead of Postgres to avoid ProactorEventLoop conflict with Playwright.")
+            _checkpointer = MemorySaver()
+            return _checkpointer
 
         pool = await _ensure_pool_unlocked(database_url)
         _checkpointer = AsyncPostgresSaver(conn=pool)

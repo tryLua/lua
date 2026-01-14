@@ -25,6 +25,9 @@ from src.services.website_template_scraper import ScrapeSession
 
 logger = logging.getLogger(__name__)
 
+# Track active executors to prevent redundant background tasks for the same run.
+_RUNNING_EXECUTORS: set[str] = set()
+
 
 def _utcnow():
     return datetime.now(timezone.utc)
@@ -465,79 +468,91 @@ def start_run_background(run_id: str) -> None:
 
 
 async def execute_run(run_id: str) -> None:
-    run = await db.websitetemplatescraperun.find_unique(where={"id": run_id})
-    if not run:
+    if run_id in _RUNNING_EXECUTORS:
+        logger.info(f"Run {run_id} already has an active executor; skipping")
         return
 
-    await db.websitetemplatescraperun.update(
-        where={"id": run_id},
-        data={
-            "status": "RUNNING",
-            "startedAt": _utcnow(),
-        },
-    )
-    await _log(run_id, None, "INFO", "Run started")
+    _RUNNING_EXECUTORS.add(run_id)
+    try:
+        run = await db.websitetemplatescraperun.find_unique(where={"id": run_id})
+        if not run:
+            logger.warning(f"Run {run_id} not found; exiting executor")
+            return
 
-    tasks = await db.websitetemplatescrapetask.find_many(where={"runId": run_id})
-    pending = [t for t in tasks if t.status in ("PENDING", "FAILED")]
+        # If already cancelled, don't start.
+        if run.status == "CANCELLED":
+            logger.info(f"Run {run_id} is CANCELLED; exiting executor early")
+            return
 
-    semaphore = asyncio.Semaphore(max(1, int(run.concurrency or 5)))
+        logger.info(f"Starting executor for run {run_id} (status={run.status})")
 
-    embeddings = None
-    ai_provider = (Config.AI_PROVIDER or "gemini").lower()
+        await db.websitetemplatescraperun.update(
+            where={"id": run_id},
+            data={
+                "status": "RUNNING",
+                "startedAt": _utcnow(),
+            },
+        )
+        await _log(run_id, None, "INFO", "Run started")
 
-    if ai_provider == "vertexai":
-        try:
-            embeddings = VertexAIEmbeddings(
-                model_name="text-embedding-004",
-                project=Config.VERTEXAI_PROJECT,
-                location=Config.VERTEXAI_LOCATION,
-            )
-        except Exception as e:
-            await _log(run_id, None, "WARN", f"Vertex embeddings init failed; continuing without embeddings: {e}")
-            embeddings = None
-    elif Config.GEMINI_API_KEY:
-        try:
-            embeddings = GoogleGenerativeAIEmbeddings(
-                model="models/text-embedding-004",
-                google_api_key=Config.GEMINI_API_KEY,
-            )
-        except Exception as e:
-            await _log(run_id, None, "WARN", f"Embeddings init failed; continuing without embeddings: {e}")
-            embeddings = None
+        tasks = await db.websitetemplatescrapetask.find_many(where={"runId": run_id})
+        pending = [t for t in tasks if t.status in ("PENDING", "FAILED")]
 
-    async with ScrapeSession() as session:
+        concurrency_val = max(1, int(run.concurrency or 5))
+        semaphore = asyncio.Semaphore(concurrency_val)
 
-        async def handle_task(task_id: str) -> None:
-            async with semaphore:
-                # Refresh task row
-                task = await db.websitetemplatescrapetask.find_unique(where={"id": task_id})
-                if not task:
-                    return
+        embeddings = None
+        ai_provider = (Config.AI_PROVIDER or "gemini").lower()
 
-                # Stop early if run cancelled
-                current_run = await db.websitetemplatescraperun.find_unique(where={"id": run_id})
-                if current_run and current_run.status == "CANCELLED":
+        if ai_provider == "vertexai":
+            try:
+                embeddings = VertexAIEmbeddings(
+                    model_name="text-embedding-004",
+                    project=Config.VERTEXAI_PROJECT,
+                    location=Config.VERTEXAI_LOCATION,
+                )
+            except Exception as e:
+                await _log(run_id, None, "WARN", f"Vertex embeddings init failed; continuing without embeddings: {e}")
+                embeddings = None
+        elif Config.GEMINI_API_KEY:
+            try:
+                embeddings = GoogleGenerativeAIEmbeddings(
+                    model="models/text-embedding-004",
+                    google_api_key=Config.GEMINI_API_KEY,
+                )
+            except Exception as e:
+                await _log(run_id, None, "WARN", f"Embeddings init failed; continuing without embeddings: {e}")
+                embeddings = None
+
+        async with ScrapeSession() as session:
+
+            async def handle_task(task_id: str) -> None:
+                async with semaphore:
+                    # RE-CHECK status and cancellation immediately after acquiring the slot.
+                    current_run = await db.websitetemplatescraperun.find_unique(where={"id": run_id})
+                    if not current_run or current_run.status == "CANCELLED":
+                        await db.websitetemplatescrapetask.update(
+                            where={"id": task_id},
+                            data={"status": "CANCELLED", "completedAt": _utcnow()}
+                        )
+                        return
+
+                    # RE-FETCH task to ensure it's still pending (atomic claim test)
+                    task = await db.websitetemplatescrapetask.find_unique(where={"id": task_id})
+                    if not task or task.status not in ("PENDING", "FAILED"):
+                        return
+
                     await db.websitetemplatescrapetask.update(
                         where={"id": task_id},
                         data={
-                            "status": "CANCELLED",
-                            "completedAt": _utcnow(),
+                            "status": "RUNNING",
+                            "startedAt": _utcnow(),
+                            "attemptCount": int(task.attemptCount or 0) + 1,
+                            "error": None,
                         },
                     )
-                    return
 
-                await db.websitetemplatescrapetask.update(
-                    where={"id": task_id},
-                    data={
-                        "status": "RUNNING",
-                        "startedAt": _utcnow(),
-                        "attemptCount": int(task.attemptCount or 0) + 1,
-                        "error": None,
-                    },
-                )
-
-                await _log(run_id, task_id, "INFO", f"Scraping {task.url}")
+                    await _log(run_id, task_id, "INFO", f"Scraping {task.url}")
 
                 try:
                     include_media = bool(getattr(current_run, "includeMedia", False))
@@ -784,31 +799,55 @@ async def execute_run(run_id: str) -> None:
                     )
                     await _log(run_id, task_id, "ERROR", f"Failed: {e}")
 
-        await asyncio.gather(*(handle_task(t.id) for t in pending))
+            while True:
+                # Get next batch of pending tasks
+                logger.info(f"Checking for pending tasks in run {run_id}...")
+                pending_batch = await db.websitetemplatescrapetask.find_many(
+                    where={
+                        "runId": run_id,
+                        "status": "PENDING",
+                    },
+                    take=concurrency_val,
+                )
+                logger.info(f"Found {len(pending_batch)} pending tasks for run {run_id}")
 
-    # Finalize run
-    tasks_after = await db.websitetemplatescrapetask.find_many(where={"runId": run_id})
-    succeeded = sum(1 for t in tasks_after if t.status == "SUCCEEDED")
-    failed = sum(1 for t in tasks_after if t.status == "FAILED")
+                if not pending_batch:
+                    break
 
-    status = "COMPLETED" if failed == 0 else "FAILED"
-    # If explicitly cancelled, keep that
-    current_run = await db.websitetemplatescraperun.find_unique(where={"id": run_id})
-    if current_run and current_run.status == "CANCELLED":
-        status = "CANCELLED"
+                # Run batch
+                await asyncio.gather(*(handle_task(t.id) for t in pending_batch))
 
-    await db.websitetemplatescraperun.update(
-        where={"id": run_id},
-        data={
-            "status": status,
-            "completedAt": _utcnow(),
-            "succeededTasks": succeeded,
-            "failedTasks": failed,
-        },
-    )
-    await _log(
-        run_id,
-        None,
-        "INFO",
-        f"Scrape run finished: status={status} succeeded={succeeded} failed={failed} (clone continues in background)",
-    )
+        # Finalize run
+        tasks_after = await db.websitetemplatescrapetask.find_many(where={"runId": run_id})
+        succeeded = sum(1 for t in tasks_after if t.status == "SUCCEEDED")
+        failed = sum(1 for t in tasks_after if t.status == "FAILED")
+        pending_count = sum(1 for t in tasks_after if t.status == "PENDING" or t.status == "RUNNING")
+
+        status = "COMPLETED"
+        if failed > 0 or pending_count > 0:
+            status = "FAILED"
+
+        # If explicitly cancelled, keep that
+        current_run = await db.websitetemplatescraperun.find_unique(where={"id": run_id})
+        if current_run and current_run.status == "CANCELLED":
+            status = "CANCELLED"
+
+        await db.websitetemplatescraperun.update(
+            where={"id": run_id},
+            data={
+                "status": status,
+                "completedAt": _utcnow(),
+                "succeededTasks": succeeded,
+                "failedTasks": failed,
+            },
+        )
+        await _log(
+            run_id,
+            None,
+            "INFO",
+            f"Scrape run finished: status={status} succeeded={succeeded} failed={failed}",
+        )
+    finally:
+        if run_id in _RUNNING_EXECUTORS:
+            _RUNNING_EXECUTORS.remove(run_id)
+            logger.info(f"Executor for run {run_id} finished and removed from registry")

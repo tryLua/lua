@@ -5,6 +5,14 @@ Provides RESTful API endpoints for the AI agent
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 import os
+import sys
+import asyncio
+
+# Force ProactorEventLoop on Windows to support subprocesses (Playwright)
+# This must be done before any asyncio loop is potentially created.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+
 import time
 import secrets
 from src.database.client import connect_db, disconnect_db
@@ -127,28 +135,40 @@ async def startup():
     try:
         from src.database.client import db
         from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
         
-        # Find jobs stuck in RUNNING or PENDING state
-        stuck_jobs = await db.job.find_many(
-            where={
-                "status": {"in": ["PENDING", "RUNNING"]}
-            }
-        )
-        
+        # 1. Generic Jobs
+        stuck_jobs = await db.job.find_many(where={"status": {"in": ["PENDING", "RUNNING"]}})
         if stuck_jobs:
-            # Reset them to FAILED
             for job in stuck_jobs:
-                await db.job.update(
-                    where={"id": job.id},
-                    data={
-                        "status": "FAILED",
-                        "error": "Server restarted - job was terminated",
-                        "completedAt": datetime.now(timezone.utc)
-                    }
-                )
+                await db.job.update(where={"id": job.id}, data={"status": "FAILED", "error": "Server restarted", "completedAt": now})
             logger.info(f"Reset {len(stuck_jobs)} stuck jobs to FAILED")
+
+        # 2. Scrape Runs
+        stuck_runs = await db.websitetemplatescraperun.find_many(where={"status": {"in": ["PENDING", "RUNNING"]}})
+        if stuck_runs:
+            for run in stuck_runs:
+                await db.websitetemplatescraperun.update(where={"id": run.id}, data={"status": "FAILED", "completedAt": now})
+            logger.info(f"Reset {len(stuck_runs)} stuck scrape runs to FAILED")
+
+        # 3. Scrape Tasks
+        stuck_tasks = await db.websitetemplatescrapetask.find_many(where={"status": {"in": ["PENDING", "RUNNING"]}})
+        if stuck_tasks:
+            await db.websitetemplatescrapetask.update_many(
+                where={"status": {"in": ["PENDING", "RUNNING"]}},
+                data={"status": "FAILED", "completedAt": now}
+            )
+            logger.info(f"Reset {len(stuck_tasks)} stuck scrape tasks to FAILED")
+
+        # 4. Clone Operations
+        stuck_clones = await db.websitetemplate.find_many(where={"cloneStatus": {"in": ["PENDING", "RUNNING"]}})
+        if stuck_clones:
+            for t in stuck_clones:
+                await db.websitetemplate.update(where={"id": t.id}, data={"cloneStatus": "FAILED", "cloneError": "Server restarted"})
+            logger.info(f"Reset {len(stuck_clones)} stuck clone operations to FAILED")
+
     except Exception as e:
-        logger.error(f"Failed to reset stuck jobs: {e}")
+        logger.error(f"Failed to reset stuck processes: {e}")
 
 @app.on_event("shutdown")
 async def shutdown():
@@ -171,8 +191,18 @@ def start_server(host: str = "0.0.0.0", port: int = 8000):
     """Start the FastAPI server"""
     import uvicorn
     logger.info("Starting API server on %s:%s", host, port)
-    # Use import string for reload support
-    uvicorn.run("src.server:app", host=host, port=port, reload=True)
+    
+    # On Windows, we need ProactorEventLoop for Playwright. 
+    # Uvicorn's reload=True spawns subprocesses that may reset the loop policy to Selector.
+    # We disable reload and pass the app instance directly to ensure our policy sticks.
+    use_reload = sys.platform != "win32"
+    
+    if use_reload:
+        uvicorn.run("src.server:app", host=host, port=port, reload=True)
+    else:
+        logger.warning("Auto-reload disabled on Windows to support Playwright (ProactorEventLoop)")
+        # Make sure to import app from this module if passing string, or pass object
+        uvicorn.run(app, host=host, port=port, reload=False)
 
 if __name__ == "__main__":
     start_server()

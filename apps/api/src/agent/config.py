@@ -57,6 +57,11 @@ def _resolve_final_model_name(*, provider: str, model_id: Optional[str], model_n
         model_config = get_model_by_id(model_id)
         if model_config:
             final = model_config.model_name
+            # Fallback for hallucinated/unavailable models on API Key
+            if provider == "gemini" and "2.5-pro" in final:
+                 logger.warning(f"Model {final} not supported on Gemini API key; falling back to gemini-2.0-flash-exp")
+                 final = "gemini-2.0-flash-exp"
+
             logger.info(
                 "Using model",
                 extra={"model_id": model_id, "display_name": model_config.display_name, "model": final, "provider": provider},
@@ -74,7 +79,14 @@ def _resolve_final_model_name(*, provider: str, model_id: Optional[str], model_n
         return Config.OPENAI_MODEL_NAME
     if provider == "anthropic" and getattr(Config, "ANTHROPIC_MODEL_NAME", ""):
         return Config.ANTHROPIC_MODEL_NAME
-    return Config.MODEL_NAME
+    
+    # Fallback for manual env var override
+    final = Config.MODEL_NAME
+    if provider == "gemini" and "2.5-pro" in final:
+         logger.warning(f"Model {final} not supported on Gemini API key; falling back to gemini-2.0-flash-exp")
+         final = "gemini-2.0-flash-exp"
+         
+    return final
 
 
 def _build_google_genai_llm(
