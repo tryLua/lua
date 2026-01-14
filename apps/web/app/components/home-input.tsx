@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { Paperclip, ArrowUp, Mic, Globe, X } from "lucide-react";
 import { useNavigate } from "react-router";
 // TODO: Re-enable Library feature - uncomment these imports:
-// import { authClient } from "../utils/auth-client";
+import { authClient } from "../utils/auth-client";
 // import { componentsApi } from "../api/endpoints/components";
 import { logger } from "../utils/logger";
 // TODO: Re-enable Library feature - uncomment this import:
@@ -19,7 +19,7 @@ export default function HomeInput() {
   const libraryButtonRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   // TODO: Re-enable Library feature - uncomment this line:
-  // const { data: session } = authClient.useSession();
+  const { data: session } = authClient.useSession();
 
   // Auto-resize textarea
   useEffect(() => {
@@ -106,6 +106,11 @@ export default function HomeInput() {
   };
 
   const handleSend = () => {
+    if (!session) {
+      navigate("/login");
+      return;
+    }
+
     if (!prompt.trim() && selectedComponents.length === 0) return;
 
     // Build the final prompt with selected components
