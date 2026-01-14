@@ -65,11 +65,11 @@ export function useChat({
           prev.map((msg) =>
             msg.id === messageId
               ? {
-                  ...msg,
-                  content:
-                    msg.content +
-                    `\n✓ Created ${newFiles.length} file(s): ${fileNames}`,
-                }
+                ...msg,
+                content:
+                  msg.content +
+                  `\n✓ Created ${newFiles.length} file(s): ${fileNames}`,
+              }
               : msg,
           ),
         );
@@ -570,12 +570,12 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                    ...msg,
-                    thinkingBlocks: [
-                      ...(msg.thinkingBlocks || []),
-                      thinkingBlock,
-                    ],
-                  }
+                  ...msg,
+                  thinkingBlocks: [
+                    ...(msg.thinkingBlocks || []),
+                    thinkingBlock,
+                  ],
+                }
                 : msg,
             ),
           );
@@ -622,9 +622,9 @@ export function useChat({
               prev.map((msg) =>
                 msg.id === currentMsgId
                   ? {
-                      ...msg,
-                      content: msg.content + `\n✓ Created: ${fileName}`,
-                    }
+                    ...msg,
+                    content: msg.content + `\n✓ Created: ${fileName}`,
+                  }
                   : msg,
               ),
             );
@@ -655,11 +655,11 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                    ...msg,
-                    content:
-                      msg.content +
-                      `\n\n_Retrying automatically (${attempt}/${maxAttempts})${reason ? `: ${reason}` : ""}_\n\n`,
-                  }
+                  ...msg,
+                  content:
+                    msg.content +
+                    `\n\n_Retrying automatically (${attempt}/${maxAttempts})${reason ? `: ${reason}` : ""}_\n\n`,
+                }
                 : msg,
             ),
           );
@@ -677,11 +677,11 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                    ...msg,
-                    content:
-                      msg.content +
-                      `\n\n**Credits exhausted** (used ~${used.toFixed(2)} / reserved ${reserved.toFixed(2)}).\nPlease add credits to continue.\n\n`,
-                  }
+                  ...msg,
+                  content:
+                    msg.content +
+                    `\n\n**Credits exhausted** (used ~${used.toFixed(2)} / reserved ${reserved.toFixed(2)}).\nPlease add credits to continue.\n\n`,
+                }
                 : msg,
             ),
           );
@@ -703,13 +703,13 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                    ...msg,
-                    content:
-                      msg.content +
-                      "\n\n**Error:** " +
-                      String(payload?.error ?? ""),
-                    status: "error" as const,
-                  }
+                  ...msg,
+                  content:
+                    msg.content +
+                    "\n\n**Error:** " +
+                    String(payload?.error ?? ""),
+                  status: "error" as const,
+                }
                 : msg,
             ),
           );
@@ -856,11 +856,11 @@ export function useChat({
           prev.map((msg) =>
             msg.id === getCurrentMsgId()
               ? {
-                  ...msg,
-                  content:
-                    msg.content + "\n\n**Connection lost. Please try again.**",
-                  status: "error" as const,
-                }
+                ...msg,
+                content:
+                  msg.content + "\n\n**Connection lost. Please try again.**",
+                status: "error" as const,
+              }
               : msg,
           ),
         );
@@ -876,6 +876,15 @@ export function useChat({
   ) => {
     const textToSend = textOverride || chatInput;
     if (!textToSend.trim() || isLoading) return;
+
+    if (!userId) {
+      toast({
+        variant: "error",
+        title: "Authentication",
+        message: "You must be logged in to send messages.",
+      });
+      return;
+    }
 
     const userMessage: Message = {
       id: crypto.randomUUID(),
@@ -956,12 +965,12 @@ export function useChat({
         prev.map((msg) =>
           msg.id === assistantMessageId
             ? {
-                ...msg,
-                content:
-                  error.message ||
-                  "Sorry, something went wrong. Please try again.",
-                status: "error" as const,
-              }
+              ...msg,
+              content:
+                error.message ||
+                "Sorry, something went wrong. Please try again.",
+              status: "error" as const,
+            }
             : msg,
         ),
       );

@@ -1,13 +1,14 @@
 import type { Route } from "./+types/editor";
 import EditorWorkspace from "../components/editor-workspace";
 import { useState, useEffect } from "react";
-import { useSearchParams } from "react-router";
+import { Loader2 } from "lucide-react";
+import { useSearchParams, useNavigate } from "react-router";
 import { projectsApi } from "~/api/endpoints/projects";
 import type { ProjectFile } from "~/api/types";
 import { authClient } from "~/utils/auth-client";
 import { trackEvent } from "~/lib/posthog";
 
-export function meta({}: Route.MetaArgs) {
+export function meta({ }: Route.MetaArgs) {
   return [
     { title: "Editor | Lua" },
     { name: "description", content: "Build with AI" },
@@ -21,8 +22,16 @@ export default function Editor() {
   const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
 
+  const navigate = useNavigate();
   // Get session for triggering file refetch
-  const { data: session } = authClient.useSession();
+  const { data: session, isPending } = authClient.useSession();
+
+  // Auth guard: redirect to login if not authenticated
+  useEffect(() => {
+    if (!isPending && !session) {
+      navigate("/login");
+    }
+  }, [session, isPending, navigate]);
 
   // Track editor opened
   useEffect(() => {
@@ -46,6 +55,20 @@ export default function Editor() {
       fetchFiles();
     }
   }, [projectId, session?.user?.id]);
+
+  // While checking auth, show nothing or a loader to prevent flash
+  if (isPending) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-black">
+        <Loader2 className="h-8 w-8 animate-spin text-white" />
+      </div>
+    );
+  }
+
+  // If no session, the useEffect will trigger redirect, so return null
+  if (!session) {
+    return null;
+  }
 
   return (
     <EditorWorkspace
