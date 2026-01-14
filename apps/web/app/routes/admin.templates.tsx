@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { authClient } from "~/utils/auth-client";
 import { cn } from "~/lib/utils";
+import { adminPath } from "~/lib/admin-path";
 import { Dropdown } from "~/components/ui/dropdown";
 import { AdminShell } from "~/components/admin/admin-shell";
 
@@ -1063,7 +1064,7 @@ export default function AdminTemplates() {
                   </div>
                   {selectedRow?.id ? (
                     <a
-                      href={`/admin/templates/preview/${selectedRow.id}`}
+                      href={adminPath(`templates/preview/${selectedRow.id}`)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-[10px] text-blue-400 hover:text-blue-300"

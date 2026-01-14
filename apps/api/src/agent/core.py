@@ -173,8 +173,13 @@ class DeepAgentWrapper:
             is_new_sandbox = True
         
         # Token tracking
+        # NOTE: DeepAgents/LangGraph chunks often include the full message history so far.
+        # `extract_token_usage()` returns a cumulative snapshot for the chunk, not a delta.
+        # Track deltas against the last seen snapshot to avoid double-counting.
         total_input_tokens = 0
         total_output_tokens = 0
+        last_seen_input_tokens = 0
+        last_seen_output_tokens = 0
         
         # Yield sandbox URL with ID for persistence
         yield ("sandbox_url", {
@@ -261,13 +266,24 @@ class DeepAgentWrapper:
 
                         # Extract token usage
                         try:
-                            input_tok, output_tok = extract_token_usage(chunk)
-                            if input_tok > 0 or output_tok > 0:
-                                total_input_tokens += input_tok
-                                total_output_tokens += output_tok
-                                logger.debug(
-                                    f"Tokens: +{input_tok} input, +{output_tok} output (Total: {total_input_tokens}/{total_output_tokens})"
-                                )
+                            snap_in, snap_out = extract_token_usage(chunk)
+                            if snap_in > 0 or snap_out > 0:
+                                # Treat extracted numbers as a snapshot of cumulative usage so far.
+                                # Only count positive deltas to avoid regressions on partial chunks.
+                                delta_in = max(0, snap_in - last_seen_input_tokens)
+                                delta_out = max(0, snap_out - last_seen_output_tokens)
+                                if delta_in or delta_out:
+                                    total_input_tokens += delta_in
+                                    total_output_tokens += delta_out
+                                    logger.debug(
+                                        "Tokens: +%s input, +%s output (Total: %s/%s)",
+                                        delta_in,
+                                        delta_out,
+                                        total_input_tokens,
+                                        total_output_tokens,
+                                    )
+                                last_seen_input_tokens = max(last_seen_input_tokens, snap_in)
+                                last_seen_output_tokens = max(last_seen_output_tokens, snap_out)
                         except Exception as e:
                             logger.exception(f"Token tracking error: {e}")
 

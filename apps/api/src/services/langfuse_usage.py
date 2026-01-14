@@ -60,15 +60,43 @@ def _extract_usage_tokens(usage_details: Any) -> Tuple[int, int]:
     if not isinstance(usage_details, dict):
         return 0, 0
 
-    # Common shapes we see across providers/SDKs.
+    def _pluck_token_count(value: Any) -> int:
+        if isinstance(value, (int, float, str)):
+            return _as_int(value)
+        if isinstance(value, dict):
+            for k in ("tokens", "tokenCount", "totalTokens", "count", "value"):
+                if k in value:
+                    return _as_int(value.get(k))
+        return 0
+
+    def _get_ci(d: dict, key: str) -> Any:
+        # Case-insensitive key lookup.
+        if key in d:
+            return d.get(key)
+        lk = key.lower()
+        for k, v in d.items():
+            if isinstance(k, str) and k.lower() == lk:
+                return v
+        return None
+
+    # Common shapes we see across providers/SDKs (including camelCase variants).
     for in_key, out_key in [
         ("input", "output"),
         ("promptTokens", "completionTokens"),
+        ("inputTokens", "outputTokens"),
         ("input_tokens", "output_tokens"),
         ("prompt_tokens", "completion_tokens"),
+        ("promptTokenCount", "candidatesTokenCount"),
+        ("prompt_token_count", "candidates_token_count"),
     ]:
         if in_key in usage_details or out_key in usage_details:
-            return _as_int(usage_details.get(in_key)), _as_int(usage_details.get(out_key))
+            return _pluck_token_count(usage_details.get(in_key)), _pluck_token_count(usage_details.get(out_key))
+
+    # Nested shapes (e.g. {input:{tokens:..}, output:{tokens:..}})
+    in_val = _get_ci(usage_details, "input")
+    out_val = _get_ci(usage_details, "output")
+    if in_val is not None or out_val is not None:
+        return _pluck_token_count(in_val), _pluck_token_count(out_val)
 
     return 0, 0
 
@@ -148,8 +176,9 @@ def fetch_trace_totals(trace_id: str, *, max_pages: int = 50) -> Optional[Langfu
     # Prefer trace-level total cost (this is what Langfuse UI shows).
     # Observations can be eventually-consistent and may return empty even when the trace exists.
     trace_cost = _fetch_trace_total_cost_usd(api, trace_id)
-    if trace_cost is not None and trace_cost > 0:
-        total_cost = trace_cost
+    have_trace_cost = bool(trace_cost is not None and trace_cost > 0)
+    if have_trace_cost:
+        total_cost = float(trace_cost or 0.0)
 
     for _ in range(max_pages):
         resp = api.observations_v_2.get_many(
@@ -174,8 +203,8 @@ def fetch_trace_totals(trace_id: str, *, max_pages: int = 50) -> Optional[Langfu
             total_in += in_tok
             total_out += out_tok
 
-            # Prefer the observation-level totalCost if present.
-            if "totalCost" in obs:
+            # Only sum observation-level cost when trace-level totalCost isn't available.
+            if not have_trace_cost and "totalCost" in obs:
                 total_cost += _as_float(obs.get("totalCost"))
 
         cursor = getattr(meta, "cursor", None) if meta is not None else None
@@ -203,7 +232,10 @@ async def fetch_trace_totals_with_retry(
         try:
             totals = fetch_trace_totals(trace_id)
             if totals is not None:
-                return totals
+                # If we only have cost (tokens still 0), Langfuse may be eventually-consistent
+                # on observations/usageDetails. Keep retrying a bit longer to fill tokens.
+                if (totals.input_tokens > 0 or totals.output_tokens > 0) or attempt >= attempts:
+                    return totals
         except Exception:
             # Best-effort retries only.
             pass

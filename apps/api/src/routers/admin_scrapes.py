@@ -376,47 +376,99 @@ async def get_run_clone_summary(
     _: dict = Depends(require_admin),
 ):
     """Get a summary of clone agent status for all templates in a run."""
-    tasks = await db.websitetemplatescrapetask.find_many(
-        where={"runId": run_id}, # Fetch ALL tasks
-    )
-    
+    # IMPORTANT:
+    # Avoid fetching ALL fields for ALL tasks in a run.
+    # This endpoint can involve thousands of rows and large payload columns,
+    # which can overwhelm the Prisma engine and trigger httpx.ReadError.
     scrape_tasks_summary = {
-        "total_tasks": len(tasks),
+        "total_tasks": 0,
         "pending": 0,
         "running": 0,
         "completed": 0,
         "failed": 0,
         "cancelled": 0,
-        "succeeded_templates": 0, # Tasks that successfully created a template
+        "succeeded_templates": 0,  # Tasks that successfully created a template
     }
 
-    template_ids = []
-    task_id_by_template_id = {}
+    # 1) Count tasks by status in the DB (low payload)
+    grouped = None
+    try:
+        grouped = await db.websitetemplatescrapetask.group_by(
+            by=["status"],
+            where={"runId": run_id},
+            _count={"_all": True},
+        )
+    except Exception:
+        grouped = None
 
-    for t in tasks:
-        # Populate scrape_tasks_summary
-        if t.status == "PENDING":
-            scrape_tasks_summary["pending"] += 1
-        elif t.status == "RUNNING":
-            scrape_tasks_summary["running"] += 1
-        elif t.status == "SUCCEEDED": # Successfully scraped and created a template
-            scrape_tasks_summary["completed"] += 1
-            scrape_tasks_summary["succeeded_templates"] += 1
-            if t.websiteTemplateId:
-                template_ids.append(t.websiteTemplateId)
-                task_id_by_template_id[t.websiteTemplateId] = t.id
-        elif t.status == "FAILED":
-            scrape_tasks_summary["failed"] += 1
-        elif t.status == "CANCELLED":
-            scrape_tasks_summary["cancelled"] += 1
-        # No else, as we only count these states.
+    if grouped is not None:
+        for row in grouped:
+            status = getattr(row, "status", None) or row.get("status")
+            count = (
+                getattr(getattr(row, "_count", None), "_all", None)
+                if hasattr(row, "_count")
+                else (row.get("_count", {}) or {}).get("_all")
+            )
+            try:
+                count_int = int(count or 0)
+            except Exception:
+                count_int = 0
+
+            scrape_tasks_summary["total_tasks"] += count_int
+            if status == "PENDING":
+                scrape_tasks_summary["pending"] += count_int
+            elif status == "RUNNING":
+                scrape_tasks_summary["running"] += count_int
+            elif status == "SUCCEEDED":
+                scrape_tasks_summary["completed"] += count_int
+            elif status == "FAILED":
+                scrape_tasks_summary["failed"] += count_int
+            elif status == "CANCELLED":
+                scrape_tasks_summary["cancelled"] += count_int
+    else:
+        # Fallback if group_by isn't available
+        # NOTE: Prisma Python doesn't support `select`, so we fetch all fields
+        tasks_min = await db.websitetemplatescrapetask.find_many(
+            where={"runId": run_id},
+        )
+        scrape_tasks_summary["total_tasks"] = len(tasks_min)
+        for t in tasks_min:
+            status = t.status
+            if status == "PENDING":
+                scrape_tasks_summary["pending"] += 1
+            elif status == "RUNNING":
+                scrape_tasks_summary["running"] += 1
+            elif status == "SUCCEEDED":
+                scrape_tasks_summary["completed"] += 1
+            elif status == "FAILED":
+                scrape_tasks_summary["failed"] += 1
+            elif status == "CANCELLED":
+                scrape_tasks_summary["cancelled"] += 1
+
+    # 2) Fetch only the succeeded tasks that produced a WebsiteTemplate
+    # NOTE: Prisma Python doesn't support `select`, so we fetch all fields
+    succeeded_tasks = await db.websitetemplatescrapetask.find_many(
+        where={
+            "runId": run_id,
+            "status": "SUCCEEDED",
+            "websiteTemplateId": {"not": None},
+        },
+    )
+    scrape_tasks_summary["succeeded_templates"] = len(succeeded_tasks)
+
+    template_ids = [t.websiteTemplateId for t in succeeded_tasks if t.websiteTemplateId]
+    task_id_by_template_id = {
+        t.websiteTemplateId: t.id
+        for t in succeeded_tasks
+        if t.websiteTemplateId and t.id
+    }
     
     # Filter templates to only those successfully created during scraping
     # This matches the original logic for building `templates` array
-    
+    # NOTE: Prisma Python doesn't support `select`, use `include` for relations
     templates = await db.websitetemplate.find_many(
         where={"id": {"in": template_ids}},
-        include={"components": True}
+        include={"components": True},
     )
     
     summary = {
@@ -453,9 +505,9 @@ async def get_run_clone_summary(
             ft = c.fileType or "unknown"
             component_types[ft] = component_types.get(ft, 0) + 1
         
-        # Check if template has HTML source
-        has_html = bool(t.html or t.htmlStorageKey)
-        html_size = t.htmlSizeBytes or (len(t.html) if t.html else 0)
+        # Check if template has HTML source without fetching full HTML content
+        has_html = bool(t.htmlStorageKey) or bool((t.htmlSizeBytes or 0) > 0)
+        html_size = t.htmlSizeBytes or 0
         
         template_statuses.append({
             "id": t.id,

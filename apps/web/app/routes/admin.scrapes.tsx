@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { authClient } from "~/utils/auth-client";
 import { cn } from "~/lib/utils";
+import { adminPath } from "~/lib/admin-path";
 import { Dropdown } from "~/components/ui/dropdown";
 import { AdminShell } from "~/components/admin/admin-shell";
 
@@ -981,7 +982,7 @@ export default function AdminScrapes() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() =>
-                    navigate(`/admin/clone-monitor/${selectedRunId}`)
+                    navigate(adminPath(`clone-monitor/${selectedRunId}`))
                   }
                   className="border border-neutral-800 bg-black px-3 py-2 text-xs font-light text-blue-400 transition hover:border-blue-600 hover:text-blue-300"
                 >
