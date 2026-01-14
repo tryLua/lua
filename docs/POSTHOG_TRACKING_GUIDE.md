@@ -34,12 +34,14 @@ trackEvent("generation_started", {
   has_image: !!imageFile,
 });
 
-// When generation completes
+// When generation completes (STREAMING NOTE)
+// If generation is streamed (SSE/EventSource), the server action may return
+// immediately and completion must be tracked client-side when the stream emits
+// its terminal event (e.g. "complete"/"completed").
 trackEvent("generation_completed", {
-  success: true,
-  duration_seconds: 8.5,
-  output_size_kb: Math.round(outputSize / 1024),
-  model: "gemini-2.0",
+  job_id: jobId,
+  project_id: projectId,
+  duration_ms: 8500,
 });
 
 // When generation fails
@@ -177,14 +179,10 @@ export async function action({ request }: ActionFunctionArgs) {
   
   try {
     // ... generation logic
-    
-    trackEvent("generation_completed", {
-      duration_seconds: (Date.now() - startTime) / 1000,
-      prompt_length: prompt.length,
-      success: true,
-    });
-    
-    return json({ success: true, code });
+
+    // For streaming responses, do NOT track generation_completed here.
+    // Track it client-side when the SSE stream finishes.
+    return json({ success: true });
   } catch (error) {
     trackEvent("generation_failed", {
       duration_seconds: (Date.now() - startTime) / 1000,
@@ -194,6 +192,19 @@ export async function action({ request }: ActionFunctionArgs) {
     throw error;
   }
 }
+```
+
+### In Streaming Client (recommended for completion)
+```typescript
+// apps/web/app/components/editor/hooks/use-chat.ts
+import { trackEvent } from "~/lib/posthog";
+
+// ...inside the SSE terminal event handler ("complete"/"completed")
+trackEvent("generation_completed", {
+  job_id: jobId,
+  project_id: projectId,
+  duration_ms: Date.now() - startedAtMs,
+});
 ```
 
 ### In Billing Route

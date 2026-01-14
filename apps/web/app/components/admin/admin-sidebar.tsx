@@ -9,32 +9,34 @@ import {
   Hammer,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { adminPath } from "~/lib/admin-path";
 
 const NAV_ITEMS = [
   {
     label: "Overview",
-    href: "/admin",
+    href: adminPath(),
     icon: LayoutDashboard,
   },
   {
     label: "Scrapes",
-    href: "/admin/scrapes",
+    href: adminPath("scrapes"),
     icon: Database,
   },
   {
     label: "Templates",
-    href: "/admin/templates",
+    href: adminPath("templates"),
     icon: Files,
   },
   {
     label: "Components",
-    href: "/admin/components",
+    href: adminPath("components"),
     icon: Component,
   },
 ];
 
 export function AdminSidebar() {
   const location = useLocation();
+  const adminRoot = adminPath();
 
   return (
     <aside className="fixed top-0 bottom-0 left-0 z-40 hidden w-64 border-r border-neutral-800 bg-black pt-16 lg:block">
@@ -47,8 +49,8 @@ export function AdminSidebar() {
             <nav className="space-y-1">
               {NAV_ITEMS.map((item) => {
                 const isActive =
-                  item.href === "/admin"
-                    ? location.pathname === "/admin"
+                  item.href === adminRoot
+                    ? location.pathname === adminRoot
                     : location.pathname.startsWith(item.href);
                 const Icon = item.icon;
 

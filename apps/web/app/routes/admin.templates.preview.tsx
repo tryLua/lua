@@ -5,6 +5,7 @@ import Footer from "~/components/footer";
 import { authClient } from "~/utils/auth-client";
 import { cn } from "~/lib/utils";
 import { tokens } from "~/styles/tokens";
+import { adminPath } from "~/lib/admin-path";
 
 export function meta() {
   return [{ title: "Template Preview - Lua" }];
@@ -100,7 +101,7 @@ export default function AdminTemplatePreview() {
           </div>
           <button
             type="button"
-            onClick={() => navigate("/admin/templates")}
+            onClick={() => navigate(adminPath("templates"))}
             className="border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-900"
           >
             Back to list

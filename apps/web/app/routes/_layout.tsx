@@ -1,5 +1,6 @@
 import { Outlet, useLoaderData, useLocation } from "react-router";
 import TopBanner from "~/components/top-banner";
+import { isAdminPathname } from "~/lib/admin-path";
 
 export async function loader() {
   return {
@@ -12,7 +13,7 @@ export default function AppLayout() {
   const location = useLocation();
 
   // Hide banner on admin routes
-  const isAdminRoute = location.pathname.startsWith("/console");
+  const isAdminRoute = isAdminPathname(location.pathname);
 
   return (
     <>

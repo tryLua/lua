@@ -8,7 +8,7 @@ import type { ProjectFile } from "~/api/types";
 import { authClient } from "~/utils/auth-client";
 import { trackEvent } from "~/lib/posthog";
 
-export function meta({ }: Route.MetaArgs) {
+export function meta({}: Route.MetaArgs) {
   return [
     { title: "Editor | Lua" },
     { name: "description", content: "Build with AI" },

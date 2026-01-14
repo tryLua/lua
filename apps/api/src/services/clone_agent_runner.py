@@ -37,15 +37,18 @@ async def _sync_clone_langfuse_totals(template_id: str, trace_id: str) -> None:
         if totals is not None and (
             totals.cost_usd > 0 or totals.input_tokens > 0 or totals.output_tokens > 0
         ):
-            await db.websitetemplate.update(
-                where={"id": template_id},
-                data={
-                    "cloneLangfuseInputTokens": int(totals.input_tokens),
-                    "cloneLangfuseOutputTokens": int(totals.output_tokens),
-                    "cloneLangfuseCostUsd": float(totals.cost_usd),
-                    "cloneLangfuseSyncedAt": _utcnow(),
-                },
-            )
+            data: dict = {
+                "cloneLangfuseSyncedAt": _utcnow(),
+            }
+            if totals.cost_usd > 0:
+                data["cloneLangfuseCostUsd"] = float(totals.cost_usd)
+            # Only write token fields when we actually have them, to avoid turning null -> 0.
+            if totals.input_tokens > 0 or totals.output_tokens > 0:
+                data["cloneLangfuseInputTokens"] = int(totals.input_tokens)
+                data["cloneLangfuseOutputTokens"] = int(totals.output_tokens)
+
+            if len(data) > 1:  # more than just syncedAt
+                await db.websitetemplate.update(where={"id": template_id}, data=data)
     except Exception as e:
         # Non-fatal: avoid breaking clone completion if Langfuse sync fails.
         logger.warning(

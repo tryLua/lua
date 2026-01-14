@@ -4,6 +4,7 @@ import { projectsApi } from "~/api/endpoints/projects";
 import { jobsApi } from "~/api/endpoints/jobs";
 import type { Message, TodoItem, Activity, ThinkingBlock } from "../types";
 import { logger } from "~/utils/logger";
+import { trackEvent } from "~/lib/posthog";
 import {
   extractFirstModelText,
   parseTodosFromToolsEvent,
@@ -40,11 +41,29 @@ export function useChat({
   const hasShownStreamParseErrorRef = useRef(false);
   const hasShownConnectionLostToastRef = useRef(false);
 
+  const jobStartedAtMsRef = useRef<number | null>(null);
+  const trackedCompletedJobsRef = useRef<Set<string>>(new Set());
+
   // Track files already processed via file_create events to avoid duplicates
   const processedFilesRef = useRef<Set<string>>(new Set());
 
   // Track the real message ID from database (updated via tracking event)
   const realMessageIdRef = useRef<string | null>(null);
+
+  const trackJobCompletion = (jobId: string, terminalEventType: string) => {
+    if (!trackedCompletedJobsRef.current.has(jobId)) {
+      trackedCompletedJobsRef.current.add(jobId);
+      const startedAt = jobStartedAtMsRef.current;
+      trackEvent("generation_completed", {
+        job_id: jobId,
+        project_id: projectId ?? null,
+        user_id: userId ?? null,
+        duration_ms:
+          typeof startedAt === "number" ? Date.now() - startedAt : null,
+        terminal_event_type: terminalEventType,
+      });
+    }
+  };
 
   // Helper function to show inline file activity (DRY)
   // Note: file_create events handle their own inline text, so we check for duplicates
@@ -65,11 +84,11 @@ export function useChat({
           prev.map((msg) =>
             msg.id === messageId
               ? {
-                ...msg,
-                content:
-                  msg.content +
-                  `\n✓ Created ${newFiles.length} file(s): ${fileNames}`,
-              }
+                  ...msg,
+                  content:
+                    msg.content +
+                    `\n✓ Created ${newFiles.length} file(s): ${fileNames}`,
+                }
               : msg,
           ),
         );
@@ -236,6 +255,13 @@ export function useChat({
         ) {
           setCurrentJobId(data.active_job.job_id);
           setIsLoading(true);
+
+          const createdAtMs = Number(
+            new Date(data.active_job.created_at).getTime(),
+          );
+          jobStartedAtMsRef.current = Number.isFinite(createdAtMs)
+            ? createdAtMs
+            : Date.now();
 
           const assistantMessageId = `job-${data.active_job.job_id}`;
           if (!messages.find((m) => m.id === assistantMessageId)) {
@@ -570,12 +596,12 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                  ...msg,
-                  thinkingBlocks: [
-                    ...(msg.thinkingBlocks || []),
-                    thinkingBlock,
-                  ],
-                }
+                    ...msg,
+                    thinkingBlocks: [
+                      ...(msg.thinkingBlocks || []),
+                      thinkingBlock,
+                    ],
+                  }
                 : msg,
             ),
           );
@@ -622,9 +648,9 @@ export function useChat({
               prev.map((msg) =>
                 msg.id === currentMsgId
                   ? {
-                    ...msg,
-                    content: msg.content + `\n✓ Created: ${fileName}`,
-                  }
+                      ...msg,
+                      content: msg.content + `\n✓ Created: ${fileName}`,
+                    }
                   : msg,
               ),
             );
@@ -655,11 +681,11 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                  ...msg,
-                  content:
-                    msg.content +
-                    `\n\n_Retrying automatically (${attempt}/${maxAttempts})${reason ? `: ${reason}` : ""}_\n\n`,
-                }
+                    ...msg,
+                    content:
+                      msg.content +
+                      `\n\n_Retrying automatically (${attempt}/${maxAttempts})${reason ? `: ${reason}` : ""}_\n\n`,
+                  }
                 : msg,
             ),
           );
@@ -677,11 +703,11 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                  ...msg,
-                  content:
-                    msg.content +
-                    `\n\n**Credits exhausted** (used ~${used.toFixed(2)} / reserved ${reserved.toFixed(2)}).\nPlease add credits to continue.\n\n`,
-                }
+                    ...msg,
+                    content:
+                      msg.content +
+                      `\n\n**Credits exhausted** (used ~${used.toFixed(2)} / reserved ${reserved.toFixed(2)}).\nPlease add credits to continue.\n\n`,
+                  }
                 : msg,
             ),
           );
@@ -703,13 +729,13 @@ export function useChat({
             prev.map((msg) =>
               msg.id === getCurrentMsgId()
                 ? {
-                  ...msg,
-                  content:
-                    msg.content +
-                    "\n\n**Error:** " +
-                    String(payload?.error ?? ""),
-                  status: "error" as const,
-                }
+                    ...msg,
+                    content:
+                      msg.content +
+                      "\n\n**Error:** " +
+                      String(payload?.error ?? ""),
+                    status: "error" as const,
+                  }
                 : msg,
             ),
           );
@@ -760,6 +786,9 @@ export function useChat({
           setActiveTasks((prev) =>
             prev.map((t) => ({ ...t, status: "done" as const })),
           );
+
+          trackJobCompletion(jobId, data.type);
+
           eventSource.close();
           setIsLoading(false);
           setCurrentJobId(null);
@@ -795,6 +824,9 @@ export function useChat({
           setActiveTasks((prev) =>
             prev.map((t) => ({ ...t, status: "done" as const })),
           );
+
+          trackJobCompletion(jobId, data.type);
+
           eventSource.close();
           setIsLoading(false);
           setCurrentJobId(null);
@@ -856,11 +888,11 @@ export function useChat({
           prev.map((msg) =>
             msg.id === getCurrentMsgId()
               ? {
-                ...msg,
-                content:
-                  msg.content + "\n\n**Connection lost. Please try again.**",
-                status: "error" as const,
-              }
+                  ...msg,
+                  content:
+                    msg.content + "\n\n**Connection lost. Please try again.**",
+                  status: "error" as const,
+                }
               : msg,
           ),
         );
@@ -951,6 +983,8 @@ export function useChat({
         selected_components: selectedComponents,
       });
 
+      jobStartedAtMsRef.current = Date.now();
+      trackedCompletedJobsRef.current.delete(job.job_id);
       setCurrentJobId(job.job_id);
       subscribeToJob(job.job_id, assistantMessageId);
     } catch (error: any) {
@@ -965,12 +999,12 @@ export function useChat({
         prev.map((msg) =>
           msg.id === assistantMessageId
             ? {
-              ...msg,
-              content:
-                error.message ||
-                "Sorry, something went wrong. Please try again.",
-              status: "error" as const,
-            }
+                ...msg,
+                content:
+                  error.message ||
+                  "Sorry, something went wrong. Please try again.",
+                status: "error" as const,
+              }
             : msg,
         ),
       );

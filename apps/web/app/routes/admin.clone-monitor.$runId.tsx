@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { authClient } from "~/utils/auth-client";
 import { cn } from "~/lib/utils";
+import { adminPath } from "~/lib/admin-path";
 import { AdminShell } from "~/components/admin/admin-shell";
 
 function sanitizeLogMessage(message: string): string | null {
@@ -476,7 +477,7 @@ export default function AdminCloneMonitor() {
             </span>
           )}
           <button
-            onClick={() => navigate("/admin/scrapes")}
+            onClick={() => navigate(adminPath("scrapes"))}
             className="border border-neutral-800 bg-black px-4 py-2 text-sm text-neutral-300 transition hover:border-neutral-600"
           >
             ← Back to Scrapes
