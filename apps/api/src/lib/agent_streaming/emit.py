@@ -23,6 +23,8 @@ from .types import (
     TodoItem,
 )
 
+from src.utils.paths import is_hidden_path
+
 
 def emit_chunk_events(chunk: ProcessedChunk) -> Generator[SSEEvent, None, None]:
     """
@@ -73,8 +75,12 @@ def emit_chunk_events(chunk: ProcessedChunk) -> Generator[SSEEvent, None, None]:
             }
         )
     
-    # Emit file operations
+    # Emit file operations (hide _memory folder from frontend)
     for file_op in chunk.file_operations:
+        # Skip hidden paths - they're still saved to DB but not shown to user
+        if is_hidden_path(file_op.path):
+            continue
+            
         if file_op.action == "read":
             yield SSEEvent(
                 event="file_read",
