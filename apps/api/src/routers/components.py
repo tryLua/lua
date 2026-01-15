@@ -3,6 +3,7 @@ from src.middleware import get_current_user, require_ownership
 from src.database.client import db
 from src.database.redis import redis_client
 from src.config.settings import Config
+from src.services.storage import storage_service
 from typing import Optional
 import logging
 
@@ -84,7 +85,7 @@ async def get_user_components(
                     "layout": row.get("layout"),
                     "style": row.get("style"),
                     "theme": row.get("theme"),
-                    "screenshot": row.get("screenshot"),
+                    "screenshot": storage_service.refresh_gcs_signed_url(row.get("screenshot")),
                     "variantName": row.get("variantName"),
                     "visualDensity": row.get("visualDensity"),
                     "hasImage": row.get("hasImage"),
