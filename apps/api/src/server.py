@@ -11,6 +11,7 @@ from src.database.client import connect_db, disconnect_db
 from src.middleware import SecurityHeadersMiddleware
 from src.routers import health, projects, users, payments, generation, extension, components, admin_scrapes, admin_library
 from src.services.pubsub import RedisPubSub
+from src.services.job_recovery import schedule_job_recovery
 from src.database.redis import redis_client
 from src.utils.logging import configure_logging, get_logger, bind_log_context, reset_log_context
 from src.config.settings import Config
@@ -106,6 +107,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
 )
 
+
 @app.on_event("startup")
 async def startup():
     # Log effective AI config (no secrets) so auth issues are diagnosable.
@@ -123,32 +125,8 @@ async def startup():
 
     await connect_db()
     
-    # Reset stuck jobs on server startup
-    try:
-        from src.database.client import db
-        from datetime import datetime, timezone
-        
-        # Find jobs stuck in RUNNING or PENDING state
-        stuck_jobs = await db.job.find_many(
-            where={
-                "status": {"in": ["PENDING", "RUNNING"]}
-            }
-        )
-        
-        if stuck_jobs:
-            # Reset them to FAILED
-            for job in stuck_jobs:
-                await db.job.update(
-                    where={"id": job.id},
-                    data={
-                        "status": "FAILED",
-                        "error": "Server restarted - job was terminated",
-                        "completedAt": datetime.now(timezone.utc)
-                    }
-                )
-            logger.info(f"Reset {len(stuck_jobs)} stuck jobs to FAILED")
-    except Exception as e:
-        logger.error(f"Failed to reset stuck jobs: {e}")
+    # Schedule file recovery for OOM-killed jobs (non-blocking)
+    schedule_job_recovery()
 
 @app.on_event("shutdown")
 async def shutdown():
