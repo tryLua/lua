@@ -15,13 +15,33 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 
+# =============================================================================
+# DATA URL STRIPPING PATTERNS
+# =============================================================================
+#
+# We want to REMOVE large base64-encoded images/videos (bloat, storage waste)
+# but PRESERVE small decorative SVG patterns (URL-encoded, typically <2KB).
+#
+# Examples to REMOVE:
+#   - data:image/png;base64,iVBORw0KGgo... (large photo)
+#   - data:video/mp4;base64,AAAAIGZ0e... (video)
+#
+# Examples to PRESERVE:
+#   - data:image/svg+xml,%3Csvg...%3E (URL-encoded SVG pattern, small)
+#   - data:image/svg+xml;charset=utf-8,%3Csvg... (decorative border/pattern)
+#
+
+# Match ONLY base64-encoded data URLs (image/video), NOT URL-encoded SVGs
+# The key is ";base64," - URL-encoded SVGs use ",%3C" or ",<" directly
 _DATA_URL_RE = re.compile(
     r"data:(?:image|video)/[^;]+;base64,[A-Za-z0-9+/=\s]+",
     flags=re.IGNORECASE,
 )
 
+# For CSS url() - only strip BASE64 data URLs, preserve URL-encoded SVGs
+# This specifically targets: url("data:image/...;base64,...")
 _DATA_URL_IN_CSS_RE = re.compile(
-    r"url\(\s*(['\"]?)data:(?:image|video)/[^)]+\1\s*\)",
+    r"url\(\s*(['\"]?)data:(?:image|video)/[^;]+;base64,[^)]+\1\s*\)",
     flags=re.IGNORECASE,
 )
 
@@ -42,19 +62,67 @@ _CSS_IMPORT_RE = re.compile(
 
 
 def _strip_base64_data_from_html(html: str) -> str:
-    """Hard-remove any base64 data: assets from captured HTML.
+    """Remove large base64-encoded images/videos from HTML while PRESERVING small decorative SVG patterns.
 
-    This is always on to prevent huge payloads and accidental storage of inline assets.
+    This strips:
+    - data:image/png;base64,... (large photos)
+    - data:video/mp4;base64,... (videos)
+    - url("data:image/jpeg;base64,...") in CSS
+    - Large SVG patterns (>750 chars) to save AI tokens
+
+    This PRESERVES:
+    - Small URL-encoded SVG patterns (<750 chars) for decorative borders/stripes
+
+    The distinction is ";base64," vs URL-encoded content, plus size limit.
     """
     if not html:
         return html
 
-    # Strip common base64 data URLs in attributes.
+    # Strip base64-encoded data URLs in attributes (preserves URL-encoded SVGs)
     html = _DATA_URL_RE.sub("", html)
 
-    # Strip data: urls in inline CSS.
+    # Strip base64 data URLs in CSS url() (preserves URL-encoded SVGs)
     html = _DATA_URL_IN_CSS_RE.sub('url("")', html)
+    
+    # Strip large SVG data URLs that exceed size limit
+    def _strip_large_svg(match: re.Match) -> str:
+        url_content = match.group(0)
+        # If it's a small SVG pattern, keep it
+        if len(url_content) <= _MAX_SVG_PATTERN_SIZE:
+            return url_content
+        # Large SVG - strip it
+        return 'url("")'
+    
+    # Find and strip large SVG data URLs in CSS
+    html = re.sub(
+        r"url\(\s*(['\"]?)data:image/svg\+xml[^)]+\1\s*\)",
+        _strip_large_svg,
+        html,
+        flags=re.IGNORECASE,
+    )
+    
     return html
+
+
+# Max size for preserved SVG patterns (~3x a small 6x6 decorative pattern)
+# Larger SVGs get stripped to save AI tokens
+_MAX_SVG_PATTERN_SIZE = 750
+
+
+def _is_small_svg_pattern(value: str) -> bool:
+    """Check if value contains a small inline SVG pattern worth preserving.
+    
+    Small decorative SVGs (borders, stripes, dots) are kept.
+    Large SVGs (icons, illustrations) are stripped to save tokens.
+    """
+    lower = value.lower()
+    
+    # Must be an SVG data URL
+    if "data:image/svg+xml" not in lower and "%3csvg" not in lower:
+        return False
+    
+    # Check size - only preserve small patterns
+    return len(value) <= _MAX_SVG_PATTERN_SIZE
 
 
 def _strip_media_from_html(html: str) -> str:
@@ -62,6 +130,9 @@ def _strip_media_from_html(html: str) -> str:
 
     Goal: keep layout + typography + colors, but drop images/videos.
     Base64 is stripped elsewhere (always).
+    
+    PRESERVES: Small inline SVG data URLs (<750 chars) for decorative patterns.
+    STRIPS: Large SVGs, external URLs, base64 images.
     """
     if not html:
         return html
@@ -77,10 +148,23 @@ def _strip_media_from_html(html: str) -> str:
 
     # Strip CSS media URLs (non-data URLs) but keep other CSS.
     html = _MEDIA_URL_IN_CSS_RE.sub('url("")', html)
-    # Explicitly neutralize background-image declarations if present.
+    
+    # Strip external URLs and large SVGs in background-image.
+    # Only preserve small decorative SVG patterns.
+    def _replace_background_image(match: re.Match) -> str:
+        full_match = match.group(0)
+        value = match.group(1) if match.lastindex else ""
+        
+        # Only preserve small SVG patterns
+        if _is_small_svg_pattern(value):
+            return full_match
+            
+        # Strip everything else (external URLs, large SVGs)
+        return "background-image: none;"
+    
     html = re.sub(
-        r"background-image\s*:\s*[^;]+;?",
-        "background-image: none;",
+        r"background-image\s*:\s*([^;]+);?",
+        _replace_background_image,
         html,
         flags=re.IGNORECASE,
     )
@@ -504,13 +588,42 @@ class ScrapeSession:
         css = css_text or ""
         if not css:
             return ""
-        # Strip base64 data URLs.
+        # Strip base64 data URLs (preserves URL-encoded SVGs).
         css = _DATA_URL_IN_CSS_RE.sub('url("")', css)
+        
+        # Strip large SVG data URLs
+        def _strip_large_svg(match: re.Match) -> str:
+            url_content = match.group(0)
+            if len(url_content) <= _MAX_SVG_PATTERN_SIZE:
+                return url_content
+            return 'url("")'
+        
+        css = re.sub(
+            r"url\(\s*(['\"]?)data:image/svg\+xml[^)]+\1\s*\)",
+            _strip_large_svg,
+            css,
+            flags=re.IGNORECASE,
+        )
+        
         if strip_media:
             css = _MEDIA_URL_IN_CSS_RE.sub('url("")', css)
+            
+            # Strip external URLs and large SVGs in background-image.
+            # Only preserve small decorative SVG patterns.
+            def _replace_bg_image(match: re.Match) -> str:
+                full_match = match.group(0)
+                value = match.group(1) if match.lastindex else ""
+                
+                # Only preserve small SVG patterns
+                if _is_small_svg_pattern(value):
+                    return full_match
+                    
+                # Strip everything else
+                return "background-image: none;"
+            
             css = re.sub(
-                r"background-image\s*:\s*[^;]+;?",
-                "background-image: none;",
+                r"background-image\s*:\s*([^;]+);?",
+                _replace_bg_image,
                 css,
                 flags=re.IGNORECASE,
             )

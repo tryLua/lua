@@ -4,6 +4,7 @@ import re
 import secrets
 from src.database.client import db
 from src.database.redis import redis_client
+from src.utils.paths import is_hidden_path
 from src.config.settings import Config
 from src.sandbox.manager import SandboxManager
 from e2b_code_interpreter import Sandbox
@@ -187,12 +188,13 @@ class ProjectService:
         return project.model_dump()
 
     @staticmethod
-    async def get_project_files(project_id: str, include_content: bool = True) -> List[Dict[str, Any]]:
+    async def get_project_files(project_id: str, include_content: bool = True, include_hidden: bool = False) -> List[Dict[str, Any]]:
         """
         Fetch all files for a given project.
         If include_content is False, the content field will be None.
+        If include_hidden is False (default), _memory folder files are filtered out.
         """
-        cache_key = f"proj:{project_id}:files:{1 if include_content else 0}"
+        cache_key = f"proj:{project_id}:files:{1 if include_content else 0}:{1 if include_hidden else 0}"
         cached_files = await redis_client.get(cache_key)
         if cached_files is not None:
             return cached_files
@@ -203,6 +205,13 @@ class ProjectService:
         
         result = []
         for f in files:
+            path = f.path or ""
+            
+            # Filter out _memory folder files unless explicitly requested
+            if not include_hidden:
+                if is_hidden_path(path):
+                    continue
+            
             file_data = f.model_dump()
             if not include_content:
                 file_data['content'] = None
@@ -227,8 +236,8 @@ class ProjectService:
             logger.error(f"❌ Project not found: {project_id}")
             raise ValueError(f"Project not found: {project_id}")
             
-        # 2. Fetch files
-        files = await ProjectService.get_project_files(project_id, include_content=True)
+        # 2. Fetch files (include _memory files for sandbox - agent needs them)
+        files = await ProjectService.get_project_files(project_id, include_content=True, include_hidden=True)
         if not files:
             logger.warning(f"⚠️ No files found for project: {project_id}")
         
@@ -432,8 +441,8 @@ class ProjectService:
         )
         
         if is_new:
-            # Write files if new
-            files = await ProjectService.get_project_files(project_id, include_content=True)
+            # Write files if new (include _memory files for sandbox)
+            files = await ProjectService.get_project_files(project_id, include_content=True, include_hidden=True)
             for file in files:
                 path = file.get('path')
                 content = file.get('content')

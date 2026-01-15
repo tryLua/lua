@@ -20,6 +20,7 @@ from .serialization import serialize_messages, json_safe
 from .streaming import extract_token_usage, check_for_malformed_function_call, should_yield_chunk
 from src.tools.langchain_tools import E2BToolSet
 from src.sandbox.manager import SandboxManager
+from src.utils.paths import is_hidden_path
 
 # Load environment variables
 load_dotenv()
@@ -314,6 +315,7 @@ class DeepAgentWrapper:
                                                         })
 
                                     # Extract and emit file operations from tool_calls
+                                    # Note: _memory folder files are hidden from frontend but still saved to DB
                                     for msg in model_messages:
                                         tool_calls = getattr(msg, 'tool_calls', None) or []
                                         for tc in tool_calls:
@@ -323,8 +325,12 @@ class DeepAgentWrapper:
                                             if tc_name == 'createOrUpdateFiles' and tc_args.get('files'):
                                                 for f in tc_args['files']:
                                                     if isinstance(f, dict) and f.get('path'):
+                                                        path = f['path']
+                                                        # Skip _memory files from frontend streaming
+                                                        if is_hidden_path(path):
+                                                            continue
                                                         yield ("file_create", {
-                                                            "path": f['path'],
+                                                            "path": path,
                                                             "content": f.get('content', ''),
                                                             "action": "created"
                                                         })
@@ -334,6 +340,9 @@ class DeepAgentWrapper:
                                                 paths = tc_args.get('paths')
                                                 if isinstance(paths, list):
                                                     for p in paths:
+                                                        # Skip _memory files from frontend streaming
+                                                        if is_hidden_path(str(p) if p is not None else None):
+                                                            continue
                                                         if p:
                                                             yield ("file_read", {
                                                                 "path": str(p)
