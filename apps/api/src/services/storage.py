@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import hashlib
 from typing import Optional, Tuple
+from urllib.parse import urlparse, unquote
+from datetime import timedelta
 
 from google.cloud import storage
 from google.oauth2 import service_account
@@ -141,8 +143,6 @@ class StorageService:
 
             # Generate Signed URL (Authenticated) instead of Public URL
             # Valid for 7 days (max limit for V4 signing)
-            from datetime import timedelta
-
             url = blob.generate_signed_url(
                 version="v4",
                 expiration=timedelta(days=7),
@@ -155,6 +155,102 @@ class StorageService:
         except Exception as e:
             logger.error(f"Error uploading screenshot to GCS: {e}")
             return None, None
+
+    def try_extract_storage_key_from_gcs_url(self, url: str) -> Optional[str]:
+        """Best-effort extraction of a GCS object name (storage key) from a URL.
+
+        Supports common GCS URL formats:
+        - https://storage.googleapis.com/<bucket>/<object>
+        - https://<bucket>.storage.googleapis.com/<object>
+
+        Returns None if the URL is not for this service's bucket.
+        """
+        if not url or not isinstance(url, str):
+            return None
+        if not self.bucket_name:
+            return None
+
+        try:
+            parsed = urlparse(url)
+        except Exception:
+            return None
+
+        host = (parsed.netloc or "").lower()
+        path = unquote(parsed.path or "")
+        if not host or not path:
+            return None
+
+        # https://storage.googleapis.com/<bucket>/<object>
+        if host == "storage.googleapis.com":
+            prefix = f"/{self.bucket_name}/"
+            if path.startswith(prefix):
+                storage_key = path[len(prefix):]
+                return storage_key or None
+            return None
+
+        # https://<bucket>.storage.googleapis.com/<object>
+        bucket_host = f"{self.bucket_name}.storage.googleapis.com"
+        if host == bucket_host:
+            storage_key = path.lstrip("/")
+            return storage_key or None
+
+        # Fallback: any host ending with .storage.googleapis.com where bucket matches.
+        if host.endswith(".storage.googleapis.com"):
+            maybe_bucket = host[: -len(".storage.googleapis.com")]
+            if maybe_bucket == self.bucket_name:
+                storage_key = path.lstrip("/")
+                return storage_key or None
+
+        return None
+
+    def generate_signed_url(
+        self,
+        storage_key: str,
+        *,
+        expiration: timedelta = timedelta(days=7),
+        method: str = "GET",
+    ) -> Optional[str]:
+        """Generate a V4 signed URL for a storage key in the configured bucket."""
+        if not self.is_gcp_enabled():
+            return None
+        if not storage_key:
+            return None
+        if not self.bucket_name:
+            return None
+
+        try:
+            bucket = self.client.bucket(self.bucket_name)
+            blob = bucket.blob(storage_key)
+            return blob.generate_signed_url(
+                version="v4",
+                expiration=expiration,
+                method=method,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to generate signed URL for {storage_key}: {e}")
+            return None
+
+    def refresh_gcs_signed_url(
+        self,
+        url: Optional[str],
+        *,
+        expiration: timedelta = timedelta(days=7),
+    ) -> Optional[str]:
+        """If `url` points to an object in our bucket, return a freshly signed URL.
+
+        This fixes DB-stored signed URLs that naturally expire.
+        """
+        if not url:
+            return url
+        if not self.is_gcp_enabled():
+            return url
+
+        storage_key = self.try_extract_storage_key_from_gcs_url(url)
+        if not storage_key:
+            return url
+
+        refreshed = self.generate_signed_url(storage_key, expiration=expiration)
+        return refreshed or url
 
     def delete_file(self, blob_name: str) -> bool:
         """
