@@ -100,7 +100,7 @@ def test_build_user_messages_includes_project_context_names() -> None:
     )
 
     assert any(
-        _hm_text(m).startswith("PROJECT CONTEXT (file names + libraries)")
+        _hm_text(m).startswith("PROJECT STRUCTURE")
         for m in messages
     )
 
@@ -192,6 +192,49 @@ def test_chunking_splits_large_blocks_without_truncation() -> None:
 
     chunk_msgs = [m for m in messages if _hm_text(m).startswith("RECENT PROJECT COMPONENT FILE")]
     assert len(chunk_msgs) >= 2, "Expected chunking to split big block into multiple messages"
+
+    combined = "".join(_hm_text(m) for m in chunk_msgs)
+    assert big[:200] in combined
+    assert big[-200:] in combined
+
+
+def test_build_user_messages_includes_memory_files() -> None:
+    project_context = {
+        "memory_files": [
+            {"path": "_memory/design_plan.json", "content": "{\"template_id\":\"t1\"}"},
+            {"path": "_memory/user_context.md", "content": "Brand: Luna"},
+        ]
+    }
+
+    messages = build_user_messages(
+        prompt="final",
+        conversation_history=None,
+        selected_components=None,
+        project_context=project_context,
+    )
+
+    assert any(
+        _hm_text(m).startswith("DESIGN MEMORY FILE 1/2") for m in messages
+    ), "Expected memory file blocks"
+
+
+def test_chunking_splits_large_memory_files() -> None:
+    big = "b" * 25000
+    project_context = {
+        "memory_files": [
+            {"path": "_memory/design_plan.json", "content": big},
+        ]
+    }
+
+    messages = build_user_messages(
+        prompt="final",
+        conversation_history=None,
+        selected_components=None,
+        project_context=project_context,
+    )
+
+    chunk_msgs = [m for m in messages if _hm_text(m).startswith("DESIGN MEMORY FILE")]
+    assert len(chunk_msgs) >= 2, "Expected chunking to split large memory file"
 
     combined = "".join(_hm_text(m) for m in chunk_msgs)
     assert big[:200] in combined
