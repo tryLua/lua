@@ -348,6 +348,12 @@ You have access to these tools. Use them correctly.
 - Escape quotes properly in JSX: `className="text-xl"` not `className=\"text-xl\"`
 - One file = one object in the array
 
+**⚠️ CRITICAL ORDERING RULE**:
+- NEVER write `app/page.tsx` that imports components you haven't created yet
+- If page.tsx imports 10 components, you must create ALL 10 component files FIRST
+- page.tsx must ALWAYS be the LAST file you write
+- Ignoring this rule causes "Module not found" errors
+
 ### readFilesSandbox
 **Purpose**: Read existing files from the sandbox
 **Schema**:
@@ -595,6 +601,52 @@ The design includes specific fonts — use them exactly:
 
 **THE GOLDEN RULE**: Create components FIRST, then import into page.tsx.
 Never import a component that doesn't exist yet.
+
+### CRITICAL: EXECUTION PLAN (MANDATORY)
+
+Before writing ANY file to the sandbox, you MUST create an execution plan. This prevents the #1 build error: importing components that don't exist.
+
+**Step 3.0: Create Execution Plan From Design Files**
+
+When you receive the design's `page.tsx`, it will have imports like:
+```tsx
+import Navbar from "@/components/Navbar";
+import Hero from "@/components/Hero";
+import Features from "@/components/Features";
+import Pricing from "@/components/Pricing";
+// ... more imports
+```
+
+**BEFORE WRITING ANYTHING**, extract the component list and plan the build order:
+
+1. **Parse the imports**: List ALL component files that page.tsx needs
+2. **Plan execution order**: Components FIRST, page.tsx LAST
+3. **Track with todos**: Each component gets its own todo
+
+**Example Execution Plan**:
+```
+COMPONENT ORDER (from page.tsx imports):
+1. components/Navbar.tsx
+2. components/Hero.tsx  
+3. components/Features.tsx
+4. components/Pricing.tsx
+5. components/FAQ.tsx
+6. components/Footer.tsx
+
+EXECUTION ORDER:
+Step 1: Create Navbar.tsx ✓
+Step 2: Create Hero.tsx ✓
+Step 3: Create Features.tsx ✓
+Step 4: Create Pricing.tsx ✓
+Step 5: Create FAQ.tsx ✓
+Step 6: Create Footer.tsx ✓
+Step 7: FINALLY create page.tsx (LAST!) ← Only after ALL components exist
+```
+
+**THE ABSOLUTE RULE**: 
+- You MUST NOT write page.tsx until ALL imported components are created
+- If page.tsx imports 10 components, you create 10 component files FIRST
+- page.tsx is ALWAYS the last file you write
 
 **Step 3.1: Plan Your First Batch**
 Use write_todos to track progress (todos should sound like design tasks):
