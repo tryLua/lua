@@ -139,11 +139,11 @@ class FindWebsiteTemplateInput(BaseModel):
         description="Tags filter (e.g., ['landing','pricing','waitlist']). Matches any overlap.",
     )
     filter_limit: int = Field(
-        default=10,
+        default=15,
         description="First-stage filter size (apply hard filters, then consider up to this many for semantic ranking).",
     )
     top_k: int = Field(
-        default=3,
+        default=8,
         description="Randomly pick one from the top K semantically-ranked templates (after filtering).",
     )
     seed: Optional[int] = Field(
@@ -625,8 +625,8 @@ async def get_user_library(user_id: str, limit: int = USER_LIBRARY_DEFAULT_LIMIT
 
 async def find_website_template(
     query: str,
-    filter_limit: int = 10,
-    top_k: int = 3,
+    filter_limit: int = 15,  # Increased for better variety
+    top_k: int = 8,  # Increased from 3 for more variety
     theme: Optional[str] = None,
     design: Optional[str] = None,
     style: Optional[str] = None,
@@ -648,8 +648,8 @@ async def find_website_template(
 
         industries = [i.strip() for i in (industries or []) if i and i.strip()]
         tags = [t.strip() for t in (tags or []) if t and t.strip()]
-        filter_limit = max(1, min(int(filter_limit or 10), 50))
-        top_k = max(1, min(int(top_k or 3), 10))
+        filter_limit = max(1, min(int(filter_limit or 15), 50))
+        top_k = max(1, min(int(top_k or 8), 15))
 
         api_key = Config.GEMINI_API_KEY
         if not api_key:
