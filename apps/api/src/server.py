@@ -150,7 +150,7 @@ def start_server(host: str = "0.0.0.0", port: int = 8000):
     import uvicorn
     logger.info("Starting API server on %s:%s", host, port)
     # Use import string for reload support
-    uvicorn.run("src.server:app", host=host, port=port, reload=True)
+    uvicorn.run("src.server:app", host=host, port=port, reload=True, reload_excludes=["scripts/*"])
 
 if __name__ == "__main__":
     start_server()

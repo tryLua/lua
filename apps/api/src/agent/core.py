@@ -336,7 +336,7 @@ class DeepAgentWrapper:
                                                         })
 
                                             # Extract and emit file reads from readFiles tool
-                                            if tc_name == 'readFiles' and tc_args.get('paths'):
+                                            if tc_name in ('readFiles', 'readFilesSandbox') and tc_args.get('paths'):
                                                 paths = tc_args.get('paths')
                                                 if isinstance(paths, list):
                                                     for p in paths:
