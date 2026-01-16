@@ -62,6 +62,59 @@ def _extract_tagged_component_refs(
     return names, ids
 
 
+def _build_project_tree(file_paths: List[str]) -> str:
+    """Build a visual tree structure from a list of file paths.
+    
+    Example output:
+    ```
+    app/
+    ├── page.tsx
+    ├── layout.tsx
+    ├── globals.css
+    └── components/
+        ├── Hero.tsx
+        ├── Features.tsx
+        └── Footer.tsx
+    ```
+    """
+    if not file_paths:
+        return ""
+    
+    # Build a nested dict representing the tree
+    tree: Dict[str, Any] = {}
+    for path in sorted(file_paths):
+        parts = path.split("/")
+        current = tree
+        for i, part in enumerate(parts):
+            if i == len(parts) - 1:
+                # It's a file
+                current[part] = None
+            else:
+                # It's a directory
+                if part not in current:
+                    current[part] = {}
+                current = current[part]
+    
+    def render_tree(node: Dict[str, Any], prefix: str = "") -> List[str]:
+        lines: List[str] = []
+        items = list(node.items())
+        for i, (name, subtree) in enumerate(items):
+            is_last = i == len(items) - 1
+            connector = "└── " if is_last else "├── "
+            
+            if subtree is None:
+                # File
+                lines.append(f"{prefix}{connector}{name}")
+            else:
+                # Directory
+                lines.append(f"{prefix}{connector}{name}/")
+                extension = "    " if is_last else "│   "
+                lines.extend(render_tree(subtree, prefix + extension))
+        return lines
+    
+    return "\n".join(render_tree(tree))
+
+
 def build_user_messages(
     *,
     prompt: str,
@@ -96,6 +149,31 @@ def build_user_messages(
         separator_line = os.getenv("MODEL_INPUT_SEPARATOR_LINE", "") or None
 
     tagged_names, tagged_ids = _extract_tagged_component_refs(prompt, conversation_history)
+
+    # 0) Include design memory files first (stable, high-signal context for modifications).
+    # We keep this before conversation history to improve cache locality and reduce tool calls.
+    if project_context and project_context.get("memory_files"):
+        memory_files = project_context.get("memory_files") or []
+        if isinstance(memory_files, list) and memory_files:
+            for idx, f in enumerate(memory_files, start=1):
+                if not isinstance(f, dict):
+                    continue
+                path = str(f.get("path") or "").strip()
+                content = f.get("content")
+                if not path or content is None:
+                    continue
+                content_str = str(content)
+
+                header = f"DESIGN MEMORY FILE {idx}/{len(memory_files)}: {path}\n"
+                body = f"```\n{content_str}\n```\n"
+                if separator_line:
+                    body += f"{separator_line}\n"
+                _append_chunked(
+                    messages,
+                    header=header,
+                    body=body,
+                    chunk_size=chunk_size,
+                )
 
     # 1) Include the last 5 user library components (most recent first) if available.
     #    This is separate from `selected_components` (which is explicit attachments).
@@ -236,17 +314,24 @@ def build_user_messages(
                     if isinstance(d, str) and d.strip():
                         dep_lines.append(d.strip())
 
-            block = "PROJECT CONTEXT (file names + libraries)\n"
+            block = "PROJECT STRUCTURE\n"
+            block += "=" * 50 + "\n\n"
+            
             if file_lines:
-                block += "Files (most recently updated first):\n" + "\n".join(
-                    f"- {p}" for p in file_lines
-                )
-                block += "\n"
+                # Build visual tree from file paths
+                tree_str = _build_project_tree(file_lines)
+                if tree_str:
+                    block += "```\n" + tree_str + "\n```\n\n"
+                else:
+                    # Fallback to flat list if tree building fails
+                    block += "Files:\n" + "\n".join(f"- {p}" for p in file_lines) + "\n\n"
+            
             if dep_lines:
-                block += "Libraries/Dependencies (names):\n" + "\n".join(
-                    f"- {n}" for n in dep_lines
-                )
+                block += "Dependencies: " + ", ".join(dep_lines[:20])
+                if len(dep_lines) > 20:
+                    block += f" (+{len(dep_lines) - 20} more)"
                 block += "\n"
+            
             if separator_line:
                 block += separator_line + "\n"
             messages.append(HumanMessage(content=block.strip()))
