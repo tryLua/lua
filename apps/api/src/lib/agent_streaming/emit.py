@@ -101,7 +101,7 @@ def emit_chunk_events(chunk: ProcessedChunk) -> Generator[SSEEvent, None, None]:
     # Emit tool calls (generic)
     for tc in chunk.tool_calls:
         # Skip file/todo tools as they're handled above
-        if tc.name not in ("createOrUpdateFiles", "readFiles", "write_todos"):
+        if tc.name not in ("createOrUpdateFiles", "readFiles", "readFilesSandbox", "write_todos"):
             yield SSEEvent(
                 event="tool_call",
                 data={

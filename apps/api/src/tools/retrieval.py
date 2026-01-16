@@ -646,10 +646,28 @@ async def find_website_template(
     try:
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
+        # ===== DEBUG LOGGING START =====
+        logger.info("=" * 60)
+        logger.info("DEBUG: find_website_template called")
+        logger.info(f"  query: {query}")
+        logger.info(f"  filter_limit (input): {filter_limit}")
+        logger.info(f"  top_k (input): {top_k}")
+        logger.info(f"  theme: {theme}")
+        logger.info(f"  design: {design}")
+        logger.info(f"  style: {style}")
+        logger.info(f"  industries: {industries}")
+        logger.info(f"  tags: {tags}")
+        logger.info(f"  seed: {seed}")
+        # ===== DEBUG LOGGING END =====
+
         industries = [i.strip() for i in (industries or []) if i and i.strip()]
         tags = [t.strip() for t in (tags or []) if t and t.strip()]
         filter_limit = max(1, min(int(filter_limit or 15), 50))
         top_k = max(1, min(int(top_k or 8), 15))
+        
+        # ===== DEBUG: After normalization =====
+        logger.info(f"  filter_limit (normalized): {filter_limit}")
+        logger.info(f"  top_k (normalized): {top_k}")
 
         api_key = Config.GEMINI_API_KEY
         if not api_key:
@@ -700,6 +718,45 @@ async def find_website_template(
             filter_limit,
         )
 
+        # ===== DEBUG: Log all candidates =====
+        logger.info(f"DEBUG: Found {len(candidates) if candidates else 0} candidates from DB")
+        if candidates:
+            for i, c in enumerate(candidates):
+                logger.info(f"  [{i}] id={c.get('id')[:8]}... label={c.get('label')} similarity={c.get('similarity'):.4f}")
+        # ===== END DEBUG =====
+
+        # ===== FALLBACK: If strict filters return 0, retry without filters =====
+        used_fallback = False
+        if not candidates and (theme or design or style or industries or tags):
+            logger.info("DEBUG: FALLBACK: Retrying without filters (strict search returned 0)")
+            fallback_sql = """
+                SELECT
+                  wt.id,
+                  wt.label,
+                  wt.theme,
+                  wt.design,
+                  wt.style,
+                  wt.industries,
+                  wt.tags,
+                  wt."sourceUrl" as "sourceUrl",
+                  1 - (wt.embedding <=> $1::vector) AS similarity
+                FROM website_templates wt
+                WHERE wt.embedding IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1 FROM website_template_components c
+                    WHERE c."websiteTemplateId" = wt.id
+                  )
+                ORDER BY wt.embedding <=> $1::vector
+                LIMIT $2
+            """
+            candidates = await db.query_raw(fallback_sql, query_embedding, filter_limit)
+            used_fallback = True
+            logger.info(f"DEBUG: FALLBACK found {len(candidates) if candidates else 0} candidates")
+            if candidates:
+                for i, c in enumerate(candidates[:8]):  # Log top 8
+                    logger.info(f"  [{i}] id={c.get('id')[:8]}... label={c.get('label')} sim={c.get('similarity'):.4f}")
+        # ===== END FALLBACK =====
+
         if not candidates:
             return json.dumps(
                 {
@@ -716,13 +773,33 @@ async def find_website_template(
             )
 
         pool = candidates[: min(top_k, len(candidates))]
+        
+        # ===== DEBUG: Log pool and selection =====
+        logger.info(f"DEBUG: Pool size = {len(pool)} (top_k={top_k})")
+        logger.info("DEBUG: Templates in selection pool:")
+        for i, p in enumerate(pool):
+            logger.info(f"  [{i}] id={p.get('id')[:8]}... label={p.get('label')} sim={p.get('similarity'):.4f}")
+        # ===== END DEBUG =====
+        
         if seed is not None:
             rng = random.Random(int(seed))
             picked = rng.choice(pool)
+            logger.info(f"DEBUG: Used seed={seed} for selection")
         else:
-            picked = pool[secrets.randbelow(len(pool))]
+            random_index = secrets.randbelow(len(pool))
+            picked = pool[random_index]
+            logger.info(f"DEBUG: Random index = {random_index} (from 0 to {len(pool)-1})")
 
         template_id = picked.get("id")
+        
+        # ===== DEBUG: Log final selection =====
+        logger.info("=" * 60)
+        logger.info(f"DEBUG: SELECTED TEMPLATE")
+        logger.info(f"  template_id: {template_id}")
+        logger.info(f"  label: {picked.get('label')}")
+        logger.info(f"  similarity: {picked.get('similarity'):.4f}")
+        logger.info("=" * 60)
+        # ===== END DEBUG =====
         rows = await db.websitetemplatecomponent.find_many(
             where={"websiteTemplateId": template_id},
             order={"order": "asc"},
@@ -765,6 +842,12 @@ async def find_website_template(
 async def get_website_template_file(template_id: str, file_path: str) -> str:
     """Fetch a single stored file for a WebsiteTemplate (no truncation)."""
     try:
+        # ===== DEBUG LOGGING =====
+        logger.info(f"DEBUG: get_website_template_file called")
+        logger.info(f"  template_id: {template_id}")
+        logger.info(f"  file_path: {file_path}")
+        # ===== END DEBUG =====
+        
         file_path = (file_path or "").strip().lstrip("/")
         if not file_path:
             return json.dumps({"error": "file_path is required", "template_id": template_id})

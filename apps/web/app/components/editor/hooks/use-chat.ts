@@ -12,6 +12,17 @@ import {
 import { useToast } from "~/components/ui/toast";
 import { parseSseEnvelope } from "../streaming/sse";
 
+
+/**
+ * Check if a file path should be hidden from the UI.
+ * Files in _memory folder are internal agent state and shouldn't be shown to users.
+ */
+const isHiddenPath = (path: string | undefined | null): boolean => {
+  if (!path) return false;
+  const normalized = path.replace(/^\/+/, ""); // strip leading slashes
+  return normalized.startsWith("_memory/") || normalized === "_memory";
+};
+
 interface UseChatProps {
   projectId?: string;
   userId?: string;
@@ -364,6 +375,11 @@ export function useChat({
                       return;
                     }
 
+                    // Skip _memory folder files - internal agent state, not for users
+                    if (isHiddenPath(f.path)) {
+                      return;
+                    }
+
                     // Skip if already processed via file_create event
                     const fileKey = `${messageId}:${f.path}`;
                     if (processedFilesRef.current.has(fileKey)) {
@@ -388,10 +404,12 @@ export function useChat({
 
               updateActivity(messageId, "tool_call", {
                 tool: "createOrUpdateFiles",
-                files: (args.files || []).map((f: any) => ({
-                  path: f?.path || "unknown",
-                  action: "created",
-                })),
+                files: (args.files || [])
+                  .filter((f: any) => !isHiddenPath(f?.path))
+                  .map((f: any) => ({
+                    path: f?.path || "unknown",
+                    action: "created",
+                  })),
               });
 
               showFileActivity(messageId, "createOrUpdateFiles", args);
@@ -444,10 +462,12 @@ export function useChat({
 
               updateActivity(messageId, "tool_call", {
                 tool: "createOrUpdateFiles",
-                files: (args.files || []).map((f: any) => ({
-                  path: f?.path || "unknown",
-                  action: "created",
-                })),
+                files: (args.files || [])
+                  .filter((f: any) => !isHiddenPath(f?.path))
+                  .map((f: any) => ({
+                    path: f?.path || "unknown",
+                    action: "created",
+                  })),
               });
 
               showFileActivity(messageId, "createOrUpdateFiles", args);
