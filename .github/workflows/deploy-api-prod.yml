@@ -165,11 +165,11 @@ jobs:
           flags: |
             --allow-unauthenticated
             --min-instances=0
-            --max-instances=3
-            --memory=512Mi
-            --cpu=1
+            --max-instances=10
+            --memory=2Gi
+            --cpu=2
             --timeout=300
-            --concurrency=80
+            --concurrency=3
             --port=8080
             --vpc-connector=${{ env.VPC_CONNECTOR }}
             --vpc-egress=private-ranges-only

@@ -13,6 +13,7 @@ Usage:
 
 import asyncio
 import logging
+import re
 from typing import AsyncGenerator, Dict, Any, Optional, List
 from datetime import datetime, timedelta, timezone
 
@@ -334,6 +335,31 @@ async def generate_code_v2(
             project_context["project_files"] = [
                 f.path for f in (files or []) if getattr(f, "path", None)
             ]
+        except Exception:
+            pass
+
+        # Design memory files (persisted under _memory/).
+        # These are stable, high-signal context for modification requests.
+        try:
+            memory_rows = await db.projectfile.find_many(
+                where={
+                    "projectId": project_id,
+                    "path": {"in": ["_memory/design_plan.json", "_memory/user_context.md"]},
+                },
+            )
+
+            memory_files: List[Dict[str, Any]] = []
+            for row in (memory_rows or []):
+                path = getattr(row, "path", "") or ""
+                if not path:
+                    continue
+                content = getattr(row, "content", None)
+                if content is None:
+                    continue
+                memory_files.append({"path": path, "content": content})
+
+            if memory_files:
+                project_context["memory_files"] = memory_files
         except Exception:
             pass
 
