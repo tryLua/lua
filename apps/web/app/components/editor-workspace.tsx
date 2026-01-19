@@ -198,13 +198,14 @@ export default function EditorWorkspace({
   useEffect(() => {
     const urlPrompt = searchParams.get("prompt");
     const componentsFromState = (location.state as any)?.selectedComponents;
+    const referenceImagesFromState = (location.state as any)?.referenceImages;
     const promptToUse = urlPrompt || prompt;
 
     if (promptToUse && !hasStartedRef.current && session?.user?.id) {
       hasStartedRef.current = true;
 
       // Pass components from navigation state
-      handleSend(promptToUse, componentsFromState || null);
+      handleSend(promptToUse, componentsFromState || null, referenceImagesFromState || null);
       if (prompt) setPrompt("");
     }
   }, [prompt, searchParams, location.state, session, setPrompt, handleSend]);
@@ -288,8 +289,8 @@ export default function EditorWorkspace({
               chatInput={chatInput}
               setChatInput={setChatInput}
               isLoading={isLoading}
-              onSend={(text, selectedComponents) =>
-                handleSend(text, selectedComponents)
+              onSend={(text, selectedComponents, referenceImages) =>
+                handleSend(text, selectedComponents, referenceImages)
               }
               onStop={handleStop}
             />

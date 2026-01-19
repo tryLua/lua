@@ -5,6 +5,7 @@ from typing import Optional, List, Dict, Any
 import json
 import asyncio
 import logging
+import base64
 from src.middleware import get_current_user
 from src.database.client import db
 from src.services.points import PointsService, InsufficientCreditsError
@@ -32,6 +33,13 @@ def _bind_job_id_to_request_log_context(http_request: Request, job_id: str) -> N
 
 # Input validation constants
 MAX_PROMPT_LENGTH = 50000  # 50k characters max
+MAX_REFERENCE_IMAGES = 2
+MAX_REFERENCE_IMAGE_BYTES = 5 * 1024 * 1024  # 5MB per image
+
+
+class ReferenceImage(BaseModel):
+    data_url: str = Field(..., min_length=1)
+    name: Optional[str] = Field(None, max_length=200)
 
 class GenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=MAX_PROMPT_LENGTH)
@@ -45,6 +53,36 @@ class CreateJobRequest(BaseModel):
     project_id: str
     conversation_history: Optional[List[Dict[str, Any]]] = None
     selected_components: Optional[List[Dict[str, Any]]] = None
+    reference_images: Optional[List[ReferenceImage]] = None
+
+
+def _validate_reference_images(reference_images: Optional[List[ReferenceImage]]) -> Optional[List[Dict[str, Any]]]:
+    if not reference_images:
+        return None
+    if len(reference_images) > MAX_REFERENCE_IMAGES:
+        raise HTTPException(status_code=400, detail=f"Max {MAX_REFERENCE_IMAGES} reference images allowed")
+
+    cleaned: List[Dict[str, Any]] = []
+    for img in reference_images:
+        data_url = (img.data_url or "").strip()
+        if not data_url.startswith("data:image/"):
+            raise HTTPException(status_code=400, detail="Reference images must be data URLs starting with data:image/")
+        if "base64," not in data_url:
+            raise HTTPException(status_code=400, detail="Reference images must be base64-encoded data URLs")
+
+        # Best-effort size check based on decoded base64 payload.
+        try:
+            b64 = data_url.split("base64,", 1)[1]
+            raw = base64.b64decode(b64, validate=False)
+            if len(raw) > MAX_REFERENCE_IMAGE_BYTES:
+                raise HTTPException(status_code=400, detail=f"Each reference image must be <= {MAX_REFERENCE_IMAGE_BYTES // (1024*1024)}MB")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid reference image encoding")
+
+        cleaned.append({"data_url": data_url, "name": img.name})
+    return cleaned
 
 @router.post("/api/generate")
 async def generate(
@@ -358,12 +396,14 @@ async def create_job(
     user_id = current_user["user_id"]
     
     try:
+        reference_images = _validate_reference_images(request.reference_images)
         job = await job_service.create_job(
             user_id=user_id,
             project_id=request.project_id,
             prompt=request.prompt,
             conversation_history=request.conversation_history,
-            selected_components=request.selected_components
+            selected_components=request.selected_components,
+            reference_images=reference_images,
         )
         
         # Start job execution in background

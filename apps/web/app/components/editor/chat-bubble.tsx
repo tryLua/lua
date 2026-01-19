@@ -21,6 +21,10 @@ export function ChatBubble({
     ? (message.selectedComponents || []).slice(0, 5)
     : [];
 
+  const attachedImages = !isAssistant
+    ? (message.referenceImages || []).slice(0, 2)
+    : [];
+
   // Get file activities from this message
   const fileActivities =
     message.activities?.filter(
@@ -79,6 +83,31 @@ export function ChatBubble({
                   more
                 </div>
               )}
+
+            </div>
+          </div>
+        )}
+
+        {/* Attached reference images (user prompts only) */}
+        {!isAssistant && attachedImages.length > 0 && (
+          <div className="mb-2">
+            <div className="mb-1 text-[9px] font-bold tracking-wider text-neutral-400 uppercase">
+              Reference images
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {attachedImages.map((img, idx) => (
+                <div
+                  key={`${idx}-${img.name || "image"}`}
+                  className="overflow-hidden border border-neutral-700 bg-black"
+                  title={img.name || "Reference image"}
+                >
+                  <img
+                    src={img.dataUrl}
+                    alt={img.name || `Reference image ${idx + 1}`}
+                    className="h-16 w-16 object-cover"
+                  />
+                </div>
+              ))}
             </div>
           </div>
         )}

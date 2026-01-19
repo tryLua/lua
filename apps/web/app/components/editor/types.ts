@@ -27,12 +27,18 @@ export type AttachedComponent = {
   category?: string;
 };
 
+export type AttachedReferenceImage = {
+  dataUrl: string;
+  name?: string;
+};
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp: Date;
   selectedComponents?: AttachedComponent[];
+  referenceImages?: AttachedReferenceImage[];
   activities?: Activity[];
   thinkingBlocks?: ThinkingBlock[];
   status?: "generating" | "completed" | "stopped" | "error";
@@ -53,3 +59,4 @@ export interface FileNode {
   isOpen?: boolean;
   children?: FileNode[];
 }
+

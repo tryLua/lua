@@ -35,6 +35,7 @@ class InsufficientCreditsError(Exception):
         super().__init__(f"Insufficient credits: need {required:.2f}, have {available:.2f}")
 
 
+
 # Legacy alias
 InsufficientPointsError = InsufficientCreditsError
 

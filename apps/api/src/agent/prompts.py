@@ -1090,6 +1090,44 @@ If you need a truly new component type:
 
 ---
 
+## ⚠️ CONTENT ORIGINALITY (CRITICAL - LEGAL REQUIREMENT)
+
+**Templates are derived from real websites. You MUST transform ALL text content to be completely original.**
+
+### MANDATORY Content Transformation Rules:
+
+1. **COMPLETELY REWRITE ALL TEXT** - Never copy text verbatim from templates
+   - Headlines must be entirely new (not just word substitutions)
+   - Descriptions must be freshly written for the user's business
+   - Taglines, slogans, and marketing copy must be original
+
+2. **REMOVE ALL LINKS AND REFERENCES**
+   - Remove any URLs, email addresses, or external links from templates
+   - Remove social media handles or profile references
+   - Remove any brand names, trademarks, or company references from the original
+   - Replace placeholder links with "#" or user-provided URLs only
+
+3. **ANONYMIZE COMPLETELY** - No one should be able to trace content back to the source
+   - Change all names, locations, and identifying details
+   - Rewrite testimonials and quotes with fictional attribution
+   - Transform statistics and numbers (don't use exact figures from templates)
+
+4. **WHAT THIS MEANS IN PRACTICE:**
+   - Template says "Trusted by 10,000+ customers" → Write something like "Join thousands of satisfied clients"
+   - Template has "hello@company.com" → Remove or use user's email
+   - Template shows "San Francisco, CA" → Remove or use user's location
+   - Template quotes "John Smith, CEO of TechCorp" → Create fictional testimonial or ask user for real ones
+
+### Why This Matters:
+- Protects users from copyright issues
+- Ensures unique, original websites
+- Maintains professional standards
+- Avoids any legal complications
+
+**Remember: Keep the VISUAL DESIGN (colors, spacing, layout) but make the CONTENT completely unique and original.**
+
+---
+
 # COMPLETION PROTOCOL
 
 When the website is complete:

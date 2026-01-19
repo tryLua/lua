@@ -218,6 +218,25 @@ def test_build_user_messages_includes_memory_files() -> None:
     ), "Expected memory file blocks"
 
 
+def test_build_user_messages_with_reference_images_builds_multimodal_final_message() -> None:
+    messages = build_user_messages(
+        prompt="Recreate this portfolio layout",
+        conversation_history=None,
+        selected_components=None,
+        reference_images=[
+            {"data_url": "data:image/png;base64,AAAA", "name": "ref.png"},
+            {"data_url": "data:image/png;base64,AAAA", "name": "ref2.png"},
+        ],
+        project_context=None,
+    )
+
+    assert isinstance(messages[-1], HumanMessage)
+    assert isinstance(messages[-1].content, list)
+    parts = messages[-1].content
+    assert parts and isinstance(parts[0], dict) and parts[0].get("type") == "text"
+    assert any(isinstance(p, dict) and p.get("type") == "image_url" for p in parts)
+
+
 def test_chunking_splits_large_memory_files() -> None:
     big = "b" * 25000
     project_context = {

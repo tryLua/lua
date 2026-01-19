@@ -120,6 +120,7 @@ def build_user_messages(
     prompt: str,
     conversation_history: Optional[List[Dict[str, Any]]],
     selected_components: Optional[List[Dict[str, Any]]],
+    reference_images: Optional[List[Dict[str, Any]]] = None,
     project_context: Optional[Dict[str, Any]] = None,
     chunk_size: Optional[int] = None,
     separator_line: Optional[str] = None,
@@ -415,5 +416,32 @@ def build_user_messages(
             )
 
     # Final user prompt (after any component context messages)
-    messages.append(HumanMessage(content=prompt))
+    if reference_images:
+        parts: List[Dict[str, Any]] = []
+        instruction = (
+            "REFERENCE IMAGES PROVIDED\n"
+            "These images are user-provided visual references. Recreate the overall layout and structure as closely as possible, "
+            "including spacing, typography, alignment, and section ordering, while staying consistent with the existing design system and styling patterns in this project.\n\n"
+            "User prompt:\n"
+            f"{prompt}"
+        )
+        parts.append({"type": "text", "text": instruction})
+
+        valid_images = 0
+        for img in reference_images:
+            if not isinstance(img, dict):
+                continue
+            url = str(img.get("data_url") or "").strip()
+            if not url:
+                continue
+            parts.append({"type": "image_url", "image_url": {"url": url}})
+            valid_images += 1
+
+        # If nothing was usable, fall back to text-only.
+        if valid_images:
+            messages.append(HumanMessage(content=parts))
+        else:
+            messages.append(HumanMessage(content=prompt))
+    else:
+        messages.append(HumanMessage(content=prompt))
     return messages

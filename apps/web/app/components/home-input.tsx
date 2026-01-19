@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { authClient } from "../utils/auth-client";
 // import { componentsApi } from "../api/endpoints/components";
 import { logger } from "../utils/logger";
+import { fileToDataUrl, isImageFile } from "../utils/image-attachments";
 // TODO: Re-enable Library feature - uncomment this import:
 // import { LibraryPopover } from "./library-popover";
 import type { Component } from "../api/types";
@@ -17,6 +18,8 @@ export default function HomeInput() {
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const libraryButtonRef = useRef<HTMLButtonElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [referenceImages, setReferenceImages] = useState<{ dataUrl: string; name?: string }[]>([]);
   const navigate = useNavigate();
   // TODO: Re-enable Library feature - uncomment this line:
   const { data: session } = authClient.useSession();
@@ -105,13 +108,41 @@ export default function HomeInput() {
     );
   };
 
+  const handlePickImages = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+
+    const incoming = Array.from(files).filter(isImageFile);
+    if (incoming.length === 0) return;
+
+    const remaining = Math.max(0, 2 - referenceImages.length);
+    const toAdd = incoming.slice(0, remaining);
+
+    const next: { dataUrl: string; name?: string }[] = [];
+    for (const f of toAdd) {
+      const dataUrl = await fileToDataUrl(f);
+      next.push({ dataUrl, name: f.name });
+    }
+
+    if (next.length) {
+      setReferenceImages((prev) => [...prev, ...next].slice(0, 2));
+    }
+  };
+
+  const removeReferenceImage = (idx: number) => {
+    setReferenceImages((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const handleSend = () => {
     if (!session) {
       navigate("/login");
       return;
     }
 
-    if (!prompt.trim() && selectedComponents.length === 0) return;
+    if (!prompt.trim() && selectedComponents.length === 0 && referenceImages.length === 0) return;
 
     // Build the final prompt with selected components
     let finalPrompt = prompt;
@@ -129,10 +160,13 @@ export default function HomeInput() {
 
       // Pass components via navigation state to avoid URL encoding issues
       navigate(`/editor?prompt=${encodeURIComponent(finalPrompt)}`, {
-        state: { selectedComponents: componentContext },
+        state: { selectedComponents: componentContext, referenceImages },
       });
     } else {
-      navigate(`/editor?prompt=${encodeURIComponent(finalPrompt)}`);
+      navigate(`/editor?prompt=${encodeURIComponent(finalPrompt)}`, {
+        state: referenceImages.length ? { referenceImages } : undefined,
+      });
+      setReferenceImages([]);
     }
   };
 
@@ -175,6 +209,32 @@ export default function HomeInput() {
             </div>
           )}
 
+          {referenceImages.length > 0 && (
+            <div className="flex flex-wrap gap-2 border-b border-neutral-800 pb-2">
+              {referenceImages.map((img, idx) => (
+                <div
+                  key={idx}
+                  className="group relative overflow-hidden border border-neutral-700 bg-black"
+                  title={img.name || "Reference image"}
+                >
+                  <img
+                    src={img.dataUrl}
+                    alt={img.name || `Reference image ${idx + 1}`}
+                    className="h-20 w-20 object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeReferenceImage(idx)}
+                    className="absolute top-1 right-1 rounded bg-black/60 p-0.5 text-neutral-200 opacity-0 transition-opacity group-hover:opacity-100"
+                    aria-label="Remove image"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Textarea Area */}
           <div className="relative flex flex-1 items-center">
             <textarea
@@ -191,7 +251,29 @@ export default function HomeInput() {
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Left Actions */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                void handleFilesSelected(e.target.files);
+                e.currentTarget.value = "";
+              }}
+            />
+
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePickImages}
+                className="inline-flex h-8 w-8 items-center justify-center border border-neutral-800 bg-neutral-900 text-neutral-200 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+                title="Attach images (max 2)"
+                aria-label="Attach images"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+
               <div className="group relative">
                 <button
                   ref={libraryButtonRef}

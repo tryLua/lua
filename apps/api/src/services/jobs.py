@@ -86,6 +86,9 @@ class JobService:
         # Best-effort in-process task registry (dev/single-worker). Allows immediate cancellation.
         # In multi-worker deployments, DB flagging still works; task cancellation may be a no-op.
         self._running_tasks: Dict[str, asyncio.Task] = {}
+        # Best-effort in-process cache for multimodal inputs (e.g., reference images).
+        # NOTE: This is not durable across process restarts. If you need durability, persist in DB or blob storage.
+        self._reference_images_by_job: Dict[str, List[Dict[str, Any]]] = {}
 
     def register_task(self, job_id: str, task: asyncio.Task) -> None:
         if not job_id or not task:
@@ -108,7 +111,8 @@ class JobService:
         project_id: str,
         prompt: str,
         conversation_history: Optional[List[Dict[str, Any]]] = None,
-        selected_components: Optional[List[Dict[str, Any]]] = None
+        selected_components: Optional[List[Dict[str, Any]]] = None,
+        reference_images: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
         """
         Create a new job and return job info.
@@ -190,6 +194,11 @@ class JobService:
             job_data["selectedComponents"] = Json(selected_components)
         
         job = await self.db.job.create(data=job_data)
+
+        # Store reference images in memory for this job execution.
+        # (Job executes immediately in-process today.)
+        if reference_images:
+            self._reference_images_by_job[job.id] = reference_images
         
         return {
             "job_id": job.id,
@@ -589,6 +598,7 @@ class JobService:
                 conversation_history=job.conversationHistory,
                 model_id=model_config.id,
                 selected_components=selected_components_enriched,
+                reference_images=self._reference_images_by_job.pop(job_id, None),
                 job_id=job_id,
             ):
                 # Check if job was cancelled (fetch full job, Prisma Python doesn't support select)
@@ -1250,14 +1260,70 @@ class JobService:
         for event in stored_events:
             yield {"type": event.type, "data": event.data}
         
-        # Subscribe to live events for running jobs
-        async for event in self.pubsub.subscribe(job_id):
-            yield event
-            
-            # Break on terminal events
-            # Note: "complete" is the agent's internal signal, "completed" is the final job status
-            if event.get("type") in ["complete", "completed", "failed", "cancelled"]:
-                break
+        # Subscribe to live events for running jobs.
+        # If Redis pub/sub is unavailable (common in local dev), fall back to polling persisted JobEvent rows.
+        try:
+            async for event in self.pubsub.subscribe(job_id):
+                yield event
+
+                # Break on terminal events
+                # Note: "complete" is the agent's internal signal, "completed" is the final job status
+                if event.get("type") in ["complete", "completed", "failed", "cancelled"]:
+                    break
+        except Exception:
+            logger.warning(
+                "Pub/sub unavailable; falling back to DB polling for job events",
+                extra={"job_id": job_id},
+                exc_info=True,
+            )
+
+            seen_event_ids = {e.id for e in stored_events}
+            last_seen_created_at = stored_events[-1].createdAt if stored_events else None
+            last_heartbeat = asyncio.get_running_loop().time()
+
+            while True:
+                # Keep the SSE connection alive.
+                now = asyncio.get_running_loop().time()
+                if now - last_heartbeat >= 15:
+                    last_heartbeat = now
+                    yield {"type": "heartbeat", "data": {"source": "db_poll"}}
+
+                job = await self.db.job.find_unique(where={"id": job_id})
+                if not job:
+                    yield {"type": "error", "data": {"error": "Job not found"}}
+                    return
+
+                where = {"jobId": job_id}
+                if last_seen_created_at is not None:
+                    # Use gte to avoid missing events with identical timestamps; dedupe by id.
+                    where["createdAt"] = {"gte": last_seen_created_at}
+
+                try:
+                    new_events = await self.db.jobevent.find_many(where=where, order={"createdAt": "asc"})
+                except Exception:
+                    new_events = []
+
+                for e in new_events:
+                    if e.id in seen_event_ids:
+                        continue
+                    seen_event_ids.add(e.id)
+                    last_seen_created_at = e.createdAt
+                    yield {"type": e.type, "data": e.data}
+
+                    if e.type in ["complete", "completed", "failed", "cancelled"]:
+                        return
+
+                # Terminal by job status (covers cases where terminal event wasn't persisted).
+                if job.status in ["COMPLETED", "FAILED"] or (job.status == "CANCELLED" and job.completedAt):
+                    if job.status == "COMPLETED":
+                        yield {"type": "completed", "data": {"credits_used": job.creditsUsed}}
+                    elif job.status == "FAILED":
+                        yield {"type": "failed", "data": {"error": job.error}}
+                    else:
+                        yield {"type": "cancelled", "data": {}}
+                    return
+
+                await asyncio.sleep(1.0)
 
 
 # Singleton instance

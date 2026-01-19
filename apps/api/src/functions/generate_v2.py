@@ -101,6 +101,7 @@ def _build_user_messages(
     prompt: str,
     conversation_history: Optional[List[Dict[str, Any]]],
     selected_components: Optional[List[Dict[str, Any]]],
+    reference_images: Optional[List[Dict[str, Any]]] = None,
     project_context: Optional[Dict[str, Any]] = None,
 ) -> List:
     import os
@@ -119,6 +120,7 @@ def _build_user_messages(
         prompt=prompt,
         conversation_history=conversation_history,
         selected_components=selected_components,
+        reference_images=reference_images,
         project_context=project_context,
         chunk_size=chunk_size,
         separator_line=separator_line,
@@ -132,6 +134,7 @@ async def generate_code_v2(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    reference_images: Optional[List[Dict[str, Any]]] = None,
     job_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
@@ -676,6 +679,7 @@ async def generate_code(
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     model_id: Optional[str] = None,
     selected_components: Optional[List[Dict[str, Any]]] = None,
+    reference_images: Optional[List[Dict[str, Any]]] = None,
     job_id: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
@@ -691,6 +695,7 @@ async def generate_code(
         conversation_history=conversation_history,
         model_id=model_id,
         selected_components=selected_components,
+        reference_images=reference_images,
         job_id=job_id,
     ):
         # Parse SSE string back to dict

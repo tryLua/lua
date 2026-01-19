@@ -925,9 +925,16 @@ export function useChat({
   const handleSend = async (
     textOverride?: string,
     selectedComponents?: any[],
+    referenceImages?: any[],
   ) => {
     const textToSend = textOverride || chatInput;
-    if (!textToSend.trim() || isLoading) return;
+    const imageRefs = Array.isArray(referenceImages) ? referenceImages : [];
+    const effectivePrompt = textToSend.trim()
+      ? textToSend.trim()
+      : imageRefs.length
+        ? "Recreate this layout exactly using the attached reference images."
+        : "";
+    if (!effectivePrompt || isLoading) return;
 
     if (!userId) {
       toast({
@@ -940,10 +947,11 @@ export function useChat({
 
     const userMessage: Message = {
       id: crypto.randomUUID(),
-      content: textToSend.trim(),
+      content: effectivePrompt,
       role: "user",
       timestamp: new Date(),
       status: "completed",
+      referenceImages: imageRefs.length ? imageRefs : undefined,
       selectedComponents:
         selectedComponents && selectedComponents.length > 0
           ? selectedComponents
@@ -981,8 +989,8 @@ export function useChat({
           const newProject = await projectsApi.create({
             user_id: userId,
             name:
-              textToSend.slice(0, 50) + (textToSend.length > 50 ? "..." : ""),
-            description: textToSend.slice(0, 200),
+              effectivePrompt.slice(0, 50) + (effectivePrompt.length > 50 ? "..." : ""),
+            description: effectivePrompt.slice(0, 200),
           });
 
           projectIdToUse = newProject.id;
@@ -997,10 +1005,11 @@ export function useChat({
         .map((m) => ({ role: m.role, content: m.content }));
 
       const job = await jobsApi.create({
-        prompt: textToSend,
+        prompt: effectivePrompt,
         project_id: projectIdToUse!,
         conversation_history: conversationHistory,
         selected_components: selectedComponents,
+        reference_images: imageRefs.map((img: any) => ({ data_url: img.dataUrl, name: img.name })),
       });
 
       jobStartedAtMsRef.current = Date.now();

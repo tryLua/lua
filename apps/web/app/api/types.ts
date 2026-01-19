@@ -50,11 +50,17 @@ export interface Transaction {
   modelUsed?: string;
 }
 
+export interface ReferenceImage {
+  data_url: string;
+  name?: string;
+}
+
 export interface CreateJobRequest {
   prompt: string;
   project_id: string;
   conversation_history?: { role: string; content: string }[];
   selected_components?: Component[];
+  reference_images?: ReferenceImage[];
 }
 
 export interface Job {
