@@ -212,6 +212,7 @@ model Message {
   conversationId String
   role           String
   content        String
+  imageUrls      String[]     @default([]) // GCS URLs for reference images attached to this message
   createdAt      DateTime     @default(now())
   activities     Activity[]
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)

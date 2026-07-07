@@ -39,6 +39,7 @@ export interface Message {
   timestamp: Date;
   selectedComponents?: AttachedComponent[];
   referenceImages?: AttachedReferenceImage[];
+  imageUrls?: string[];  // GCS URLs of reference images (persisted across sessions)
   activities?: Activity[];
   thinkingBlocks?: ThinkingBlock[];
   status?: "generating" | "completed" | "stopped" | "error";

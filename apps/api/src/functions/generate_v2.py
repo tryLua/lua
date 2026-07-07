@@ -205,12 +205,23 @@ async def generate_code_v2(
                 
                 conversation_id = conversation.id
                 
+                # Extract GCS URLs from reference_images to persist in the message
+                image_urls_to_store: List[str] = []
+                if reference_images:
+                    for img in reference_images:
+                        if isinstance(img, dict):
+                            # Prefer GCS URL (already uploaded by job service)
+                            gcs_url = img.get("gcs_url")
+                            if gcs_url:
+                                image_urls_to_store.append(gcs_url)
+                
                 # Create user message
                 user_message = await db.message.create(
                     data={
                         'conversationId': conversation_id,
                         'role': 'user',
                         'content': prompt,
+                        'imageUrls': image_urls_to_store,
                     }
                 )
 

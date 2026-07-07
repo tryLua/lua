@@ -281,22 +281,60 @@ def build_user_messages(
 
     # 2) Add conversation history.
     # If separator_line is provided, format as a single readable block with separators.
+    # Images from previous messages are included inline where they were originally sent.
     if conversation_history:
         if separator_line:
+            # Collect text parts and any images from user messages
             parts: List[str] = ["CONVERSATION HISTORY", separator_line]
+            history_images: List[str] = []  # Collect GCS URLs from previous user messages
+            
             for msg in conversation_history:
                 role = msg.get("role", "user")
                 content = str(msg.get("content", "") or "")
                 label = "USER" if role == "user" else "ASSISTANT" if role == "assistant" else str(role).upper()
+                
+                # Check for stored image URLs in user messages
+                if role == "user":
+                    image_urls = msg.get("imageUrls") or []
+                    if image_urls:
+                        label = "USER (with reference images)"
+                        history_images.extend(image_urls)
+                
                 parts.append(f"{label}:\n{content}")
                 parts.append(separator_line)
-            messages.append(HumanMessage(content="\n".join(parts).strip()))
+            
+            text_content = "\n".join(parts).strip()
+            
+            # If there are images from history, create a multi-part message
+            if history_images:
+                multi_parts: List[Dict[str, Any]] = [
+                    {"type": "text", "text": text_content}
+                ]
+                for img_url in history_images:
+                    if img_url:
+                        multi_parts.append({"type": "image_url", "image_url": {"url": img_url}})
+                messages.append(HumanMessage(content=multi_parts))
+            else:
+                messages.append(HumanMessage(content=text_content))
         else:
             for msg in conversation_history:
                 role = msg.get("role", "user")
                 content = msg.get("content", "")
+                
                 if role == "user":
-                    messages.append(HumanMessage(content=content))
+                    # Check for stored image URLs
+                    image_urls = msg.get("imageUrls") or []
+                    if image_urls:
+                        # Create multi-part message with text and images
+                        multi_parts: List[Dict[str, Any]] = [
+                            {"type": "text", "text": content}
+                        ]
+                        for img_url in image_urls:
+                            if img_url:
+                                multi_parts.append({"type": "image_url", "image_url": {"url": img_url}})
+                        messages.append(HumanMessage(content=multi_parts))
+                    else:
+                        messages.append(HumanMessage(content=content))
                 elif role == "assistant":
                     messages.append(AIMessage(content=content))
 
@@ -431,7 +469,8 @@ def build_user_messages(
         for img in reference_images:
             if not isinstance(img, dict):
                 continue
-            url = str(img.get("data_url") or "").strip()
+            # Support both data_url (base64) and gcs_url (GCS signed URL)
+            url = str(img.get("data_url") or img.get("gcs_url") or "").strip()
             if not url:
                 continue
             parts.append({"type": "image_url", "image_url": {"url": url}})

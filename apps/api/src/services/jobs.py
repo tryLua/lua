@@ -29,6 +29,7 @@ from src.services.pubsub import RedisPubSub, publish_job_event
 from src.services.points import PointsService, InsufficientCreditsError
 from src.services.langfuse_usage import fetch_trace_totals_with_retry
 from src.services.langfuse_trace_id import make_langfuse_trace_id
+from src.services.storage import storage_service
 from src.functions.generate_v2 import generate_code
 from src.config.models import get_model_for_user
 from src.config.pricing import calculate_credits
@@ -68,6 +69,52 @@ def _get_float(key: str, default: float) -> float:
 GENERATION_MIN_CREDITS = _get_float("GENERATION_MIN_CREDITS", 0.05)
 FILE_SYNC_MAX_RETRIES = _get_int("FILE_SYNC_MAX_RETRIES", 5)
 FILE_SYNC_RETRY_DELAY = _get_float("FILE_SYNC_RETRY_DELAY", 0.2)
+
+
+def _upload_reference_images_to_gcs(
+    reference_images: List[Dict[str, Any]],
+    project_id: str,
+) -> List[str]:
+    """
+    Upload reference images to GCS and return list of signed URLs.
+    
+    Args:
+        reference_images: List of dicts with 'data_url' (base64 data URL)
+        project_id: Project ID for organizing uploads
+        
+    Returns:
+        List of GCS signed URLs (valid for 7 days)
+    """
+    if not reference_images:
+        return []
+    
+    if not storage_service.is_gcp_enabled():
+        logger.warning("GCS not enabled - reference images will not be persisted")
+        return []
+    
+    gcs_urls: List[str] = []
+    
+    for img in reference_images:
+        if not isinstance(img, dict):
+            continue
+        data_url = str(img.get("data_url") or "").strip()
+        if not data_url:
+            continue
+        
+        try:
+            # Upload to GCS under project folder
+            signed_url, blob_name = storage_service.upload_screenshot(
+                data_url,
+                folder=f"reference_images/{project_id}"
+            )
+            if signed_url:
+                gcs_urls.append(signed_url)
+                logger.debug(f"Uploaded reference image to GCS: {blob_name}")
+        except Exception as e:
+            logger.warning(f"Failed to upload reference image: {e}")
+            continue
+    
+    return gcs_urls
 
 
 class JobService:
@@ -195,10 +242,19 @@ class JobService:
         
         job = await self.db.job.create(data=job_data)
 
-        # Store reference images in memory for this job execution.
-        # (Job executes immediately in-process today.)
+        # Upload reference images to GCS and store URLs for this job.
+        # URLs are persisted in the message when it's created (in generate_code_v2).
         if reference_images:
-            self._reference_images_by_job[job.id] = reference_images
+            gcs_urls = _upload_reference_images_to_gcs(reference_images, project_id)
+            if gcs_urls:
+                # Store GCS URLs (not base64) for the agent to use
+                self._reference_images_by_job[job.id] = [
+                    {"gcs_url": url} for url in gcs_urls
+                ]
+                logger.info(f"Uploaded {len(gcs_urls)} reference images to GCS for job {job.id}")
+            else:
+                # Fallback: keep original base64 if GCS upload failed
+                self._reference_images_by_job[job.id] = reference_images
         
         return {
             "job_id": job.id,

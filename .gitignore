@@ -36,3 +36,8 @@ npm-debug.log*
 
 # Prisma migrations MUST be versioned so production can run `prisma migrate deploy`.
 github-sa-key.json
+.env.*
+!.env.example
+!.env.sample
+.turbo/
+out/

@@ -1002,7 +1002,7 @@ export function useChat({
 
       const conversationHistory = messages
         .filter((m) => m.id !== "welcome" && m.content.trim())
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => ({ role: m.role, content: m.content, imageUrls: m.imageUrls }));
 
       const job = await jobsApi.create({
         prompt: effectivePrompt,

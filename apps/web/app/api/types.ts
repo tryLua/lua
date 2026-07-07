@@ -58,7 +58,7 @@ export interface ReferenceImage {
 export interface CreateJobRequest {
   prompt: string;
   project_id: string;
-  conversation_history?: { role: string; content: string }[];
+  conversation_history?: { role: string; content: string; imageUrls?: string[] }[];
   selected_components?: Component[];
   reference_images?: ReferenceImage[];
 }
